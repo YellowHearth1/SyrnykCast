@@ -97,15 +97,15 @@ the viewers' real addresses, so blocking by country and bot protection work as a
 6. On this computer run the one command the wizard showed (`sudo sh '…/install-home.sh'`). It puts the tunnel file in
    `/etc/wireguard`, installs a service for dinit, OpenRC or systemd and brings the tunnel up. After every reboot the
    tunnel comes up by itself. If you changed something in the wizard, run the command again.
-7. If the VPS provider's panel has a firewall, open UDP 51820, TCP 80, TCP 443 (or your HTTPS port) and the video UDP port
-   there.
+7. If the VPS provider's panel has a firewall, open UDP 51820, TCP 80, TCP 443 (or your HTTPS port) and the video port,
+   UDP and TCP, there. TCP on the video port is for viewers whose network blocks UDP.
 8. Press **Check** in the wizard: the line **The tunnel to the VPS is up** means everything is connected. Start the
    server.
 
 After start-up the tunnel's state shows in the owner panel, in the **Домен і мережа** (Domain and network) section: the
 **Тунель до VPS** (Tunnel to the VPS) card says whether the tunnel is up and what to do when it is not.
 
-How it works: the VPS forwards TCP 80, the HTTPS port and the video UDP port into the tunnel without changing the viewers'
+How it works: the VPS forwards TCP 80, the HTTPS port and the video port (UDP and TCP) into the tunnel without changing the viewers'
 addresses. At home, answers from the tunnel address (`10.66.66.2`) go back through the VPS, and the rest of the
 computer's traffic goes as always, past the VPS. So the video listens on the tunnel address, and without the tunnel the
 server does not start (it says what to do).

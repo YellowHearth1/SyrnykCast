@@ -1167,7 +1167,7 @@ export default {
   netVpsDown: 'There is no tunnel to the VPS: viewers cannot reach the site. On this computer, run the command the wizard showed (the first command in «Manually»). It also installs the service that brings the tunnel up after a restart.',
   // {address} is the VPS's public address.
   netVpsAddress: 'Video is announced at the VPS address {address}.',
-  netVpsPorts: "If the site does not open from outside, check that the script from the wizard was run on the VPS and that the VPS provider's panel opens TCP 80 and 443, the UDP video port and UDP 51820.",
+  netVpsPorts: "If the site does not open from outside, check that the script from the wizard was run on the VPS and that the VPS provider's panel opens TCP 80 and 443, the video port (UDP and TCP) and UDP 51820.",
   netVpsAddressLabel: 'VPS address',
   netVpsInterface: 'WireGuard interface',
   netVpsPort: 'WireGuard port (UDP)',
@@ -1451,7 +1451,7 @@ export default {
   wzVpsTunnel: 'Tunnel to the VPS',
   wzVpsStep1: "1. Connect to the VPS (the ssh command from the VPS provider's e-mail or panel), sign in as root, paste this script into the terminal and press Enter. It holds the VPS's secret key: do not send it to anyone.",
   wzVpsStep2: '2. On this computer, run one command in a terminal. It installs the tunnel and a service for it, so the tunnel comes up by itself after every restart:',
-  wzVpsStep3: "3. In the VPS provider's panel, open UDP 51820, TCP 80, TCP {https} and UDP {media} if it has its own firewall. Then press «Check» at the top: the line saying the tunnel to the VPS is up means everything is connected. The files are in {folder}.",
+  wzVpsStep3: "3. In the VPS provider's panel, open UDP 51820, TCP 80, TCP {https}, UDP {media} and TCP {media} if it has its own firewall. Then press «Check» at the top: the line saying the tunnel to the VPS is up means everything is connected. The files are in {folder}.",
   wzSaved: 'Settings saved.',
   wzWaitingAdmin: "Waiting for the administrator's confirmation…",
   wzStepDone: 'done',

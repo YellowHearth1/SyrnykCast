@@ -2,9 +2,9 @@
 //! without a public address (CGNAT), video included.
 //!
 //! The home computer keeps an outgoing WireGuard tunnel to the VPS. The VPS forwards TCP 80, the
-//! HTTPS port and the UDP video port into the tunnel with DNAT only, so the home server still sees
-//! every visitor's own address: country refusal, bot protection and Caddy work as with a public
-//! address. Replies have to leave through the tunnel too, so at home everything sent from the
+//! HTTPS port and the video port (UDP, and TCP for networks without UDP) into the tunnel with DNAT
+//! only, so the home server still sees every visitor's own address: country refusal, bot
+//! protection and Caddy work as with a public address. Replies have to leave through the tunnel too, so at home everything sent from the
 //! tunnel address goes by a routing table of its own (`ip rule from … lookup`), and the video
 //! relay binds to the tunnel address. Nothing else of the home computer goes through the VPS.
 //!
@@ -40,7 +40,7 @@ const KEYS_LABEL: &str = "vps_relay_keys";
 /// Folder in the data directory with the generated files.
 pub const OUTPUT_DIR: &str = "vps-relay";
 
-/// Ports the VPS forwards to the home computer.
+/// Ports the VPS forwards to the home computer: the video port goes over UDP and TCP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ForwardedPorts {
     /// HTTPS port of the site.
@@ -212,11 +212,7 @@ pub fn home_config(keys: &Keys, vps: Ipv4Addr) -> String {
 /// The nftables rules of the VPS: forward the site's ports into the tunnel, change nothing else.
 #[must_use]
 pub fn vps_rules(ports: ForwardedPorts) -> String {
-    let tcp = if ports.https == 80 {
-        "80".to_owned()
-    } else {
-        format!("80, {}", ports.https)
-    };
+    let tcp = tcp_list(ports);
     // The first two lines make loading the file again replace the table instead of doubling it.
     format!(
         "table ip syrnykcast_relay\n\
@@ -277,13 +273,21 @@ pub fn vps_script(keys: &Keys, ports: ForwardedPorts) -> String {
         rules = vps_rules(ports),
         vps_private = keys.vps_private,
         home_public = keys.home_public,
-        tcp_list = if ports.https == 80 {
-            "80".to_owned()
-        } else {
-            format!("80, {}", ports.https)
-        },
+        tcp_list = tcp_list(ports),
         media = ports.media,
     )
+}
+
+/// TCP ports the VPS forwards: the site's and, for viewers whose network blocks UDP, the video port
+/// over TCP (ICE-TCP), each once.
+fn tcp_list(ports: ForwardedPorts) -> String {
+    let mut list = vec![80, ports.https, ports.media];
+    list.sort_unstable();
+    list.dedup();
+    list.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Whether this site sends its video through the owner's VPS: the relay listens on the tunnel.
@@ -497,7 +501,7 @@ mod tests {
     #[test]
     fn the_vps_forwards_the_site_ports_without_hiding_visitors() {
         let rules = vps_rules(PORTS);
-        assert!(rules.contains("tcp dport { 80, 443 } dnat to 10.66.66.2"));
+        assert!(rules.contains("tcp dport { 80, 443, 3478 } dnat to 10.66.66.2"));
         assert!(rules.contains("udp dport 3478 dnat to 10.66.66.2"));
         assert!(
             rules.contains("iifname != \"wg-syrnyk\""),
@@ -513,7 +517,7 @@ mod tests {
                 https: 80,
                 media: 3479
             })
-            .contains("tcp dport { 80 }")
+            .contains("tcp dport { 80, 3479 }")
         );
 
         let script = vps_script(&keys(), PORTS);
