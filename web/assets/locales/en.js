@@ -619,6 +619,8 @@ export default {
   // {old} is the old name; {name} is the person's name.
   notice_rename: '«{old}» is now «{name}»',
   // {sites} is the names of the sites, separated by commas.
+  commandHint: 'Chat commands: {commands}',
+  commandName: 'name',
   linkNotPicture: 'This link will not become a picture or GIF: the chat shows pictures only from {sites}, so nothing explicit reaches the stream.',
   // Button: at most 14 characters.
   addToMedia: 'Add to media',

@@ -619,6 +619,8 @@ export default {
   // {old} is the old name; {name} is the person's name.
   notice_rename: "«{old}» змінює ім'я на «{name}»",
   // {sites} is the names of the sites, separated by commas.
+  commandHint: 'Команди чату: {commands}',
+  commandName: "ім'я",
   linkNotPicture: 'Це посилання не стане картинкою чи GIF: чат показує картинки лише з {sites}, щоб в етер не потрапило непристойне.',
   // Button: at most 14 characters.
   addToMedia: 'Додати в медіа',

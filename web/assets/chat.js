@@ -1097,8 +1097,26 @@ export class Chat {
 
   /** Sends a ready text, such as a command pressed in the points menu, and leaves what the viewer typed alone. */
   /** Says under the field when the link being written will stay plain text. */
+  /** The chat commands this person may type, shown while the message starts with «/». */
+  commandHint(text) {
+    if (!text.startsWith('/') || text.includes(' ')) return '';
+    const name = t('commandName');
+    const all = [
+      ['ban', `/ban ${name}`], ['timeout', `/timeout ${name} 10m`], ['lift_sanctions', `/unban ${name}`],
+      ['manage_roles', `/mod ${name}`], ['manage_roles', `/vip ${name}`], ['ban', '/clear'], ['manage_bot', '/slow 30'],
+    ];
+    const offered = all.filter(([permission, usage]) => this.can(permission) && usage.startsWith(text.toLowerCase())).map(([, usage]) => usage);
+    return offered.length ? t('commandHint').replace('{commands}', offered.join(' · ')) : '';
+  }
+
   async checkLink() {
     const text = this.input.value;
+    const hint = this.commandHint(text);
+    if (hint) {
+      this.linkHint.textContent = hint;
+      this.linkHint.hidden = false;
+      return;
+    }
     if (!/https?:\/\//i.test(text)) {
       this.linkHint.hidden = true;
       return;
