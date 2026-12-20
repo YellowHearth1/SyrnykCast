@@ -1,0 +1,55 @@
+# A separate workspace: Tauri and WebKit are needed only to build the app, never the server.
+[workspace]
+
+[package]
+name = "syrnykcast-app"
+description = "SyrnykCast for the desktop and Android: followed channels and start notifications"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+authors = ["YellowHearth1"]
+repository = "https://github.com/YellowHearth1/SyrnykCast"
+publish = false
+
+[lib]
+name = "syrnykcast_app_lib"
+# Android loads the app as a shared library; the desktop build links it as usual.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
+# UnifiedPush on Android: stream notices through the distributor the person chose.
+tauri-plugin-unifiedpush = { path = "plugins/unifiedpush" }
+syrnyk-client = { path = "../../crates/syrnyk-client" }
+serde = { version = "1", features = ["derive"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["time"] }
+serde_json = "1"
+futures-util = "0.3"
+# Reads the shared streamer list from public Nostr relays.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+tauri-plugin-opener = "2"
+
+# Changes the User-Agent of open pages at once; the same version wry already uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "=2.0.2"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "thin"
+strip = true

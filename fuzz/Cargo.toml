@@ -1,0 +1,69 @@
+# Fuzz targets for the parsers of data that comes from strangers (requirement В-714).
+# Needs the nightly toolchain and cargo-fuzz; see "Фазинг" in docs/SECURITY.md.
+[package]
+name = "syrnykcast-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+syrnyk-core = { path = "../crates/syrnyk-core" }
+syrnyk-msg = { path = "../crates/syrnyk-msg" }
+
+[[bin]]
+name = "chat_text"
+path = "fuzz_targets/chat_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "page_info"
+path = "fuzz_targets/page_info.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_clean"
+path = "fuzz_targets/image_clean.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_check"
+path = "fuzz_targets/font_check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_range"
+path = "fuzz_targets/http_range.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "msg_envelope"
+path = "fuzz_targets/msg_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "site_document"
+path = "fuzz_targets/site_document.rs"
+test = false
+doc = false
+bench = false
+
+# Its own workspace: the fuzz targets are never part of the server's build.
+[workspace]
+members = ["."]

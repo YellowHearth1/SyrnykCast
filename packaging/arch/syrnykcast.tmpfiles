@@ -1,0 +1,3 @@
+d /var/lib/syrnykcast 0700 syrnykcast syrnykcast -
+d /etc/syrnykcast 0750 root syrnykcast -
+f /var/log/syrnykcast.log 0640 syrnykcast syrnykcast -

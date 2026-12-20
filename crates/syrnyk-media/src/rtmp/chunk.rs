@@ -1,0 +1,321 @@
+//! RTMP chunks: how messages are cut into pieces on the wire and put together again (Adobe
+//! «RTMP Specification 1.0», section 5.3). The server may use any of the four header forms, change
+//! its chunk size and abort a message; this side always writes full headers.
+
+use super::{MSG_ABORT, MSG_SET_CHUNK_SIZE, RtmpError};
+use std::collections::HashMap;
+
+/// Messages from the server larger than this are refused.
+const MAX_INCOMING: usize = 256 * 1024;
+/// Chunk size the server uses until it says otherwise.
+pub(super) const DEFAULT_CHUNK: usize = 128;
+
+/// Appends one message cut into chunks: a full header first, then continuation headers. Chunk
+/// stream ids here are below 64, so the basic header is one byte.
+pub(super) fn write_message(
+    out: &mut Vec<u8>,
+    csid: u32,
+    kind: u8,
+    stream: u32,
+    timestamp: u32,
+    payload: &[u8],
+    chunk: usize,
+) {
+    let csid = (csid & 0x3f) as u8;
+    let extended = timestamp >= 0x00ff_ffff;
+    out.push(csid);
+    let short = if extended { 0x00ff_ffff } else { timestamp };
+    out.extend_from_slice(&short.to_be_bytes()[1..]);
+    let length = u32::try_from(payload.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&length.to_be_bytes()[1..]);
+    out.push(kind);
+    out.extend_from_slice(&stream.to_le_bytes());
+    if extended {
+        out.extend_from_slice(&timestamp.to_be_bytes());
+    }
+    let mut pieces = payload.chunks(chunk.max(1));
+    if let Some(first) = pieces.next() {
+        out.extend_from_slice(first);
+    }
+    for piece in pieces {
+        out.push(0xc0 | csid);
+        if extended {
+            out.extend_from_slice(&timestamp.to_be_bytes());
+        }
+        out.extend_from_slice(piece);
+    }
+}
+
+/// One whole message from the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Message {
+    pub(super) kind: u8,
+    pub(super) payload: Vec<u8>,
+}
+
+/// What a chunk stream remembers for headers that leave fields out.
+#[derive(Default, Clone)]
+struct ChunkStream {
+    timestamp: u32,
+    delta: u32,
+    length: usize,
+    kind: u8,
+    extended: bool,
+    partial: Vec<u8>,
+}
+
+/// Reassembles the server's messages from chunks of any of the four header forms.
+pub(super) struct ChunkReader {
+    buffer: Vec<u8>,
+    chunk: usize,
+    streams: HashMap<u32, ChunkStream>,
+}
+
+impl Default for ChunkReader {
+    fn default() -> Self {
+        Self {
+            buffer: Vec::new(),
+            chunk: DEFAULT_CHUNK,
+            streams: HashMap::new(),
+        }
+    }
+}
+
+impl ChunkReader {
+    /// Adds bytes and returns the messages completed by them.
+    pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<Message>, RtmpError> {
+        self.buffer.extend_from_slice(bytes);
+        let mut messages = Vec::new();
+        loop {
+            match self.next_chunk()? {
+                Some(Some(message)) => {
+                    if message.kind == MSG_SET_CHUNK_SIZE && message.payload.len() >= 4 {
+                        let size = u32::from_be_bytes([
+                            message.payload[0] & 0x7f,
+                            message.payload[1],
+                            message.payload[2],
+                            message.payload[3],
+                        ]);
+                        self.chunk = (size as usize).clamp(1, MAX_INCOMING);
+                    } else if message.kind == MSG_ABORT && message.payload.len() >= 4 {
+                        let csid = u32::from_be_bytes([
+                            message.payload[0],
+                            message.payload[1],
+                            message.payload[2],
+                            message.payload[3],
+                        ]);
+                        if let Some(stream) = self.streams.get_mut(&csid) {
+                            stream.partial.clear();
+                        }
+                    }
+                    messages.push(message);
+                }
+                Some(None) => {}
+                None => return Ok(messages),
+            }
+        }
+    }
+
+    /// Reads one chunk: `None` when more bytes are needed, `Some(None)` for a chunk that did not
+    /// finish a message.
+    fn next_chunk(&mut self) -> Result<Option<Option<Message>>, RtmpError> {
+        let data = &self.buffer;
+        let Some(&first) = data.first() else {
+            return Ok(None);
+        };
+        let format = first >> 6;
+        let (csid, mut at) = match first & 0x3f {
+            0 => match data.get(1) {
+                Some(&byte) => (64 + u32::from(byte), 2),
+                None => return Ok(None),
+            },
+            1 => match (data.get(1), data.get(2)) {
+                (Some(&low), Some(&high)) => (64 + u32::from(low) + 256 * u32::from(high), 3),
+                _ => return Ok(None),
+            },
+            id => (u32::from(id), 1),
+        };
+        let header = [11, 7, 3, 0][usize::from(format)];
+        if data.len() < at + header {
+            return Ok(None);
+        }
+        let mut stream = self.streams.get(&csid).cloned().unwrap_or_default();
+        let field = |offset: usize| {
+            u32::from(data[at + offset]) << 16
+                | u32::from(data[at + offset + 1]) << 8
+                | u32::from(data[at + offset + 2])
+        };
+        let mut time_field = None;
+        if format <= 2 {
+            time_field = Some(field(0));
+        }
+        if format <= 1 {
+            stream.length = field(3) as usize;
+            stream.kind = data[at + 6];
+            if stream.length > MAX_INCOMING {
+                return Err(RtmpError::Io("oversized message from the server".into()));
+            }
+        }
+        at += header;
+        if format <= 2 {
+            // These forms always begin a new message; a broken earlier one is dropped.
+            stream.partial.clear();
+        }
+        let extended = match time_field {
+            Some(value) => value == 0x00ff_ffff,
+            None => stream.extended,
+        };
+        let mut time = time_field.unwrap_or(stream.delta);
+        if extended {
+            if data.len() < at + 4 {
+                return Ok(None);
+            }
+            time = u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+            at += 4;
+        }
+        let missing = stream.length.saturating_sub(stream.partial.len());
+        let take = missing.min(self.chunk);
+        if data.len() < at + take {
+            return Ok(None);
+        }
+        if stream.partial.is_empty() {
+            match format {
+                0 => {
+                    stream.timestamp = time;
+                    stream.delta = 0;
+                }
+                1 | 2 => {
+                    stream.delta = time;
+                    stream.timestamp = stream.timestamp.wrapping_add(time);
+                }
+                _ => stream.timestamp = stream.timestamp.wrapping_add(stream.delta),
+            }
+        }
+        stream.extended = extended;
+        stream.partial.extend_from_slice(&data[at..at + take]);
+        at += take;
+        let finished = stream.partial.len() >= stream.length;
+        let message = finished.then(|| Message {
+            kind: stream.kind,
+            payload: std::mem::take(&mut stream.partial),
+        });
+        self.streams.insert(csid, stream);
+        self.buffer.drain(..at);
+        Ok(Some(message))
+    }
+}
+
+/// Bytes received and the acknowledgement window the server asked for.
+pub(super) struct Window {
+    pub(super) received: u64,
+    pub(super) size: Option<u32>,
+    pub(super) acknowledged: u64,
+}
+
+impl Window {
+    /// Counts received bytes; returns the count to acknowledge when a window is full.
+    pub(super) fn count(&mut self, bytes: usize) -> Option<u32> {
+        self.received += bytes as u64;
+        let size = u64::from(self.size?);
+        (self.received - self.acknowledged >= size).then(|| {
+            self.acknowledged = self.received;
+            // The sequence number wraps at 32 bits.
+            self.received as u32
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rtmp::{CSID_COMMAND, CSID_CONTROL, CSID_VIDEO, MSG_COMMAND_AMF0};
+
+    #[test]
+    fn messages_written_in_chunks_are_read_back_whole() {
+        for (timestamp, size, chunk) in [
+            (0, 10, 128),
+            (1_000, 128, 128),
+            (2_000, 129, 128),
+            (0x00ff_fffe, 5_000, 128),
+            // Past four hours and a half the timestamp needs four more bytes, also in every
+            // continuation chunk.
+            (0x0100_0000, 5_000, 128),
+            (0x00ff_ffff, 300, 64),
+        ] {
+            let payload: Vec<u8> = (0..size).map(|value| value as u8).collect();
+            let mut out = Vec::new();
+            write_message(&mut out, CSID_VIDEO, 9, 1, timestamp, &payload, chunk);
+            let mut reader = ChunkReader {
+                chunk,
+                ..ChunkReader::default()
+            };
+            let mut messages = Vec::new();
+            for byte in &out {
+                messages.extend(reader.push(std::slice::from_ref(byte)).unwrap());
+            }
+            assert_eq!(messages.len(), 1, "{timestamp} {size}");
+            assert_eq!(messages[0].kind, 9);
+            assert_eq!(messages[0].payload, payload);
+            assert_eq!(reader.streams[&CSID_VIDEO].timestamp, timestamp);
+            assert!(reader.buffer.is_empty());
+        }
+    }
+
+    #[test]
+    fn short_headers_reuse_what_the_stream_said_before() {
+        // A full header, then a type 1 header (new length, delta 10), a type 2 (delta 5) and a
+        // type 3 (the same delta again), as servers compress their messages.
+        let mut data = vec![0x03, 0, 0, 100, 0, 0, 2, 20, 1, 0, 0, 0, b'a', b'b'];
+        data.extend_from_slice(&[0x43, 0, 0, 10, 0, 0, 1, 20, b'c']);
+        data.extend_from_slice(&[0x83, 0, 0, 5, b'd']);
+        data.extend_from_slice(&[0xc3, b'e']);
+        let mut reader = ChunkReader::default();
+        let messages = reader.push(&data).unwrap();
+        let payloads: Vec<&[u8]> = messages.iter().map(|m| m.payload.as_slice()).collect();
+        assert_eq!(payloads, [b"ab".as_slice(), b"c", b"d", b"e"]);
+        assert_eq!(reader.streams[&3].timestamp, 120);
+    }
+
+    #[test]
+    fn the_server_may_change_its_chunk_size_and_use_long_stream_ids() {
+        let mut data = Vec::new();
+        write_message(
+            &mut data,
+            CSID_CONTROL,
+            MSG_SET_CHUNK_SIZE,
+            0,
+            0,
+            &4096u32.to_be_bytes(),
+            128,
+        );
+        let big: Vec<u8> = vec![7; 3_000];
+        write_message(&mut data, CSID_COMMAND, MSG_COMMAND_AMF0, 0, 0, &big, 4096);
+        // Chunk stream 70 in the two-byte form.
+        data.extend_from_slice(&[0x00, 6, 0, 0, 0, 0, 0, 1, 20, 0, 0, 0, 0, b'z']);
+        let mut reader = ChunkReader::default();
+        let messages = reader.push(&data).unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[1].payload, big);
+        assert_eq!(messages[2].payload, b"z");
+        assert!(reader.streams.contains_key(&70));
+    }
+
+    #[test]
+    fn oversized_messages_from_the_server_are_refused() {
+        let data = [0x03, 0, 0, 0, 0x7f, 0xff, 0xff, 20, 0, 0, 0, 0];
+        assert!(ChunkReader::default().push(&data).is_err());
+    }
+
+    #[test]
+    fn acknowledgements_come_once_per_window() {
+        let mut window = Window {
+            received: 0,
+            size: Some(1_000),
+            acknowledged: 0,
+        };
+        assert_eq!(window.count(600), None);
+        assert_eq!(window.count(600), Some(1_200));
+        assert_eq!(window.count(900), None);
+        assert_eq!(window.count(100), Some(2_200));
+    }
+}

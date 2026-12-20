@@ -1,0 +1,108 @@
+# Common problems
+
+[Українською](troubleshooting.uk.md)
+
+## Forgot the owner password
+
+Run the command on the server computer. In Docker, in the folder with the compose file:
+
+```bash
+docker compose exec syrnykcast syrnykcast reset-password --env
+```
+
+A plain program with a service:
+
+```bash
+sudo -u syrnykcast syrnykcast reset-password --config /etc/syrnykcast/config.toml
+```
+
+The command shows a new random password and ends all the owner's sessions. Sign in with it at
+<http://localhost:8081/admin> and change it in the «Безпека» (Security) section.
+
+## Lost the phone with the codes
+
+First try a recovery code. If you don't have those either:
+
+```bash
+docker compose exec syrnykcast syrnykcast reset-2fa --env
+```
+
+Without Docker:
+
+```bash
+sudo -u syrnykcast syrnykcast reset-2fa --config /etc/syrnykcast/config.toml
+```
+
+Then turn two-factor sign-in on again straight away.
+
+## The `/setup` page shows nothing on the internet
+
+That is how it should be. The owner is created only on the server computer: <http://localhost:8081/setup>.
+
+## The admin panel says it works only on the server computer
+
+Owner sign-in over the internet is closed. Open <http://localhost:8081/admin> on the server itself. For a remote server,
+open a tunnel from your own computer, replacing the address:
+
+```bash
+ssh -L 8081:127.0.0.1:8081 user@server-address
+```
+
+While the tunnel is open, the address `http://localhost:8081` works in your browser.
+
+## OBS does not connect
+
+- Check that the service in OBS is exactly **WHIP**, and the address ends with `/whip`.
+- Paste the key again, without spaces. If you made a new one, the old one no longer works.
+- Look at the server log: `docker compose logs --tail 50 syrnykcast`.
+
+## Viewers don't see the video
+
+Open `/check` from a phone without Wi-Fi.
+
+- **HTTPS does not work:** the domain does not point to your address, or TCP 80 and 443 are not open.
+- **The chat does not work:** something between the browser and the server breaks the WebSocket, usually the proxy
+  settings.
+- **The video does not work:** the router does not let the UDP port through. In Docker it is UDP 8189.
+
+If the address on the router's page differs from the one an outside service shows, the provider probably uses CGNAT. Ask
+for a separate public address or rent a VPS.
+
+## A service does not accept the keys
+
+The «Зберегти й перевірити» (Save and check) button says what exactly is wrong:
+
+| Message | What to do |
+|---|---|
+| The service does not know this Client ID | Copy the Client ID again. |
+| The Client ID is right, but the secret is not | Make a new secret and paste it. |
+| The service did not accept the Client ID or the secret | Copy both values. |
+| The service does not know this return address | Add the address from the service card to the app. |
+| The service gave no clear answer | Check the server address or try again in a minute. |
+
+GitHub, GitLab, Google, Twitch and Fluxer check the return address only during a real sign-in. If the keys are right but
+the service talks about `redirect_uri`, compare the address in the app with the address in the card: every character
+matters.
+
+## The bot does not connect
+
+- Open the settings exactly as `http://localhost:8081`, not `127.0.0.1`.
+- Add the second return address from the service card to the Twitch or Google app.
+- Twitch requires the bot's account to have moderator rights in your chat: write `/mod bot_name` there.
+- The YouTube bot disconnected after 7 days: the Google app stayed in Testing mode. Publish it and connect the bot again.
+
+## A viewer cannot sign in
+
+Check that the service in the «Вхід» (Sign-in) section shows that the keys are saved and the check passes. The site
+address in the app must start with `https://` and match the domain.
+
+## Where to look at the logs
+
+Docker:
+
+```bash
+docker compose logs --tail 100 syrnykcast
+```
+
+The dinit service writes to the file `/var/log/syrnykcast.log`. Before showing a log to others, look through it: it may
+contain your address.

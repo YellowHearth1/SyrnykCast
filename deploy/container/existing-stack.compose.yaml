@@ -1,0 +1,35 @@
+# Adds SyrnykCast to a stack that already has Caddy. Use together with that stack's file:
+#   docker compose -f docker-compose.yml -f /path/to/existing-stack.compose.yaml up -d syrnykcast
+# `runtime: runc` keeps this service independent of NVIDIA even when the Docker default is `nvidia`.
+services:
+  syrnykcast:
+    image: syrnykcast:local
+    container_name: syrnykcast
+    runtime: runc
+    restart: unless-stopped
+    environment:
+      SYRNYKCAST_BASE_URL: https://${SYRNYKCAST_DOMAIN:?set SYRNYKCAST_DOMAIN}
+      SYRNYKCAST_ANNOUNCE: ${SYRNYKCAST_DOMAIN}:${SYRNYKCAST_MEDIA_PORT:-8189}
+      SYRNYKCAST_ANNOUNCE_LOCAL: ${SYRNYKCAST_ANNOUNCE_LOCAL:-}
+      SYRNYKCAST_MEDIA_PORT: ${SYRNYKCAST_MEDIA_PORT:-8189}
+      # `syrnykcast setup-link` prints the owner's address with the port published below.
+      SYRNYKCAST_PUBLISHED_LOCAL_PORT: ${SYRNYKCAST_LOCAL_PORT:-8081}
+      SYRNYKCAST_TRUSTED_PROXIES: 172.16.0.0/12
+    ports:
+      - "${SYRNYKCAST_MEDIA_PORT:-8189}:${SYRNYKCAST_MEDIA_PORT:-8189}/udp"
+      # The owner's setup and admin pages. Never publish this on a public address.
+      - "127.0.0.1:${SYRNYKCAST_LOCAL_PORT:-8081}:8081/tcp"
+    volumes:
+      - syrnykcast_data:/data
+    networks:
+      - internal
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 2g
+
+volumes:
+  syrnykcast_data:

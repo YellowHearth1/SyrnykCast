@@ -1,0 +1,7 @@
+/* The QR code on the stream screen (/qr, В-580): a transparent page in OBS, the code fills the
+   source's height and keeps its square, so the streamer sizes it by the source alone. */
+html.qr-root, html.qr-root body.qr-page { background: transparent; margin: 0; height: 100%; overflow: hidden; }
+.qr-place { height: 100%; display: flex; align-items: center; justify-content: center; }
+.qr-place .qr-code { height: 100%; max-width: 100%; }
+.qr-code .qr-label { font-family: var(--font, sans-serif); font-weight: 600; }
+.qr-place .note { color: #fff; background: rgb(0 0 0 / 60%); padding: 0.5em 1em; border-radius: 8px; }

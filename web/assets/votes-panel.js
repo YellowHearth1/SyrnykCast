@@ -1,0 +1,121 @@
+// Polls and predictions above the chat (В-473 and В-474): a compact card that
+// shows the question, the answers with their share, the time left, and lets a signed-in viewer vote
+// or bet channel points with one press. Loaded only while a poll or a prediction is on.
+import { api, el, icon } from './common.js';
+import { t, count } from './i18n.js';
+
+/** Seconds left as «1:05» or «0:09». */
+const clockLeft = (endsAt) => {
+  const left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+};
+
+function timer(endsAt, onEnd) {
+  const node = el('span', { class: 'votes-timer', text: clockLeft(endsAt) });
+  const tick = setInterval(() => {
+    if (!node.isConnected) { clearInterval(tick); return; }
+    node.textContent = clockLeft(endsAt);
+    if (Date.now() >= endsAt) { clearInterval(tick); onEnd(); }
+  }, 1000);
+  return node;
+}
+
+/** A bar under an answer, as wide as its share. */
+const bar = (percent) => {
+  const fill = el('span', { class: 'votes-bar-fill' });
+  fill.style.width = `${percent}%`;
+  return el('span', { class: 'votes-bar', 'aria-hidden': 'true' }, fill);
+};
+
+function pollCard(chat, poll, reload) {
+  const open = !poll.ended && Date.now() < poll.ends_at;
+  const signedIn = Boolean(chat.viewer);
+  const voted = poll.my_vote !== null && poll.my_vote !== undefined;
+  const canBuy = open && signedIn && voted && poll.extra_vote_cost > 0;
+  const status = el('p', { class: 'votes-note', role: 'status' });
+  const amount = el('select', { 'aria-label': t('voteExtraCount') }, ...[1, 5, 10].map((n) => el('option', { value: String(n), text: `+${n}` })));
+  const best = Math.max(...poll.answers.map((answer) => answer.votes));
+  const answers = poll.answers.map((answer, index) => {
+    const mine = poll.my_vote === index;
+    const leading = !open && answer.votes > 0 && answer.votes === best;
+    const label = el('span', { class: 'votes-answer-text' }, mine ? icon('check') : null, el('span', { text: answer.text }));
+    const numbers = el('span', { class: 'votes-numbers', text: `${answer.percent} % · ${count(answer.votes, 'votes')}` });
+    const content = [el('span', { class: 'votes-answer-line' }, label, numbers), bar(answer.percent)];
+    const clickable = open && signedIn && (!voted || canBuy);
+    if (!clickable) return el('li', { class: `votes-answer${mine ? ' is-mine' : ''}${leading ? ' is-leading' : ''}` }, ...content);
+    const button = el('button', { type: 'button', class: `votes-answer${mine ? ' is-mine' : ''}` }, ...content);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      const votes = voted ? Number(amount.value) : 1;
+      try {
+        await api('/api/v1/votes/poll/vote', { method: 'POST', body: { option: index, count: votes } });
+        chat.loadPoints?.();
+        await reload();
+      } catch (error) { status.textContent = error.message; button.disabled = false; }
+    });
+    return el('li', {}, button);
+  });
+  const hint = !signedIn ? t('voteSignIn')
+    : !open ? t('voteEnded')
+      : !voted ? t('voteFree')
+        : canBuy ? t('voteExtra').replace('{cost}', poll.extra_vote_text) : t('voteDone');
+  return el('section', { class: 'votes-card', 'aria-label': t('pollTitle') },
+    el('header', { class: 'votes-head' }, icon('forum-outline'), el('b', { text: t('pollTitle') }),
+      open ? timer(poll.ends_at, reload) : el('span', { class: 'votes-timer', text: t('voteEndedShort') })),
+    el('p', { class: 'votes-question', text: poll.question }),
+    el('ul', { class: 'votes-answers' }, ...answers),
+    el('div', { class: 'votes-foot' }, el('span', { class: 'votes-note', text: hint }), canBuy ? amount : null),
+    status);
+}
+
+function predictionCard(chat, prediction, reload) {
+  const open = prediction.state === 'open' && Date.now() < prediction.locks_at;
+  const signedIn = Boolean(chat.viewer);
+  const total = prediction.outcomes.reduce((sum, outcome) => sum + outcome.points, 0);
+  const status = el('p', { class: 'votes-note', role: 'status' });
+  const mine = prediction.my_bet;
+  const amount = el('input', { type: 'number', min: 1, step: 1, value: '10', class: 'votes-amount', 'aria-label': t('betAmount') });
+  const outcomes = prediction.outcomes.map((outcome, index) => {
+    const share = total ? Math.round((outcome.points / total) * 100) : 0;
+    const won = prediction.winner === index;
+    const line = el('span', { class: 'votes-answer-line' },
+      el('span', { class: 'votes-answer-text' }, won ? icon('trophy-outline') : null, el('span', { text: outcome.text })),
+      el('span', { class: 'votes-numbers', text: `${outcome.points} · ${count(outcome.people, 'people')}` }));
+    const canBet = open && signedIn && (!mine || mine[0] === index);
+    if (!canBet) return el('li', { class: `votes-answer${won ? ' is-leading' : ''}${mine?.[0] === index ? ' is-mine' : ''}` }, line, bar(share));
+    const button = el('button', { type: 'button', class: `votes-answer${mine?.[0] === index ? ' is-mine' : ''}` }, line, bar(share));
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('/api/v1/votes/prediction/bet', { method: 'POST', body: { outcome: index, amount: Number(amount.value) } });
+        chat.loadPoints?.();
+        await reload();
+      } catch (error) { status.textContent = error.message; button.disabled = false; }
+    });
+    return el('li', {}, button);
+  });
+  const state = prediction.state === 'resolved' ? t('betResolved')
+    : prediction.state === 'canceled' ? t('betCanceled')
+      : !open ? t('betLocked')
+        : !signedIn ? t('voteSignIn')
+          : mine ? t('betMore') : t('betHow');
+  return el('section', { class: 'votes-card', 'aria-label': t('predictionTitle') },
+    el('header', { class: 'votes-head' }, icon('star-four-points-outline'), el('b', { text: t('predictionTitle') }),
+      open ? timer(prediction.locks_at, reload) : null),
+    el('p', { class: 'votes-question', text: prediction.title }),
+    el('ul', { class: 'votes-answers' }, ...outcomes),
+    el('div', { class: 'votes-foot' }, el('span', { class: 'votes-note', text: state }), open && signedIn ? amount : null),
+    mine ? el('p', { class: 'votes-note', text: t('betMine').replace('{amount}', String(mine[1])).replace('{outcome}', prediction.outcomes[mine[0]]?.text || '') }) : null,
+    status);
+}
+
+/** Draws the running poll and prediction into the chat's box, or hides it when there is none. */
+export async function showVotes(chat) {
+  const box = chat.votesBox;
+  if (!box) return;
+  const data = await api('/api/v1/votes').catch(() => null);
+  const reload = () => showVotes(chat);
+  const cards = [data?.poll ? pollCard(chat, data.poll, reload) : null, data?.prediction ? predictionCard(chat, data.prediction, reload) : null].filter(Boolean);
+  box.replaceChildren(...cards);
+  box.hidden = !cards.length;
+}

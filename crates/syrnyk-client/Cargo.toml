@@ -1,0 +1,25 @@
+[package]
+name = "syrnyk-client"
+description = "Channels followed by the SyrnykCast app: addresses, stream state and when to notify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The list of blocked sites (В-736) lives in the core with the link rules.
+syrnyk-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+# Signatures of the shared streamer list follow BIP-340, the scheme Nostr uses.
+k256 = { version = "0.14", default-features = false, features = ["schnorr", "std"] }
+sha2 = "0.11"
+hex = "0.4"
+
+[lints]
+workspace = true

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="uk" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Приватність · {{SITE_NAME}}</title>
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/theme.css">
+<script src="/assets/look.js"></script>
+<script type="module" src="/assets/privacy.js"></script>
+</head>
+<body>
+<main class="page prose">
+<article lang="uk" data-language="uk">
+<h1>Ваша приватність</h1>
+<p><b>Сайт не зберігає вашу IP-адресу.</b> Її немає в базі даних, журналах і резервних копіях. Жодна сторінка не показує її ні власнику каналу, ні модераторам.</p>
+
+<section class="card stack"><h2>Що відбувається з адресою</h2>
+<ul>
+<li><b>Поки ви на сайті,</b> сервер мусить знати адресу, щоб надсилати вам відео й чат. Вона лежить лише в оперативній пам'яті на час з'єднання.</li>
+<li><b>Захист від ботів</b> рахує запити за незворотним відбитком адреси. Ключ відбитка випадковий, не записується на диск і змінюється щогодини.</li>
+<li><b>Інші глядачі</b> вашої адреси не бачать: відео йде через сервер, а не між глядачами.</li>
+{{THIRD_PARTIES_UK}}
+</ul></section>
+{{PROXY_PRIVACY_UK}}
+
+<section class="card stack"><h2>Коли ви самі звертаєтесь до іншого сайту</h2>
+<ul>
+<li>Сторінка гри відкривається із сайту каталогу лише після вашого натискання.</li>
+<li>Вхід через Twitch, Google, GitHub чи інший сервіс відбувається на сайті цього сервісу.</li>
+<li>Посилання в чаті й профілях ведуть туди, куди вказують.</li>
+</ul></section>
+
+<section class="card stack"><h2>Що сайт зберігає</h2>
+<ul>
+<li><b>Без входу</b> на сервері не лишається нічого про вас. Налаштування вигляду зберігаються у вашому браузері.</li>
+<li><b>Після входу:</b> ім'я в чаті, аватарка, прив'язаний акаунт, ваші повідомлення й бали, а також ваші налаштування вигляду (тема, розміри, власний CSS), щоб вони діяли на всіх ваших пристроях і в застосунку. На окремому пристрої це можна вимкнути у вікні «Вигляд».</li>
+<li><b>Що ви вживаєте найчастіше.</b> Щоб у меню команд, нагород, емоджі й наліпок ваші улюблені були нагорі на будь-якому пристрої, сайт рахує, скільки разів і коли ви востаннє вибирали кожну з них (не більше сотні в кожному меню). Цей перелік бачите лише ви; він стирається разом з акаунтом. Без входу нещодавні емоджі лишаються тільки у вашому браузері.</li>
+<li><b>Маркер браузера.</b> Під час першого входу сайт записує у ваш браузер файл cookie з випадковим числом. Це не версія браузера й не «відбиток» пристрою. Сайт зберігає лише незворотний хеш цього числа біля вашого акаунта, а якщо Twitch чи Google повідомили перевірену пошту, то й хеш пошти, але не саму адресу. Навіщо: щоб забанена людина не повернулася через інший акаунт. Якщо з браузера забаненого акаунта входить інший, сайт банить його, а модератори можуть розблокувати, коли це інша людина (наприклад, один комп'ютер на родину). IP-адрес сайт для цього не збирає й нікуди нічого не надсилає. Хеші стираються разом з акаунтом, а очищення cookie стирає маркер у браузері.</li>
+<li><b>Ваші повідомлення в чаті бачать усі,</b> а бот може показати їх разом з іменем на Twitch і YouTube.</li>
+<li><b>Якщо стример просить анкету чи тест перед чатом,</b> сайт зберігає ваші відповіді анкети, пункти правил, з якими ви не погодилися, і кількість помилок у тесті. Їх бачать лише стример і модератори.</li>
+<li><b>Якщо ви ввімкнули дзвоник «Сповіщати»,</b> сайт зашифровано зберігає адресу сповіщень вашого браузера (у Google, Mozilla, Apple чи Microsoft) і надсилає туди лише сповіщення про початок етеру. Сервіс браузера бачить, що прийшло сповіщення з цього сайту, але не його текст. Натисніть дзвоник ще раз або перестаньте стежити, і сайт цю адресу забуде.</li>
+<li><b>Застосунок SyrnykCast зі сповіщеннями через UnifiedPush</b> підписується без входу: сайт зашифровано зберігає лише адресу вашого розповсюджувача сповіщень, без імені чи акаунта.</li>
+</ul></section>
+
+<section class="card stack"><h2>Чого сайт не може пообіцяти</h2>
+<p>Людина з повним доступом до комп'ютера сервера може запустити мережеві інструменти й побачити поточні з'єднання. Провайдери теж бачать, що між адресами йде трафік. Програма цього не полегшує, але й заборонити не може.</p>
+<p>Щоб адресу не бачив і сервер, користуйтесь VPN: сайт побачить адресу VPN. Відео потребує UDP, тому через Tor воно зазвичай не працює.</p>
+</section>
+</article>
+
+<article lang="en" data-language="en" hidden>
+<h1>Your privacy</h1>
+<p><b>This site does not store your IP address.</b> It is not in the database, the logs or the backups, and no page shows it to the channel owner or to moderators.</p>
+
+<section class="card stack"><h2>What happens to your address</h2>
+<ul>
+<li><b>While you are here,</b> the server has to know your address to send you video and chat. It stays in memory for as long as the connection lasts.</li>
+<li><b>Protection against bots</b> counts requests by a one-way fingerprint of the address. The fingerprint key is random, is never written to disk and changes every hour.</li>
+<li><b>Other viewers</b> cannot see your address: video goes through the server, not between viewers.</li>
+{{THIRD_PARTIES_EN}}
+</ul></section>
+{{PROXY_PRIVACY_EN}}
+
+<section class="card stack"><h2>When you go to another site yourself</h2>
+<ul>
+<li>A game page is loaded from the catalog's site only after you press it.</li>
+<li>Signing in with Twitch, Google, GitHub or another service happens on that service's site.</li>
+<li>Links in chat and profiles lead where they say.</li>
+</ul></section>
+
+<section class="card stack"><h2>What the site keeps</h2>
+<ul>
+<li><b>Without signing in,</b> the server keeps nothing about you. Appearance settings stay in your browser.</li>
+<li><b>After signing in:</b> your chat name, picture, linked account, messages and points.</li>
+<li><b>What you use most.</b> So that your favourite commands, rewards, emoji and stickers are on top of the menus on any device, the site counts how many times and when you last picked each of them (at most a hundred per menu). Only you see this list; it is deleted together with the account. Without signing in, recent emoji stay in your browser only.</li>
+<li><b>Browser marker.</b> At your first sign-in the site puts a cookie with a random number in your browser. It is not the browser version or a device «fingerprint». The site keeps only an irreversible hash of that number next to your account and, if Twitch or Google reported a verified e-mail address, a hash of the address, never the address itself. Why: so that a banned person cannot return through another account. If another account signs in from a banned account's browser, the site bans it, and the moderators can unban it when it is a different person (one computer for a family, for example). The site collects no IP addresses for this and sends nothing anywhere. The hashes are deleted together with the account, and clearing cookies removes the marker from the browser.</li>
+<li><b>Everyone can read your chat messages,</b> and the bot may show them with your name on Twitch and YouTube.</li>
+<li><b>If the streamer asks for a form or a test before the chat,</b> the site keeps your form answers, the rule points you did not agree with and the number of mistakes in the test. Only the streamer and the moderators see them.</li>
+<li><b>If you turned on the «Notify me» bell,</b> the site keeps your browser's notification address (at Google, Mozilla, Apple or Microsoft) encrypted and sends only a notice that a stream started there. The browser's service sees that a notice came from this site, but not its text. Press the bell again or stop following, and the site forgets that address.</li>
+<li><b>The SyrnykCast app with UnifiedPush notifications</b> subscribes without signing in: the site keeps only your notification distributor's address, encrypted, with no name or account.</li>
+</ul></section>
+
+<section class="card stack"><h2>What the site cannot promise</h2>
+<p>Someone with full access to the server computer can run network tools and see current connections. Internet providers also see traffic between addresses. This program does not make that easier, but it cannot prevent it.</p>
+<p>To hide your address from the server too, use a VPN: the site then sees the VPN's address. Video needs UDP, so it usually does not work over Tor.</p>
+</section>
+</article>
+</main>
+</body>
+</html>

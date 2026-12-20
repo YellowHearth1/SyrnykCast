@@ -1,0 +1,8 @@
+{
+  "name": "syrnykcast-web-tests",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": { "test": "node e2e.mjs", "chromium": "node browsers.mjs chromium", "firefox": "node browsers.mjs firefox" },
+  "devDependencies": { "playwright-core": "1.57.0" }
+}

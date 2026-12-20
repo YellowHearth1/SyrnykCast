@@ -1,0 +1,22 @@
+[Unit]
+Description=SyrnykCast
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=syrnykcast
+Group=syrnykcast
+ExecStart=/usr/bin/syrnykcast serve --config /etc/syrnykcast/config.toml
+Restart=on-failure
+StateDirectory=syrnykcast
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/syrnykcast
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

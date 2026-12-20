@@ -1,0 +1,46 @@
+# Maintainer: YellowHearth1
+# Builds the checkout this file belongs to: cd packaging/arch && makepkg -si
+pkgname=syrnykcast
+pkgver=0.0.1
+pkgrel=1
+pkgdesc='Self-hosted low-latency live streaming with a unified multi-platform chat'
+arch=('x86_64')
+url='https://github.com/YellowHearth1/SyrnykCast'
+license=('Apache-2.0')
+depends=('caddy' 'gcc-libs' 'glibc')
+optdepends=('ffmpeg: encoder tests, emoji and banner compression'
+            'polkit: apply Caddy and firewall settings from the setup wizard'
+            'nftables: firewall rules from the setup wizard')
+makedepends=('cargo' 'clang' 'cmake')
+install=syrnykcast.install
+options=('!lto' '!debug')
+
+_root() { realpath "$startdir/../.."; }
+
+build() {
+  cd "$(_root)"
+  CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked -p syrnykcast
+}
+
+check() {
+  cd "$(_root)"
+  CARGO_TARGET_DIR="$srcdir/target" cargo test --release --locked -p syrnyk-core
+}
+
+package() {
+  local root; root="$(_root)"
+  install -Dm755 "$srcdir/target/release/syrnykcast" "$pkgdir/usr/bin/syrnykcast"
+  install -Dm644 "$root/deploy/syrnykcast.example.toml" "$pkgdir/usr/share/syrnykcast/config.example.toml"
+  install -Dm644 "$root/deploy/polkit/ua.syrnykcast.network.policy" "$pkgdir/usr/share/polkit-1/actions/ua.syrnykcast.network.policy"
+  install -Dm644 "$root/deploy/dinit/syrnykcast" "$pkgdir/etc/dinit.d/syrnykcast"
+  install -Dm644 "$root/deploy/dinit/syrnykcast-firewall" "$pkgdir/etc/dinit.d/syrnykcast-firewall"
+  install -Dm755 "$root/deploy/openrc/syrnykcast" "$pkgdir/etc/init.d/syrnykcast"
+  install -Dm644 "$root/deploy/systemd/syrnykcast.service" "$pkgdir/usr/lib/systemd/system/syrnykcast.service"
+  install -Dm644 "$startdir/syrnykcast.sysusers" "$pkgdir/usr/lib/sysusers.d/syrnykcast.conf"
+  install -Dm644 "$startdir/syrnykcast.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/syrnykcast.conf"
+  install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # The nudity filter's model: a separate file under AGPL-3.0, installed into the data folder at start.
+  install -Dm644 "$root/third_party/nudenet/320n.onnx" "$pkgdir/usr/share/syrnykcast/nudenet/320n.onnx"
+  install -Dm644 "$root/third_party/nudenet/README.md" "$pkgdir/usr/share/syrnykcast/nudenet/README.md"
+  install -Dm644 "$root/third_party/nudenet/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/NudeNet-LICENSE"
+}

@@ -1,0 +1,65 @@
+[package]
+name = "syrnykcast"
+description = "Self-hosted low-latency live streaming platform with a unified multi-platform chat."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Talks to the public Nostr relays of the shared streamer list.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+syrnyk-core.workspace = true
+syrnyk-media.workspace = true
+syrnyk-bridge.workspace = true
+syrnyk-client.workspace = true
+# Only to check an envelope's format before the relay keeps it (docs/MESSENGER-PROTOCOL.md, slice 3).
+syrnyk-msg.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+futures-util.workspace = true
+url.workspace = true
+axum = { version = "0.8", features = ["ws", "macros"] }
+tower-http = { version = "0.7", features = ["set-header", "limit", "trace", "compression-gzip"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+# Browser notifications need P-256 and AES-GCM (`push_crypto`); the crate is already built for
+# TLS and WebRTC, so this adds nothing new to the build.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+# Runs the NudeNet model of the nudity filter inside the server, in pure Rust.
+tract-onnx = "0.23"
+sha2 = "0.11"
+sha1 = "0.11"
+qrcode = { version = "0.14", default-features = false }
+hmac = "0.13"
+subtle = "2"
+getrandom = "0.4"
+base64 = "0.23"
+hex = "0.4"
+# Archives for moving the site to another computer (`moving.rs`); already in the build through tract.
+tar = { version = "0.4", default-features = false }
+ipnet = { version = "2", features = ["serde"] }
+# Reads the gzip-compressed country database (`geo`); already in the build through compression.
+flate2 = "1"
+ammonia = "4"
+quick-xml = "0.42"
+rust-embed = "8"
+mime_guess = "2"
+landlock = "0.4"
+# Free disk space for the limits of subscribers' packs (`disk.rs`) and the memory cap of FFmpeg for pictures
+# (`images.rs`); already in the build through tempfile.
+rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+{
+  "identifier": "main",
+  "description": "Only the app's own pages may use the app. When the window shows a channel's site, that site is an ordinary remote page and gets no access.",
+  "webviews": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "notification:default",
+    "allow-channels",
+    "allow-add-channel",
+    "allow-remove-channel",
+    "allow-set-notify",
+    "allow-open-window",
+    "allow-show-page",
+    "allow-directory",
+    "allow-app-settings",
+    "allow-set-user-agent",
+    "allow-set-region-closed",
+    "allow-system-locale"
+  ]
+}

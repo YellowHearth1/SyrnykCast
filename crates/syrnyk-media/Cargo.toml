@@ -1,0 +1,33 @@
+[package]
+name = "syrnyk-media"
+description = "Encoder detection, quality presets and the WHIP/WHEP media relay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+str0m = { version = "0.25", default-features = false, features = ["aws-lc-rs"] }
+subtle = "2"
+# Named pipes between the relay and FFmpeg for server-made quality layers (`transcode`), and the
+# media socket's buffer sizes for 4K and 8K broadcasts (`relay`).
+rustix = { version = "1.1", default-features = false, features = ["fs", "net", "std"] }
+# Forwarding the broadcast to Twitch and YouTube over RTMPS (`rtmp`): the same TLS library and
+# certificate check as the server's HTTP client, so nothing new is built.
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+# Only the tests read JSON; the library itself never does.
+serde_json.workspace = true
+# A certificate for the local TLS test of RTMPS.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+
+[lints]
+workspace = true

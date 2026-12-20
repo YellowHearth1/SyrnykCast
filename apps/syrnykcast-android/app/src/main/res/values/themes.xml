@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the window before Compose draws: no AppCompat, the platform's own theme. -->
+<resources>
+    <style name="Theme.SyrnykCast" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

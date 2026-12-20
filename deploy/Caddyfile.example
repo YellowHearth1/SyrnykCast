@@ -1,0 +1,11 @@
+# Майстер створює такий блок автоматично у /etc/caddy/syrnykcast.caddy.
+stream.example.ua {
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+	header -Server
+	# Without this Caddy writes failed requests, with visitors' addresses, to its log.
+	handle_errors {
+		respond "Сервер тимчасово недоступний" {err.status_code}
+	}
+}

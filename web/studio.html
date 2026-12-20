@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="uk" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Студія · {{SITE_NAME}}</title>
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/custom.css">
+<script src="/assets/look.js"></script>
+<script type="module" src="/assets/studio.js"></script>
+</head>
+<body>
+<div class="studio">
+  <header class="topbar">
+    <a class="brand" href="/">{{SITE_NAME}}</a>
+    <span class="live" id="live"></span>
+    <span class="count" id="viewers"></span>
+    <span class="spacer"></span>
+    <span id="look-slot"></span>
+    <a href="/admin">Налаштування</a>
+  </header>
+  <div class="studio-main">
+    <section class="chat" id="chat" aria-label="Спільний чат"></section>
+    <aside class="studio-side">
+      <form class="card stack" id="stream">
+        <h2>Зараз в етері</h2>
+        <label class="field">Назва<input id="title" maxlength="140"></label>
+        <label class="field">Гра або категорія<small>Назва чи посилання: каталог, Steam або itch.io</small>
+          <input id="game" maxlength="500" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="game-results" aria-expanded="false"></label>
+        <div class="game-results" id="game-results" role="listbox" aria-label="Знайдені ігри" hidden></div>
+        <a class="note" id="game-catalog" target="_blank" rel="noopener noreferrer" hidden>Усі ігри в каталозі</a>
+        <details class="game-own">
+          <summary>Свої дані про гру</summary>
+          <div class="stack">
+            <label class="field">Посилання на гру<input id="game-url" type="url" inputmode="url" placeholder="https://"></label>
+            <label class="field">Короткий опис<textarea id="game-description" maxlength="1500"></textarea></label>
+            <label class="field">Обкладинка<input id="game-cover" type="file" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+          </div>
+        </details>
+        <div class="game-preview" id="game-preview" hidden></div>
+        <fieldset class="sync-targets"><legend>Оновити також на</legend>
+          <label class="check"><input type="checkbox" id="sync-twitch" checked>Twitch</label>
+          <label class="check"><input type="checkbox" id="sync-youtube" checked>YouTube</label>
+        </fieldset>
+        <p class="note" id="stream-note" role="status"></p>
+        <div id="sync-results"></div>
+        <button class="primary" type="submit">Оновити</button>
+      </form>
+      <section class="card stack tools-card" id="tools" hidden><h2>Інструменти етеру</h2><div class="stack" id="tools-body"></div></section>
+      <section class="card"><h2>Платформи</h2><div id="connections"></div></section>
+      <section class="card" id="requests-card" hidden><h2>Замовлення відео</h2><div id="requests"></div></section>
+      <section class="card"><h2>Покарання</h2><div id="sanctions"></div></section>
+      <section class="card" id="hidden-names-card" hidden></section>
+    </aside>
+  </div>
+</div>
+<dialog id="look" class="wide" aria-label="Вигляд сайту"></dialog>
+</body>
+</html>

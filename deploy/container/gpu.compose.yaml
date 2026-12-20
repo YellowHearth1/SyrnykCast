@@ -1,0 +1,9 @@
+# Optional: lets the encoder test and FFmpeg inside the container use an NVIDIA card.
+# SyrnykCast itself does not need it, because OBS encodes on the host.
+#   docker compose -f compose.yaml -f gpu.compose.yaml up -d
+services:
+  syrnykcast:
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all

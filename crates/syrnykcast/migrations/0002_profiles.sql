@@ -1,0 +1,9 @@
+ALTER TABLE identities ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE proofs ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE people ADD COLUMN avatar_hash TEXT;
+CREATE TABLE avatars (
+  hash TEXT PRIMARY KEY,
+  mime TEXT NOT NULL,
+  data BLOB NOT NULL,
+  created_at INTEGER NOT NULL
+);

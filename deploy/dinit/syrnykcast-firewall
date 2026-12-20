@@ -1,0 +1,4 @@
+# Restores the firewall rules after a reboot. Installed into /etc/dinit.d by the package.
+type = scripted
+command = /usr/bin/syrnykcast network-apply --plan /etc/syrnykcast/network-plan.json --firewall-only
+depends-on = network.target

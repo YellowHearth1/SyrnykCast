@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="uk" data-theme="syrnyk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="wzTitle">Налаштування SyrnykCast</title>
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="stylesheet" href="/assets/app.css">
+<script type="module" src="/assets/wizard.js"></script>
+</head>
+<body>
+<header class="topbar"><span class="brand">SyrnykCast</span><span class="spacer"></span><a href="/help" target="_blank"><span data-i18n="wzHelp">Довідка</span></a></header>
+<main class="page">
+  <h1><span data-i18n="wzHeading">Налаштування сервера</span></h1>
+  <p class="err" id="fatal" role="alert" hidden></p>
+  <div id="fatal-ai"></div>
+  <form class="card stack" id="form">
+    <h2><span data-i18n="wzWhere">1. Де працюватиме сайт</span></h2>
+    <label class="check"><input type="radio" name="mode" value="domain" checked> <span data-i18n="wzModeDomain">З власним доменом, для глядачів з інтернету</span></label>
+    <label class="check"><input type="radio" name="mode" value="cloudflare"> <span data-i18n="wzModeCloudflare">З власним доменом через Cloudflare Tunnel, коли провайдер не дає публічної IP-адреси</span></label>
+    <label class="check"><input type="radio" name="mode" value="vps"> <span data-i18n="wzModeVps">З власним доменом через свій VPS, коли провайдер не дає публічної IP-адреси: усе разом із відео</span></label>
+    <label class="check"><input type="radio" name="mode" value="local"> <span data-i18n="wzModeLocal">Лише на цьому комп'ютері, щоб спробувати</span></label>
+    <div class="stack" id="domain-fields">
+      <label class="field"><span data-i18n="wzDomain">Домен</span><small data-i18n="wzDomainHint">Наприклад stream.example.ua. Можна вставити й повну адресу з https://: зайве майстер прибере сам.</small><input id="domain" autocomplete="off" inputmode="url" spellcheck="false"></label>
+    </div>
+    <div class="stack" id="dyndns-fields">
+      <label class="check"><input id="dyndns-on" type="checkbox"> <span data-i18n="wzDyndnsOn">Моя публічна IP-адреса змінюється: хай сервер сам оновлює запис домену (динамічний DNS)</span></label>
+      <div class="stack" id="dyndns-details" hidden>
+        <label class="field"><span data-i18n="wzDnsService">Служба DNS</span><small data-i18n="wzDnsServiceHint">Та, де зараз лежать записи вашого домену.</small><select id="dyndns-provider"><option value="cloudflare" data-i18n="wzDnsCloudflare">Cloudflare, запис «DNS only», без проксі</option><option value="desec" data-i18n="wzDnsDesec">deSEC, безплатні домени dedyn.io</option></select></label>
+        <label class="field"><span data-i18n="wzDnsToken">Токен служби DNS</span><small id="dyndns-hint"></small><input id="dyndns-token" type="password" autocomplete="off" spellcheck="false"></label>
+      </div>
+    </div>
+    <div class="stack" id="vps-fields" hidden>
+      <p class="note"><span data-i18n="wzVpsNote">VPS — орендований сервер з публічною адресою, від кількох євро на місяць. Цей комп'ютер сам з'єднується з ним через WireGuard, і VPS пересилає сюди глядачів, чат і відео. Провайдер VPS бачить адреси глядачів, як і будь-який провайдер інтернету, але не вміст: HTTPS і відео розшифровує лише цей комп'ютер.</span></p>
+      <label class="field"><span data-i18n="wzVpsAddress">Адреса VPS</span><small data-i18n="wzVpsAddressHint">Публічна IPv4-адреса сервера з панелі провайдера VPS, наприклад 203.0.113.5. Запис A домену має вказувати на неї.</small><input id="vps-address" autocomplete="off" inputmode="decimal" spellcheck="false"></label>
+    </div>
+    <div class="stack" id="cloudflare-fields" hidden>
+      <div class="card stack" role="note">
+        <b><span data-i18n="wzCfSees">Що бачить Cloudflare</span></b>
+        <p><span data-i18n="wzCfSees1">Cloudflare розшифровує весь трафік сайту на своїх серверах. Він бачить IP-адреси ваших глядачів, сторінки, які вони відкривають, і повідомлення чату. Тобто ви жертвуєте частиною приватності своїх глядачів. Сайт покаже їм спокійну примітку про це.</span></p>
+        <p><span data-i18n="wzCfSees2">Інших сайтів SyrnykCast це не стосується: до них ваш сайт і ваш браузер звертаються напряму, не через Cloudflare.</span></p>
+        <p class="note"><span data-i18n="wzCfSees3">Якщо провайдер дає публічну адресу, хай і змінну, обійдіться без Cloudflare: виберіть «З власним доменом» і налаштуйте динамічний DNS. Відео через тунель глядачі поза домашньою мережею поки не отримають: для нього потрібен VPS або IPv6.</span></p>
+        <label class="check"><input id="accept-cloudflare" type="checkbox"> <span data-i18n="wzCfAccept">Я розумію, що бачить Cloudflare, і вмикаю тунель</span></label>
+      </div>
+      <label class="field"><span data-i18n="wzTunnelToken">Токен тунелю</span><small id="token-hint" data-i18n="wzTunnelTokenHint">У панелі Cloudflare: Networking → Tunnels → Create a tunnel. Вставте сюди команду встановлення, яку покаже Cloudflare, цілком: майстер сам візьме з неї токен. Токен зберігається зашифрованим.</small><input id="tunnel-token" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="note" id="service-url"></p>
+    </div>
+    <label class="check" id="external-row"><input id="external" type="checkbox" checked> <span data-i18n="wzExternal">Дізнатися мою публічну адресу через ipify.org та icanhazip.com</span></label>
+    <details class="advanced" id="advanced">
+      <summary><span data-i18n="wzAdvanced">Додатково: переїзд і порти</span></summary>
+      <div class="stack">
+        <p class="note"><span data-i18n="wzPortsNote">Майстер уже вибрав вільні порти. Змінюйте їх, лише якщо перевірка про це попросить.</span></p>
+        <div class="stack" id="domain-advanced">
+          <label class="field"><span data-i18n="wzPrevious">Старий домен</span><small data-i18n="wzPreviousHint">Заповніть лише під час переїзду. Відвідувачів буде перенаправлено на новий.</small><input id="previous" autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span data-i18n="wzHttpsPort">Порт HTTPS</span><small data-i18n="wzHttpsPortHint">Залиште 443, якщо провайдер його не блокує.</small><input id="https-port" type="number" min="1" max="65535"></label>
+        </div>
+        <label class="field"><span data-i18n="wzAppPort">Внутрішній порт сервера</span><small data-i18n="wzAppPortHint">Він доступний лише на цьому комп'ютері.</small><input id="app-port" type="number" min="1024" max="65535"></label>
+        <label class="field"><span data-i18n="wzMediaPort">UDP-порт для відео</span><input id="media-port" type="number" min="1024" max="65535"></label>
+        <div class="stack" id="port-buttons"></div>
+      </div>
+    </details>
+    <div id="where-manual"></div>
+    <button class="primary" type="submit"><span data-i18n="wzCheck">Перевірити</span></button>
+  </form>
+  <section class="card stack" id="report-box" hidden>
+    <h2><span data-i18n="wzResult">2. Результат перевірки</span></h2>
+    <div id="report"></div>
+    <div id="report-ai"></div>
+  </section>
+  <section class="card stack" id="apply-box" hidden>
+    <h2><span data-i18n="wzApplyHeading">3. Застосування</span></h2>
+    <p class="note"><span data-i18n="wzApplyNote">Налаштування збережуться у вашій теці. Для Caddy та брандмауера система попросить пароль адміністратора.</span></p>
+    <button class="primary" id="save" type="button"><span data-i18n="wzSave">Зберегти й застосувати</span></button>
+    <div id="apply-result" class="stack"></div>
+    <div id="apply-manual"></div>
+  </section>
+  <section class="card stack" id="launch-box" hidden>
+    <h2><span data-i18n="wzLaunchHeading">4. Запуск</span></h2>
+    <div class="row"><button class="primary" id="launch" type="button"><span data-i18n="wzLaunch">Запустити сервер</span></button><button id="stop" type="button"><span data-i18n="wzStop">Зупинити</span></button></div>
+    <div id="launch-result" class="stack"></div>
+  </section>
+</main>
+</body>
+</html>

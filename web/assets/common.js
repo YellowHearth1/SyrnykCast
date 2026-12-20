@@ -1,0 +1,90 @@
+// Helpers shared by every page. All text reaches the page through textContent.
+
+/** Calls the JSON API and throws an Error with a readable message on failure. */
+export async function api(path, options = {}) {
+  const init = { method: options.method || 'GET', headers: {}, credentials: 'same-origin' };
+  if (options.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(options.body);
+  }
+  const response = await fetch(path, init);
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!response.ok) throw Object.assign(new Error(data?.error || 'Не вдалося виконати запит.'), { data });
+  return data;
+}
+
+/** Creates an element with properties and children. */
+export function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key in node && key !== 'list') node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.filter((child) => child !== null && child !== undefined));
+  return node;
+}
+
+export const $ = (selector, root = document) => root.querySelector(selector);
+
+export function formatTime(ms) {
+  return new Intl.DateTimeFormat('uk-UA', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms));
+}
+
+/** Keeps the layout equal to the visible area when a phone keyboard opens. */
+export function trackViewport() {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const update = () => {
+    document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
+    const keyboardOpen = viewport.height < window.screen.height * 0.62 && document.activeElement?.tagName === 'INPUT';
+    document.body.classList.toggle('keyboard-open', keyboardOpen);
+    window.scrollTo(0, 0);
+  };
+  viewport.addEventListener('resize', update);
+  document.addEventListener('focusin', update);
+  document.addEventListener('focusout', () => setTimeout(update, 120));
+  update();
+}
+
+export function registerServiceWorker() {
+  navigator.serviceWorker?.register('/sw.js').catch(() => {});
+}
+
+/** Opens the appearance window; its code loads only when somebody asks for it. */
+export function openLook(dialog) {
+  return import('./look-panel.js').then((module) => module.openLookDialog(dialog));
+}
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** An icon from /assets/icons.svg (Material Design Icons, see THIRD-PARTY-NOTICES.md). */
+export function icon(name) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', `/assets/icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** Changes which icon an element shows. */
+export function setIcon(holder, name) {
+  holder.querySelector('use')?.setAttribute('href', `/assets/icons.svg#${name}`);
+}
+
+/** Adds the button that opens the appearance window. */
+export function addLookButton(container, dialog, label) {
+  if (!window.syrnykLook || !container || !dialog) return;
+  container.append(el('button', { type: 'button', class: 'icon-button look-button', title: label, 'aria-label': label, onclick: () => openLook(dialog).catch(() => {}) }, icon('palette-outline')));
+}
+
+// Links outside the registry of safe sites stay plain text in chat; the page warns before a link
+// is sent or saved. The registry comes from the server, which enforces it.
+let safeSitesPromise = null;
+export const loadSafeSites = () => (safeSitesPromise ||= api('/api/v1/media/safe-sites').catch(() => ({ names: '', sites: [] })));

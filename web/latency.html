@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="uk" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Тест затримки · {{SITE_NAME}}</title>
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/assets/latency.css">
+<script src="/assets/look.js"></script>
+<script type="module" src="/assets/latency.js"></script>
+</head>
+<body>
+<main class="latency-page">
+  <h1>Тест затримки</h1>
+  <form class="row" id="setup">
+    <label class="field grow">Канал Twitch<input id="channel" autocomplete="off" spellcheck="false" placeholder="назва_каналу"></label>
+    <button class="primary" type="submit">Відкрити плеєри</button>
+    <button id="capture" type="button" disabled>Почати вимірювання</button>
+  </form>
+  <p class="note" id="hint">У OBS додайте Browser Source 1920×1080 з адресою <code></code> на весь кадр. Потім запустіть трансляцію на SyrnykCast і Twitch одночасно.</p>
+  <p class="err" id="error" role="alert" hidden></p>
+  <section class="latency-players">
+    <figure><figcaption>SyrnykCast</figcaption><div class="latency-frame" id="own-frame"><video id="own" autoplay muted playsinline></video></div></figure>
+    <figure><figcaption id="second-title">Twitch</figcaption><div class="latency-frame" id="second-frame"></div></figure>
+  </section>
+  <section class="card">
+    <table>
+      <thead><tr><th>Вимір</th><th>Медіана</th><th>90 %</th><th>Кадрів</th></tr></thead>
+      <tbody id="stats"></tbody>
+    </table>
+    <p class="latency-verdict" id="verdict"></p>
+    <button id="copy" type="button" hidden>Скопіювати результат</button>
+  </section>
+</main>
+</body>
+</html>

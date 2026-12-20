@@ -1,0 +1,183 @@
+# Security model
+
+[Українською](SECURITY.uk.md)
+
+The main threat: someone finds a bug in a server exposed to the internet on the streamer's home computer.
+
+## What we protect
+
+Files in the home folder, browser cookies and passwords, platform keys, the owner's and moderators' accounts.
+
+## Protection already in place
+
+| Threat | Protection |
+|---|---|
+| A server break-in gives access to files | Landlock allows reading only system folders and the data folder |
+| GPU drivers need wider access | A separate helper without a TCP network and without access to home folders accepts only three checked requests |
+| Phishing links in the chat (look-alike domains, punycode, IP, a name and password in the address, shorteners, `javascript:`) | The server itself checks every link from the site, Twitch and YouTube (`syrnyk_core::link_safety`, no outside services); a suspicious one does not become a link but goes to the staff queue; the rest open only through the big `/go` warning, which takes the address from the stored message by id or only from the channel's texts (`?u=`, not an open redirect), with `rel="noopener noreferrer nofollow"`; the owner's «Allowed» and «Blocked» domains (В-712); a person's «Trusted domains» only in their browser, not for suspicious ones (В-735); the list of blocked sites built into the program, stronger than «Allowed» (В-736) |
+| A malicious file posing as a picture (a polyglot with HTML in the tail, metadata, SVG with a script, a compression «bomb») | The server rebuilds every picture (owner and viewer uploads, emoji import, avatars from other sites) from its own parts (`image_clean`, our own parser without `unsafe` and without outside crates): only the needed PNG, GIF, WebP and JPEG blocks, without the tail, text, EXIF, XMP, profiles and unknown blocks, at most 1000 frames, an animation frame (GIF, APNG, WebP) no bigger than the picture itself. The type is by content; SVG and documents are not accepted. Before decoding, FFmpeg in an isolated helper has a limit of 40 Mpx per frame and 400 Mpx in total. Served with an exact `Content-Type`, `nosniff` and the CSP `default-src 'none'` (В-713, in part) |
+| A malicious image attacks FFmpeg | Processing in the helper, a forced format, `protocol_whitelist file`, a time limit, a process memory limit of 2 GiB (`RLIMIT_AS`) and two threads each for decoding, filters and encoding (В-713) |
+| The owner's password is stolen | A TOTP second factor, one-time codes, reuse protection, lockout after 8 errors, an owner session of one day |
+| Someone else's owner session over the internet | The password and 2FA change only on the server computer, a password change needs the old password and a code, after it other browsers are signed out |
+| Broken CSS locks the admin panel | The streamer's own CSS is not loaded in the admin panel, in the first setup and in the access check |
+| Injecting CSS through theme colours | A colour is accepted only as `#rrggbb`, the rest of the look only from a list of values and within numeric bounds |
+| The owner's GitHub or Twitch account is stolen | The owner signs in only with a password; an outside account does not open the admin panel |
+| Impersonating another person | Identity by a permanent ID, proofs of profile ownership, protection against similar names |
+| Cross-site request forgery | An `Origin` check, SameSite cookies, a CSP without inline scripts |
+| XSS in the chat | Text only through `textContent`, the owner's HTML goes through `ammonia` |
+| Requests to the internal network (SSRF) | `GuardedClient` rejects private addresses, also after DNS and redirects |
+| A leak from a database backup | Tokens and keys are encrypted with XChaCha20-Poly1305, sessions are stored as hashes |
+| The wizard opened by another site | Only 127.0.0.1, a `Host` check, a random token |
+| Caddy and firewall changes | A separate command with root rights, a strict plan check, no shell, a Caddy rollback |
+| Trackers | Outside scripts, fonts and pictures are forbidden, avatars are copied to the server |
+| A game page from another site | Only the catalogue's address, only after a press, `sandbox` without access to cookies and the page, only the height is accepted ([details](GAMES.md)) |
+| Bypassing SSRF protection through a proxy or special IPv6 | The client takes no proxy from the environment; IPv4-compatible addresses, Teredo, site-local and the discard range are forbidden |
+| A personal token for creating a sign-in app | Only the owner, only servers with a public address through `GuardedClient`, one request, the value is not kept and does not get into logs, marked as sensitive |
+| Checking sign-in keys | The request goes only to the service's own address, with a code that cannot exist; the secret is not returned to the browser, the number of checks is limited |
+| Connecting the bot from the server computer | The return comes to the same local port, the state is one-time; the flow cookie `SameSite=Lax` lives 10 minutes and gives nothing without the state, the owner cookie stays `Strict` |
+| A forgotten owner password | Only a command on the server itself issues a new random password; all owner sessions end |
+| A banned person comes back through another account | The same verified email from Twitch or Google: sign-in is refused; a new account in a browser with a banned person's marker is banned on the site, the staff decide in the «Схоже на обхід бана» (Looks like ban evasion) queue. The marker is 128 random bits in the `__Host-sc_browser` cookie, issued only at sign-in; the database holds only HMAC-SHA-256 of the marker and the email with the server secret `identity_pepper`, no IP addresses and no «fingerprints»; the marker does not ban the owner or moderators (В-702…В-704) |
+| A leak of viewers' IP addresses | The database has no such fields, the logs don't contain them, limits are counted by a fingerprint with a key that lives an hour in memory. Caddy with `handle_errors` does not write failed requests with addresses ([details](guide/privacy.md)) |
+| Other accounts reading the database files | The database files have mode 0600, deleted data is overwritten (`secure_delete`) |
+| Commands in text through the bot | Every line goes through `format_for` or `format_announcement`: the filter, links, mentions, length; a mention is only one word |
+| Actions on other people | The server checks the rights for every action of the person card, the owner cannot be punished, the platforms' answers are shown honestly |
+| A fake channel in the shared feed | Records are signed with BIP-340, the app accepts a record only when the site itself confirms the key through `/api/v1/directory`; addresses only `https://`, pictures only from the same site |
+| Channel pages in the app | Remote pages have no access to the app's commands; only channels from the list open |
+| Memory exhaustion by video sessions | The session list is limited, old entries are forgotten |
+
+## Threat model by feature (В-714)
+
+For each feature: what outside data reaches the server, who may attack and why, what stops them and what remains. A new
+feature adds a row here together with its code. «Fuzzing» means checking a parser with millions of random and corrupted
+inputs.
+
+| Feature | Outside data in | Who attacks and why | Protection | What remains |
+|---|---|---|---|---|
+| Owner sign-in | password, TOTP code, cookie | anyone from the internet: take over the admin panel | password and TOTP, lockout after 8 errors, a one-day session, password and 2FA changes only from the server computer, a `Strict` cookie | phishing of the owner themselves |
+| Viewer sign-in through Twitch, Google and others | the profile from the provider | a viewer: pass themselves off as someone else | identity is the provider's permanent ID, names cannot be similar (`display_name_key`), an outside account does not open the admin panel | the provider's honesty |
+| The site's chat | WebSocket frames, message text | a viewer: XSS, flooding, evading the filter | an `Origin` check, a frame up to 24 KiB, more than 20 frames in 10 s means refusal and then closing the connection, up to 5 messages in 5 s per person, slow mode, a length limit, the word and language filter, `chat_guard::tame` (limits on bytes, lines, marks and emoji), output only through `textContent` | proptest and the `chat_text` fuzzing target (В-714); parsing of the JSON frame is not fuzzed |
+| Messages from Twitch and YouTube | text, names, platform events | anyone on the platform: XSS, phishing, the flag of muscovy | the same output through `textContent`, link checks (В-712), replacing 🇷🇺, identity by the platform's ID; outwards only through `format_for` | — |
+| Links in the chat and the channel description | addresses | a phisher: lure out a password or money; an offending site with a bot | `syrnyk_core::link_safety`, the staff queue, the big `/go` warning by message id or from the channel's texts, «Allowed» and «Blocked» domains (В-712), trust only on the device (В-735), the list of blocked sites in the program (В-736) | the built-in list of known domains is incomplete; an unknown domain with no similarity opens through `/go` with a warning |
+| Pictures: stickers, emoji, badges, avatars, reward pictures | PNG, GIF, WebP, JPEG files; attempts at SVG and documents | a viewer with upload rights, an outside site emoji are imported from: a polyglot, SVG with a script, a compression «bomb», an FFmpeg vulnerability | `image_clean` rebuilds the file from its own parts, type by content, SVG is not accepted, limits on frames and pixels, FFmpeg in an isolated helper with a time limit and a 2 GiB memory limit, served with `nosniff` and a CSP (В-713) | the memory limit is set right after FFmpeg starts, not before (not possible otherwise without `unsafe`); if the system does not accept it, FFmpeg runs without it and the log says so |
+| Alert sounds | OGG, MP3, WAV, FLAC up to 20 MiB | a person with the right to manage the site | type by signature, a size limit; FFmpeg with a forced format, only local files and a time limit (in the isolated helper, if there is one) re-encodes the first audio track to Opus without covers, tags, chapters and the tail, no longer than 20 min; served with an exact type and `nosniff` | parsing of containers and codecs by FFmpeg itself (a vulnerability in it is held back by the helper's isolation) |
+| Fonts for alerts and the OBS chat | WOFF2, WOFF, TTF, OTF up to 4 MiB | a person with the right to manage the site: a polyglot with HTML in the tail, a damaged font | type by content; `font_check` reads the file's structure (the table directory, the bounds of each table, glyph outlines, the declared length in WOFF and WOFF2), the tail after TTF and OTF is dropped, WOFF and WOFF2 with a tail or private data and TTC collections are not accepted; served with an exact type and `nosniff` (В-713) | the outlines and tables themselves are checked by the browser before drawing |
+| Link previews | HTML and pictures of outside sites | the owner of the linked site: SSRF, a «bomb», XSS | `GuardedClient`, a page up to 1 MiB, a picture up to 8 MiB and through `image_clean` and the nudity filter, text only through `textContent`; the page headers are read by `links::page_info` | proptest and the `page_info` fuzzing target (В-714) |
+| WHIP and WHEP video | SDP, RTP and RTCP packets over UDP | anyone: hijack the stream, exhaust memory | WHIP only with the stream key, the session list is limited | Landlock does not limit the helper's UDP; packets are parsed by the WebRTC library |
+| Stream recordings | the `Range` header | a viewer: read outside the file | range bounds are checked, otherwise a 416 answer; numbers only from digits | proptest and the `http_range` fuzzing target (В-714) |
+| The program API `/api/v1/app/…` (RustTheater, the app) | a token, JSON | whoever found the token | a token per program, `no-store`, only the token's name and number in the log | a token works until it is revoked |
+| OBS widgets | — | anyone with the widget's address | widgets only read events without names or personal data | — |
+| Webhooks and outgoing notifications | addresses from the owner | SSRF | `GuardedClient`; only the owner allows a private address with a separate box | — |
+| The Donatello callback | the donation JSON | anyone: forge a donation | accepted only with the secret `X-Key` header | — |
+| The Ko-fi webhook | a form with JSON in the `data` field | anyone: forge a donation | accepted only with the owner's token from Ko-fi (`verification_token`), constant-time comparison; the amount only digits, the number only letters, digits and a hyphen | Ko-fi does not sign the request: whoever knows the token can forge a donation |
+| The Buy Me a Coffee webhook | the event JSON | anyone: forge a donation | an HMAC-SHA256 signature of the whole body with the owner's key (`X-Signature-Sha256`), constant-time comparison; the amount only digits | — |
+| The setup wizard and the local door | requests to 127.0.0.1 | another site in the owner's browser | only 127.0.0.1, a `Host` check, a random token, the code after `#`, constant-time comparison | — |
+| Caddy and the firewall | a change plan | a broken-into server: get root | a separate command with root rights, a strict plan check, no shell, a Caddy rollback | — |
+| The games catalogue | an outside site's page in a frame | the catalogue site | `sandbox` without access to cookies and the page, only the height is accepted | the viewer contacts the catalogue directly |
+| The app and the shared feed | channel records, channel pages | a fake channel | a BIP-340 signature, the site itself confirms the key, remote pages without app commands | — |
+
+## Audit of 19 November 2026
+
+Checked by hand, without outside auditors: rights on every `/api/v1` route, `Origin` and WebSocket, cookies, program
+tokens, the places of requests to outside addresses, SQL, running commands, HTML output in the browser. Three gaps were
+found and fixed; they are in the table above. The `rust-review` tool was not run.
+
+## Audit of 29 November 2026
+
+Checked by hand by the rules in `AGENTS.md`, without outside auditors. No code that needed fixing was found.
+
+- **`Origin`.** The check sits as a layer over the whole router and covers every request that changes state, including
+  the new `POST /api/v1/admin/subscriptions/trial`, `/api/v1/admin/wallet/missed-donation` and `/api/v1/admin/film-mode`.
+  Only paths with a key or a token do without it (`/whip`, `/whep`, `/api/v1/app/…`, the Donatello callback, the Ko-fi
+  and Buy Me a Coffee webhooks), and their handlers do not read the session cookie. The chat WebSocket rejects a foreign
+  `Origin`, the program WebSocket requires a token.
+- **Rights and limits of the new routes.** All three require the owner with the second factor (`require_owner`). A missed
+  donation is from 1 to 1,000,000 UAH and only with a reason; a trial subscription only for an existing tier and a day in
+  the future within the day limit. A new test, `the_owners_new_tools_refuse_other_sites_and_viewers`: an owner session used
+  from another site, and a viewer, change nothing, while the same session from the site itself works.
+- **`syrnykcast setup-link`.** The first setup code is 16 random bytes in a file with mode 0600. In the link it stands after
+  `#`, so the browser does not send it to the server. Creating the owner works only through the local door, has an attempt
+  limit, compares codes with a constant-time function and deletes the code right after creation.
+- **SQL.** Values are passed only as parameters; `format!` in queries puts in only fixed column lists and table names from
+  a closed list.
+- **Outside addresses and commands.** A search for `Command::new` with a shell found nothing. The plain HTTP client goes
+  only to fixed Twitch, YouTube and Google addresses (Twitch badges with an address prefix check); addresses from people
+  (notifications, webhooks, link previews, profile proofs, the own site) only through `GuardedClient`. Only the owner can
+  allow a webhook to a private address, with a separate box.
+- **Logs and tokens.** The stream key for RustTheater is served with `Cache-Control: no-store`; only the token's name and
+  number go into the action log. A search found no log entries with keys or tokens.
+- **CSP.** The shared policy did not change. Three pages add one `frame-src` each: the games catalogue in `sandbox`, the
+  cookieless YouTube player on the requests page for OBS and the official Twitch player on `/latency` after a press. The
+  description in `AGENTS.md` was corrected: before it had only the games catalogue.
+- **Uploads** were checked selectively: a game cover is accepted only with the right to manage the stream and with a size
+  limit, pictures are processed by the isolated helper, as in the audit of 19 November.
+- **Dependencies and secrets.** `cargo audit`, `cargo deny` and gitleaks on 29.11.2026 found nothing.
+
+## What remains a risk
+
+- The home IP address is visible through DNS and WebRTC. Only a VPS can hide it.
+- The code has not had an independent audit.
+- Landlock does not limit the helper's UDP network.
+- A viewer who opens a game page contacts the catalogue's site directly.
+
+## Checks
+
+`scripts/check.sh` runs the tests, `cargo audit` and `cargo deny`. New dependency vulnerabilities should be checked at least
+before every release.
+
+### Fuzzing (В-714)
+
+The picture parser `syrnyk_core::image_clean` is checked twice. `scripts/check.sh` runs 3000 real pictures, randomly
+corrupted (proptest), every time: the parser does not crash, and everything it accepts is no longer than the input,
+rebuilds into itself and has at least one frame. The cargo-fuzz target in `fuzz/` checks the same properties more deeply.
+It needs nightly Rust and cargo-fuzz:
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install cargo-fuzz --locked
+cd fuzz
+cargo +nightly fuzz run --sanitizer none image_clean corpus/image_clean seeds/image_clean -- -max_total_time=600
+```
+
+`seeds/image_clean` holds small real pictures of each kind that the fuzzer starts from. A found crash lands in
+`fuzz/artifacts/image_clean/`, and `cargo +nightly fuzz run image_clean <file>` reproduces it. A fix comes together with a
+test that would fail without it. The sanitizer is off because the code has no `unsafe`; integer overflows and
+`debug_assert` are checked anyway. `scripts/check.sh` builds the target when nightly Rust and cargo-fuzz are there, so
+that it does not fall behind the parser.
+
+The second target, `msg_envelope`, reads the same bytes as a Lystuvalka envelope, an identity key, a composite signature
+and a device certificate (`crates/syrnyk-msg`, В-715): reading does not crash, and everything accepted encodes back into
+the same bytes, so one value has no two encodings. Run it the same way, with `msg_envelope`, `corpus/msg_envelope` and
+`seeds/msg_envelope`.
+
+The third target, `site_document`, reads what one SyrnykCast site gets from another (Lystuvalka slice 5): the site key
+document and the request signature. Reading does not crash, what is accepted encodes back into the same bytes, and
+checking the signatures of an accepted document does not crash either. The run of 18 December 2026: 570 thousand inputs
+in 170 seconds (slower than the other targets, because every document read checks an ML-DSA-87 signature), no crashes
+found.
+
+The fourth target, `font_check`, reads bytes as a font (`syrnyk_core::font_check`, В-713): the check does not crash, and an
+accepted font is no longer than the input and passes the check again exactly as it is stored. Unit tests run the same
+property on 3000 corrupted real fonts. Run it the same way, with `font_check`.
+
+The fifth target, `http_range`, reads the `Range` header of a request to a stream recording (`syrnyk_core::http_range`):
+the first eight bytes of the input are the file length, the rest is the header. Reading does not crash, and a «part of the
+file» answer always lies inside the file and has at least one byte. `scripts/check.sh` checks the same properties with
+proptest every time, and also compares `bytes=a-b` and `bytes=-n` with the RFC 9110 rule. Run it the same way, with
+`http_range`, `corpus/http_range` and `seeds/http_range`. A number in the header is now only digits: earlier
+`bytes=+5-10` was read as `bytes=5-10`.
+
+Two more targets read outside text. `chat_text` is a chat message: `chat_guard::tame` (В-701) keeps the message within the
+limits of bytes, lines and marks per letter, without control characters, and taming it again changes nothing; a link for
+a preview is a whole word of the message with `http(s)://`; the text of a `!name` command is limited. `page_info` is the
+head of an outside page for a link preview (В-461): the title, description and site name are always one line within their
+limits. `scripts/check.sh` checks the same properties with proptest (`chat_guard`, `links`, `commands`).
+
+The run of 18 December 2026, 170 s per target: `http_range` 173.8 million inputs, `page_info` 4.6 million, `chat_text` 2.5
+million, no crashes. Before it, proptest found a way around the line limit: a mark or a joiner (ZWJ) next to a line break
+merged with it into one grapheme, and such a line break was not counted, so a message could have thousands of lines. Now a
+line break is always separate, and a lone ZWJ is dropped. The run was made with the libFuzzer library of nightly Rust with
+the same flags that cargo-fuzz sets (`--sanitizer none`).
+
+The run of 12 December 2026: 176.9 million inputs in 10 minutes (about 294 thousand a second, memory up to 29 MB), no
+crashes or property violations found. Before fuzzing, the parser learned to refuse APNG and WebP frames bigger than the
+picture itself (as it already did for GIF).

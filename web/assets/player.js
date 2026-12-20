@@ -1,0 +1,246 @@
+// WHEP player. The server sends the broadcaster's packets without transcoding.
+import { api } from './common.js';
+import { t } from './i18n.js';
+
+const RETRY_MS = 3000;
+const STATS_MS = 2000;
+const LOSS_TO_STEP_DOWN = 0.04;
+const STABLE_CHECKS_TO_STEP_UP = 15;
+// Without known picture heights (codecs other than H.264) the qualities have only names.
+const STEPS = ['high', 'medium', 'low'];
+// Sound only: the server stops sending video to this viewer (requirement В-349).
+const AUDIO = 'audio';
+// A fixed picture height, «h:720» (1080p, 720p, 480p, 360p, 144p).
+const HEIGHT = 'h:';
+
+export class Player {
+  constructor({ video, message, latency, quality, frame }) {
+    Object.assign(this, { video, message, latency, qualitySelect: quality, frame });
+    this.pc = null;
+    this.resource = null;
+    this.mode = 'auto';
+    // Picture heights of the broadcast's qualities, strongest first; empty while unknown.
+    this.heights = [];
+    // Index of the automatic choice in the current steps, 0 being the strongest.
+    this.step = 0;
+    // The strongest step this screen needs: a bigger picture would only load the device.
+    this.cap = 0;
+    this.stableChecks = 0;
+    this.lastLost = 0;
+    this.lastReceived = 0;
+    this.wanted = false;
+    this.notice = '';
+    // The quality the server last heard of for this connection, as JSON.
+    this.sentQuality = '';
+    // Nobody can see the picture: another tab, another program or a locked phone (requirement В-583).
+    this.unseen = false;
+    // The viewer went back in the recording (requirement В-733).
+    this.away = false;
+    quality?.addEventListener('change', () => this.chooseQuality(quality.value));
+    // The player's size decides how big a picture is worth decoding (requirement В-491).
+    if ('ResizeObserver' in window) new ResizeObserver(() => this.fitScreen()).observe(video);
+  }
+
+  setLive(live) {
+    this.frame?.classList.toggle('offline', !live);
+    if (live && !this.wanted) { this.wanted = true; this.connect(); }
+    if (!live) { this.wanted = false; this.stop(); this.show(t('waiting')); }
+  }
+
+  show(text) {
+    const shown = text || this.notice || '';
+    this.message.textContent = shown;
+    this.message.hidden = !shown;
+  }
+
+  /** A lasting note over the picture, such as a codec this browser cannot play; '' removes it. */
+  setNotice(text) {
+    if (this.notice === text) return;
+    this.notice = text;
+    this.show('');
+  }
+
+  stop() {
+    clearInterval(this.statsTimer);
+    if (this.resource) fetch(this.resource, { method: 'DELETE' }).catch(() => {});
+    this.resource = null;
+    this.sentQuality = '';
+    this.pc?.close();
+    this.pc = null;
+  }
+
+  retry() {
+    this.stop();
+    if (this.wanted) { this.show(t('connecting')); setTimeout(() => this.wanted && !this.pc && this.connect(), RETRY_MS); }
+  }
+
+  async connect() {
+    this.show(t('connecting'));
+    const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
+    this.pc = pc;
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    const stream = new MediaStream();
+    pc.ontrack = (event) => {
+      stream.addTrack(event.track);
+      // Ask the browser to keep its jitter buffer as small as the network allows.
+      if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0;
+      else if ('playoutDelayHint' in event.receiver) event.receiver.playoutDelayHint = 0;
+      this.video.srcObject = stream;
+      if (!this.away) this.video.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc !== this.pc) return;
+      if (pc.connectionState === 'connected') { this.show(''); this.startStats(); }
+      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) this.retry();
+    };
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      // The player is laid out by now: start with what this screen needs, not the strongest.
+      this.fitScreen();
+      const quality = this.chosenQuality();
+      const start = typeof quality === 'string' ? quality : String(quality.height);
+      const response = await fetch(`/whep?quality=${encodeURIComponent(start)}`, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
+      if (!response.ok) throw new Error('whep');
+      this.resource = response.headers.get('Location');
+      await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+      this.sendQuality();
+    } catch {
+      if (pc === this.pc) this.retry();
+    }
+  }
+
+  /**
+   * While nobody can see the picture the server sends only the sound, like music, and the
+   * viewer's own choice of quality comes back as soon as the page is seen again (requirement В-583).
+   */
+  setUnseen(unseen) {
+    if (this.unseen === unseen) return;
+    this.unseen = unseen;
+    this.sendQuality();
+  }
+
+  /**
+   * While the viewer watches an earlier moment of the recording (requirement В-733) the server
+   * sends only the sound and the picture stops; «Live» plays the broadcast again at once, with no
+   * delay gathered in between, since a live connection never queues what was missed.
+   */
+  setAway(away) {
+    if (this.away === away) return;
+    this.away = away;
+    if (away) this.video.pause();
+    else this.video.play().catch(() => {});
+    this.sendQuality();
+  }
+  /** The qualities to step through: heights when the broadcast tells them, names otherwise. */
+  steps() {
+    return this.heights.length ? this.heights.map((height) => ({ height })) : STEPS;
+  }
+
+  /** The broadcast's picture heights, strongest first, from the site's status. */
+  setLayers(heights) {
+    const known = heights.length > 0 && heights.every((height) => height > 0) ? heights : [];
+    if (known.join() === this.heights.join()) return;
+    const before = JSON.stringify(this.chosenQuality());
+    this.heights = known;
+    this.fitScreen(true, before);
+  }
+
+  /**
+   * The weakest quality still at least as tall as the picture on screen, counting the screen's
+   * pixel density: anything stronger costs the device work and traffic for nothing. A viewer who
+   * asked the browser to save data starts from the lightest.
+   */
+  fitScreen(changed = false, before = JSON.stringify(this.chosenQuality())) {
+    const steps = this.steps();
+    const last = steps.length - 1;
+    let cap = 0;
+    const needed = this.video.clientHeight * (window.devicePixelRatio || 1);
+    // A player not laid out yet (hidden, or before the first paint) sets no limit.
+    if (this.heights.length && needed > 0) {
+      const fitting = this.heights.map((height, index) => [height, index]).filter(([height]) => height >= needed);
+      cap = fitting.length ? fitting[fitting.length - 1][1] : 0;
+    } else if (window.innerWidth < 700) {
+      cap = Math.min(1, last);
+    }
+    const grew = cap < this.cap;
+    this.cap = cap;
+    if (changed && navigator.connection?.saveData) this.step = last;
+    else if (changed || this.step < cap) this.step = Math.max(this.step, cap);
+    this.step = Math.min(this.step, last);
+    // A bigger player (full screen) steps up soon, if the network keeps up.
+    if (grew) this.stableChecks = STABLE_CHECKS_TO_STEP_UP - 2;
+    // Resizing happens often; the server hears only of a real change.
+    if (this.mode === 'auto' && JSON.stringify(this.chosenQuality()) !== before) this.sendQuality();
+  }
+
+  /** The picture height the automatic choice uses now, when known. */
+  autoHeight() {
+    return this.heights[this.step] || 0;
+  }
+
+  chooseQuality(mode) {
+    this.mode = mode;
+    if (STEPS.includes(mode)) this.step = STEPS.indexOf(mode);
+    this.frame?.classList.toggle('audio-only', mode === AUDIO);
+    this.sendQuality();
+  }
+
+  /** The quality to ask the server for: a name or `{ height }`. */
+  chosenQuality() {
+    if (this.mode === AUDIO || this.unseen || this.away) return AUDIO;
+    if (this.mode.startsWith(HEIGHT)) return { height: Number(this.mode.slice(HEIGHT.length)) };
+    if (STEPS.includes(this.mode)) return this.mode;
+    return this.steps()[this.step] || 'high';
+  }
+
+  sendQuality() {
+    const quality = this.chosenQuality();
+    const wanted = JSON.stringify(quality);
+    // The server hears only of a change: the same choice again would be a request for nothing.
+    if (this.resource && wanted !== this.sentQuality) {
+      this.sentQuality = wanted;
+      api(`${this.resource}/quality`, { method: 'POST', body: { quality } }).catch(() => { this.sentQuality = ''; });
+    }
+    this.qualitySelect?.dispatchEvent(new CustomEvent('auto-changed'));
+  }
+
+  startStats() {
+    clearInterval(this.statsTimer);
+    this.statsTimer = setInterval(() => this.readStats(), STATS_MS);
+  }
+
+  async readStats() {
+    if (!this.pc) return;
+    const report = await this.pc.getStats();
+    for (const entry of report.values()) {
+      if (entry.type !== 'inbound-rtp' || entry.kind !== 'video') continue;
+      const lost = entry.packetsLost - this.lastLost;
+      const received = entry.packetsReceived - this.lastReceived;
+      this.lastLost = entry.packetsLost;
+      this.lastReceived = entry.packetsReceived;
+      this.adapt(received > 0 ? lost / (lost + received) : 0);
+      if (entry.jitterBufferEmittedCount > 0) {
+        const buffer = (entry.jitterBufferDelay / entry.jitterBufferEmittedCount) * 1000;
+        this.latency.textContent = `${t('buffer')} ≈ ${Math.round(buffer)} мс`;
+        this.latency.hidden = !new URLSearchParams(location.search).has('stats');
+      }
+    }
+  }
+
+  /** Steps down on losses and back up, never above what the screen needs. */
+  adapt(lossRatio) {
+    // Without the picture nothing is lost or gained: the losses say nothing about the video.
+    if (this.mode !== 'auto' || this.unseen || this.away) return;
+    const last = this.steps().length - 1;
+    if (lossRatio > LOSS_TO_STEP_DOWN && this.step < last) {
+      this.step += 1;
+      this.stableChecks = 0;
+      this.sendQuality();
+    } else if (lossRatio === 0 && this.step > this.cap && ++this.stableChecks >= STABLE_CHECKS_TO_STEP_UP) {
+      this.step -= 1;
+      this.stableChecks = 0;
+      this.sendQuality();
+    }
+  }
+}

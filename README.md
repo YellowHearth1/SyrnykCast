@@ -1,0 +1,171 @@
+<p align="center">
+  <a href="https://standforukraine.com/"><img src="docs/img/support-ukraine.jpeg" alt="Support Ukraine" width="520"></a>
+</p>
+
+<p align="center">
+  <b>Ukraine is defending itself against muscovy's full-scale invasion.</b><br>
+  Support the Armed Forces of Ukraine and humanitarian aid through vetted funds and charities:<br>
+  <a href="https://www.sternenkofund.org/en"><b>Sternenko Community Fund</b></a> ·
+  <a href="https://prytulafoundation.org/en/"><b>Serhiy Prytula Charity Foundation</b></a> ·
+  <a href="https://standforukraine.com/"><b>standforukraine.com</b></a>
+</p>
+
+---
+
+<div align="center">
+
+<img src="docs/img/syrnyk-logo.png" alt="SyrnykCast" width="200">
+
+# SyrnykCast
+
+**English** · [Українська](README.uk.md)
+
+**Self-hosted low-latency live streaming with one chat for your site, Twitch and YouTube**
+
+<img alt="Rust 1.91+" src="https://img.shields.io/badge/Rust-1.91%2B-B7410E?style=for-the-badge&logo=rust&logoColor=white">
+<img alt="WebRTC" src="https://img.shields.io/badge/WebRTC-WHIP%20%C2%B7%20WHEP-3645FF?style=for-the-badge">
+<img alt="Artix | Arch Linux" src="https://img.shields.io/badge/Artix%20%7C%20Arch-Linux-10A0CC?style=for-the-badge&logo=artixlinux&logoColor=white">
+
+<img alt="init: dinit, OpenRC, runit, s6, systemd" src="https://img.shields.io/badge/init-dinit%20%C2%B7%20OpenRC%20%C2%B7%20runit%20%C2%B7%20s6%20%C2%B7%20systemd-4E9A06?style=for-the-badge">
+<img alt="systemd: optional" src="https://img.shields.io/badge/systemd-optional-CC0000?style=for-the-badge">
+
+<a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-1E5AA8?style=for-the-badge"></a>
+<a href="README.uk.md"><img alt="UI: English, Українська" src="https://img.shields.io/badge/UI-English%20%C2%B7%20%D0%A3%D0%BA%D1%80%D0%B0%D1%97%D0%BD%D1%81%D1%8C%D0%BA%D0%B0-0057B7?style=for-the-badge"></a>
+<img alt="Written by Claude (AI)" src="https://img.shields.io/badge/written%20by-Claude%20(AI)-D97757?style=for-the-badge&logo=claude&logoColor=white">
+<img alt="Vibecoded from scratch" src="https://img.shields.io/badge/vibecoded-from%20scratch-8A2BE2?style=for-the-badge">
+<img alt="Stage: alpha" src="https://img.shields.io/badge/stage-alpha-E0A400?style=for-the-badge">
+
+</div>
+
+> [!WARNING]
+> **This software was written entirely by artificial intelligence.**
+> All of its code and documentation were written by [Claude](https://claude.com/product/claude-code),
+> a large language model made by [Anthropic](https://www.anthropic.com), at the request of the
+> repository owner. Models used: **Claude Opus 5.5 (claude-opus-5-5)**.
+> Nobody has independently reviewed the code or audited it for security. Use it at your own risk
+> and expect mistakes.
+
+> [!NOTE]
+> **Who made what.** The code is Claude's work: the owner did not write it and does not claim to
+> have. The idea, the decisions about how everything should look and behave, and the testing
+> belong to the owner, [YellowHearth1](https://github.com/YellowHearth1). The logo and the role badges
+> are drawn by [BuffyHunter21](https://buffyhunter21.neocities.org/).
+
+> [!CAUTION]
+> **This is an experimental project in its alpha stage.** It is run by a person who is not a
+> programmer and cannot check the code by reading it — only by trying the program out. Things may
+> break, change or disappear between versions (the current one is 0.0.1, the first public build is
+> an alpha test). The project stays in alpha until its owner has learned the languages of the code
+> or a community of developers has reviewed and improved it. There is no warranty of any kind;
+> see [LICENSE](LICENSE).
+
+## What it is
+
+SyrnykCast is a live streaming server for Linux that runs on a VPS or simply on your own computer. OBS sends video over WHIP and viewers watch over WebRTC. The server does not transcode, so latency stays low and legacy NVIDIA drivers do not get in its way.
+
+The built-in bot joins SyrnykCast, Twitch and YouTube chats, censors forbidden words separately for each platform and lets you moderate everyone from one place.
+
+A fresh site starts in the «Syrnyk with blueberries» theme (its light pair is «Sour cream»), with nothing of anyone's brand: you pick a theme, a name and a picture, and build your own look from there. What you get:
+
+- **Watching:** WebRTC video in the browser, quality layers from OBS simulcast and an **audio only** mode that stops video traffic entirely; theatre mode, chat on any side, a viewer's own design.
+- **One chat for three platforms:** the bot relays messages between your site, Twitch and YouTube, deletes, times out and bans on the platform the person wrote from, and keeps a filter queue. Its account is always a separate one, never your channel.
+- **Twitch and YouTube without a plugin:** OBS sends one broadcast to your site and the server forwards it to Twitch and YouTube over RTMPS, so «Stop Streaming» in OBS ends it everywhere. Stream keys stay encrypted on the server and never reach FFmpeg or the logs ([guide](docs/guide/restream.md)).
+- **Alerts and widgets for OBS:** follows, subscriptions, raids, Super Chats and redemptions with dozens of effects, your own fonts and sounds (free CC0 jingles included), a chat overlay and an emote wall.
+- **Points, rewards and achievements,** an OBS plugin, RustTheater (a separate project, not published yet), that plays rewards on stream, paired with the site by a code the owner types.
+- **Donations with [Donatello](https://donatello.to),** a Ukrainian service: donations show up in chat, a "they supported the channel" board can hide a donor, and a channel wallet lets viewers pay for subscription tiers with a personal code in the donation message.
+- **Viewer requests:** a YouTube video or song, or just the part of it a viewer picks, plays on stream through a player page in OBS, paid with subscription minutes or the channel currency; a **film night** where viewers order films from [Wikidata](https://www.wikidata.org) and full-length anime from [Kitsu](https://kitsu.app), open databases that need no keys.
+- **Stickers:** big pictures and GIFs from the channel's own set, sent to chat for a little of the channel currency or free with a subscription tier. Emoji and stickers are compressed losslessly first, so drawings stay sharp.
+- **Stream notifications:** followers press a bell and their browser tells them when a stream starts, even with the site closed. The notice is encrypted for their browser (Web Push, RFC 8291), so the browser maker's push service cannot read it. Apps can get the same notices through [UnifiedPush](https://unifiedpush.org), without Google services.
+- **Sign-in for viewers** through Twitch, Google, GitHub, GitLab, Codeberg, Forgejo, Gitea, Fluxer, Steam, Bluesky, the Fediverse and PeerTube. Scripts in `scripts/login` and `scripts/bot` walk you through creating every app key and linking the bots; the Twitch bot can also be linked with a code on twitch.tv/activate.
+- **Ukrainian first:** Ukrainian and English interface, Ukrainian typography rules for alerts, a word filter that tells muscovite apart from Ukrainian and Belarusian, and no muscovite localisation. Under the stream a «Support Ukraine's defence» card starts with banners for the Sternenko Community's fundraisers (Rusoriz FPV drones, Shahedoriz interceptors) and Stand for Ukraine; the streamer removes or moves them in one click and adds Come Back Alive, UNITED24, the Serhiy Prytula Foundation or any other fund. On sites whose main language is Ukrainian the bot reminds the chat of the national minute of silence at 9:00 Kyiv time.
+- **Your own site under the stream:** a card with its preview and the sections read from its sitemap.
+
+## Screenshots
+
+The default «Syrnyk with blueberries» theme, with the chat badges drawn by
+[BuffyHunter21](https://buffyhunter21.neocities.org/) (CC BY 4.0). The channel, the nicknames and the messages are
+invented examples.
+
+<p>
+  <img src="docs/screenshots/viewer-desktop-en.png" alt="The viewer page on a computer: the player, the channel line under it and the chat on the right, with the owner, moderator, subscriber, follower and bot badges" width="640">
+  <img src="docs/screenshots/viewer-phone-en.png" alt="The same page on a phone: the chat under the player" width="180">
+</p>
+
+<p>
+  <img src="docs/screenshots/wizard.png" alt="The setup wizard: where the site will run" width="400">
+  <img src="docs/screenshots/admin-manual.png" alt="A settings card with its «Вручну» (Manually) panel open: what the easy setup did, the state now and the commands to change it by hand" width="200">
+</p>
+
+## Project status
+
+Version 0.0.1 is ready for testing, not for public use.
+
+| Part | State |
+|---|---|
+| WHIP, WHEP, video in the browser | Tested with FFmpeg, NVENC on an older NVIDIA card and Chromium. About 0.1 s of latency on a local network |
+| Unified chat, bans, word filter, roles | Covered by automated tests |
+| Twitch | Tested against an imitation of the API, not on a real account yet |
+| YouTube | Logic partly tested, not on a real account yet |
+| Themes and appearance | 30 themes with checked contrast («Syrnyk with blueberries» by default and its light pair «Sour cream», in the style of BuffyHunter21's drawings; «Embroidery», «Blue and yellow», «Newspaper», «Terminal» among them), Ubuntu Sans and other fonts, an Appearance window for viewers with chat positions and shareable designs, a theme editor for the streamer |
+| Donatello, subscriptions, channel wallet | Covered by automated tests against an imitation of the Donatello API; not tried on a real account yet |
+| Linking the Twitch bot with a code | Covered by automated tests; waits for the shared public Twitch application to be registered |
+| Audio only | Tested with an FFmpeg stream in Chromium: no video bytes reach the viewer, sound keeps playing |
+| Firefox | The viewer page, video, chat positions and designs are tested automatically in Firefox 159 |
+| Setup wizard | Local mode tested. Applying Caddy and firewall changes tested only against a simulated system |
+| Points and rewards | Covered by automated tests and checked in a browser |
+| Current game | The page comes from the game catalogue's own site; SyrnykCast keeps only a short summary. See [docs/GAMES.md](docs/GAMES.md) |
+| YouTube music and video requests, movie night, Web Push | Not built yet |
+| Desktop apps on iced | Planned: [docs/APPS-ICED.md](docs/APPS-ICED.md) |
+| Android app in Kotlin and Material 3 | Started: the client rules are tested; the app itself is written but not built yet. See [docs/APPS-ANDROID.md](docs/APPS-ANDROID.md) |
+
+Full plan (in Ukrainian): [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Quick start
+
+You need Rust 1.91 or newer, CMake and Clang. FFmpeg is needed for quality advice and emoji compression.
+
+```bash
+cargo build --release -p syrnykcast
+```
+
+```bash
+target/release/syrnykcast setup
+```
+
+The command opens a setup wizard in your browser.
+
+Arch packaging and Docker or Podman containers are described in [docs/CONTAINERS.md](docs/CONTAINERS.md). The step-by-step owner guide starts at [docs/guide](docs/guide/README.md).
+
+## Translating
+
+The interface ships in Ukrainian and English, and every language is one file. To add yours, follow [docs/TRANSLATING.md](docs/TRANSLATING.md): which files to translate, how to check them and how to send a pull request. A muscovite translation will never be part of an official release.
+
+## Security
+
+The server runs without root, and Landlock prevents it from reading your home folder. Stored keys are encrypted. GPU tests and image processing run in a separate process with no TCP network access. See [docs/SECURITY.md](docs/SECURITY.md).
+
+The encryption of the Lystuvalka messaging protocol is built from known open protocols and libraries. Where each
+piece comes from, its version, licence, standard and audits are listed in
+[docs/LYSTUVALKA-SOURCES.md](docs/LYSTUVALKA-SOURCES.md).
+
+## Contributing
+
+Bugs and ideas go to Issues. How to send a change and what to check first: [CONTRIBUTING.md](CONTRIBUTING.md).
+Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes.
+
+## Built on
+
+Video travels from OBS to the viewers through [str0m](https://github.com/algesten/str0m), a WebRTC library in Rust
+(MIT or Apache-2.0). The other Rust dependencies are listed in the `Cargo.toml` of each crate.
+
+## Drawings and third-party files
+
+The syrnyk logo and the role badges in the chat are drawn by **[BuffyHunter21](https://buffyhunter21.neocities.org/)**,
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the originals and the notice are in `art/`.
+The Apache-2.0 licence of the code does not cover the drawings.
+
+The alert jingles are by [Kenney](https://kenney.nl) (CC0), and the brand logos come from
+[Simple Icons](https://simpleicons.org) (CC0). Fonts, icons and other third-party files shipped with the code, and their
+licences, are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+

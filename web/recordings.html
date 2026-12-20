@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="uk" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Записи етерів · {{SITE_NAME}}</title>
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/assets/recordings.css">
+<script src="/assets/look.js"></script>
+<script type="module" src="/assets/recordings.js"></script>
+</head>
+<body>
+<main class="page recordings-page">
+  <p><a href="/" id="back">До етеру</a></p>
+  <h1>Записи етерів</h1>
+  <section class="card stack" id="watch" hidden>
+    <h2 id="watch-title"></h2>
+    <div class="recording-frame"><video id="video" playsinline preload="metadata"></video><canvas class="upscale-canvas" id="upscale-canvas" hidden></canvas></div>
+    <div class="recording-controls">
+      <button type="button" id="play">Відтворити</button>
+      <input type="range" id="seek" min="0" max="0" step="1" value="0" aria-label="Місце в записі">
+      <span id="time" class="recording-time">0:00 / 0:00</span>
+      <button type="button" id="mute">Вимкнути звук</button>
+      <button type="button" id="full">На весь екран</button>
+      <button type="button" id="upscale" aria-pressed="false" hidden>Чіткіше збільшення</button>
+      <button type="button" id="clip">Кліп</button>
+    </div>
+    <p class="note" id="upscale-note" hidden></p>
+    <p class="err" id="watch-error" role="alert" hidden></p>
+  </section>
+  <p class="note" id="list-note"></p>
+  <ul class="recording-list" id="list"></ul>
+</main>
+</body>
+</html>

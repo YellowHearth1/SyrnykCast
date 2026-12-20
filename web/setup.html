@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="uk" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Перше налаштування · {{SITE_NAME}}</title>
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/theme.css">
+<script src="/assets/look.js"></script>
+<script type="module" src="/assets/setup.js"></script>
+</head>
+<body>
+<main class="page">
+  <h1>Перше налаштування</h1>
+  <form class="card stack" id="setup">
+    <p class="note">Ця сторінка працює лише на комп'ютері сервера. Через інтернет її не відкрити.</p>
+    <div class="stack" id="code-help">
+      <p class="note">Код потрібен один раз. Найпростіше відкрити цю сторінку посиланням, у якому код уже є: так її відкривають майстер і скрипт <b>deploy/container/start.sh</b> для Docker. У Docker посилання з кодом покаже ще й команда:</p>
+      <div class="code">docker exec syrnykcast syrnykcast setup-link</div>
+      <p class="note">Сам код лежить у файлі <b>setup-code</b> у теці даних сервера й складається з 32 літер і цифр. Якщо термінал показав після нього знак <b>%</b>, його можна не прибирати: сайт сам відкине зайві знаки.</p>
+    </div>
+    <p class="note good" id="code-brought" hidden>Код налаштування вже вставлено з посилання. Лишилося ім'я й пароль.</p>
+    <label class="field">Код налаштування<input id="code" required autocomplete="off"></label>
+    <label class="field">Ваше ім'я в чаті<input id="name" required maxlength="32" autocomplete="nickname"></label>
+    <label class="field">Пароль власника<small>Щонайменше 12 символів. Найкраще кілька випадкових слів.</small><input id="password" type="password" required minlength="12" autocomplete="new-password"></label>
+    <p class="err" id="error" role="alert" hidden></p>
+    <button class="primary" type="submit">Створити власника</button>
+  </form>
+</main>
+</body>
+</html>

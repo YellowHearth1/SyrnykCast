@@ -1,0 +1,125 @@
+// The recordings page (requirement В-708): past broadcasts the site keeps, and a player that
+// shows each one on a single timeline across its parts.
+import { guardRegion } from './region-gate.js';
+import { $, api, el } from './common.js';
+import { language, t } from './i18n.js';
+import { PartPlayer, clock } from './recording-player.js';
+
+guardRegion();
+
+// Strings live in locales/ under keys that start with «rec» (В-744).
+const tr = (key) => t(`rec${key[0].toUpperCase()}${key.slice(1)}`);
+const locale = language === 'en' ? 'en-GB' : language;
+
+const video = $('#video');
+const seek = $('#seek');
+const time = $('#time');
+const play = $('#play');
+const mute = $('#mute');
+let dragging = false;
+let currentRecording = 0;
+
+const player = new PartPlayer(video, () => {
+  if (!dragging) seek.value = String(Math.floor(player.time));
+  time.textContent = `${clock(player.time)} / ${clock(player.duration)}`;
+  play.textContent = player.playing ? tr('pause') : tr('play');
+});
+
+function texts() {
+  document.title = document.title.replace(/^[^·]+/, `${tr('title')} `);
+  $('h1').textContent = tr('title');
+  $('#back').textContent = tr('back');
+  seek.setAttribute('aria-label', tr('seek'));
+  play.textContent = tr('play');
+  mute.textContent = tr('mute');
+  $('#full').textContent = tr('full');
+  $('#upscale').textContent = tr('upscale');
+  $('#clip').textContent = tr('clip');
+  $('#upscale-note').textContent = tr('upscaleNote');
+}
+
+/**
+ * Sharper enlargement on the viewer's graphics card (requirement В-734), loaded with the first
+ * recording watched; on by default unless the device is weak, and the choice is remembered.
+ */
+let upscaler = null;
+async function setupUpscale() {
+  if (upscaler) return;
+  const { Upscaler, weakDevice } = await import('./fsr.js');
+  upscaler = new Upscaler(video, $('#upscale-canvas'));
+  const button = $('#upscale');
+  if (!upscaler.supported) return;
+  const saved = localStorage.getItem('syrnyk-upscale');
+  let wanted = saved ? saved === '1' : !weakDevice();
+  const apply = () => {
+    button.setAttribute('aria-pressed', String(wanted));
+    upscaler.setEnabled(wanted);
+    // Offered only when the recording is drawn bigger than it is (480p on a 1080p screen), as on
+    // the live page; a phone showing a 720p recording smaller has nothing to enlarge.
+    const shown = video.clientHeight * (window.devicePixelRatio || 1);
+    const enlarged = video.videoHeight > 0 && video.videoHeight < shown * 0.95;
+    button.hidden = !enlarged;
+    $('#upscale-note').hidden = !enlarged;
+  };
+  button.addEventListener('click', () => { wanted = !wanted; localStorage.setItem('syrnyk-upscale', wanted ? '1' : '0'); apply(); });
+  video.addEventListener('loadedmetadata', apply);
+  window.addEventListener('resize', apply);
+  apply();
+}
+
+async function watch(recording) {
+  const error = $('#watch-error');
+  error.hidden = true;
+  const { parts, duration } = await api(`/api/v1/recordings/${recording.id}/parts`);
+  $('#watch').hidden = false;
+  $('#watch-title').textContent = recording.title || tr('untitled');
+  currentRecording = recording.id;
+  setupUpscale().catch(() => {});
+  if (!parts.length) {
+    error.textContent = tr('noParts');
+    error.hidden = false;
+    return;
+  }
+  seek.max = String(Math.ceil(duration));
+  history.replaceState(null, '', `?id=${recording.id}`);
+  await player.open(recording.id, parts);
+  $('#watch').scrollIntoView({ block: 'start' });
+}
+
+function item(recording) {
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(recording.started_at));
+  const length = recording.duration_ms ? clock(recording.duration_ms / 1000) : '';
+  return el('li', { class: 'recording-item' },
+    el('div', { class: 'grow' },
+      el('b', { text: recording.title || tr('untitled') }),
+      el('small', { text: [when, length].filter(Boolean).join(' · ') })),
+    el('button', { type: 'button', text: tr('watch'), onclick: () => watch(recording) }));
+}
+
+async function start() {
+  texts();
+  seek.addEventListener('input', () => { dragging = true; time.textContent = `${clock(Number(seek.value))} / ${clock(player.duration)}`; });
+  seek.addEventListener('change', async () => { await player.seek(Number(seek.value)); dragging = false; });
+  play.addEventListener('click', () => player.toggle());
+  mute.addEventListener('click', () => { video.muted = !video.muted; mute.textContent = video.muted ? tr('unmute') : tr('mute'); });
+  $('#full').addEventListener('click', () => $('.recording-frame').requestFullscreen?.());
+  $('#clip').addEventListener('click', () => import('./clip-panel.js').then(({ openClipPanel }) => openClipPanel({
+    after: $('.recording-controls'), end: player.time, height: video.videoHeight || 0, source: { recording: currentRecording },
+  })));
+  video.addEventListener('error', () => { $('#watch-error').textContent = tr('unplayable'); $('#watch-error').hidden = false; });
+  let recordings;
+  try {
+    ({ recordings } = await api('/api/v1/recordings'));
+  } catch {
+    $('#list-note').textContent = tr('failed');
+    return;
+  }
+  $('#list-note').textContent = recordings.length ? '' : tr('empty');
+  $('#list-note').hidden = recordings.length > 0;
+  $('#list').replaceChildren(...recordings.map(item));
+  const wanted = Number(new URLSearchParams(location.search).get('id'));
+  const chosen = recordings.find((recording) => recording.id === wanted);
+  if (chosen) await watch(chosen);
+}
+
+start();

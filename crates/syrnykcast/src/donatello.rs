@@ -1,0 +1,1013 @@
+//! Donations from Donatello (donatello.to), a Ukrainian support service
+//! (requirements В-395 and В-103).
+//!
+//! The owner pastes the API key from the Donatello panel; the server keeps it encrypted, checks the
+//! latest donations every few seconds and turns each new one into a «Підтримка» notice in chat, which
+//! the on-screen alerts show like a Super Chat and which goes to the other platforms by the same
+//! relay settings as other notices.
+//!
+//! The API (`docs/RESEARCH.md`):
+//! `GET /me` and `GET /donates?page=0&size=20`, with the key in the `X-Token` header. Donatello's
+//! own description is behind its sign-in, so saving a key also reads the first page of donations:
+//! a change in their fields shows up as a clear error right away instead of silent missing alerts.
+
+use crate::app::{App, AppError};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+use syrnyk_bridge::now_ms;
+use thiserror::Error;
+use tokio::task::JoinHandle;
+
+/// Encrypted storage key of the API key.
+const SECRET_KEY: &str = "donatello";
+/// Settings key of the donations already announced.
+const SEEN_KEY: &str = "donatello_seen";
+/// Donations read per check; more than this many between two checks would be unusual.
+const PAGE_SIZE: u32 = 20;
+/// Donation ids remembered, so none is announced twice, even after a restart.
+const SEEN_LIMIT: usize = 200;
+/// Older pages read after a long pause: ten pages of twenty donations fit in [`SEEN_LIMIT`].
+const CATCH_UP_PAGES: u32 = 10;
+/// Longest pause between checks after errors.
+const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+/// Longest API key accepted; Donatello keys are much shorter.
+const MAX_KEY_CHARS: usize = 200;
+/// Longest donor name shown.
+pub(crate) const MAX_NAME_CHARS: usize = 40;
+/// Longest donation message shown.
+pub(crate) const MAX_MESSAGE_CHARS: usize = 300;
+/// Name shown when the donor hid it or it did not pass the word filter.
+pub(crate) const ANONYMOUS: &str = "Анонім";
+/// Settings key of the donors the streamer hides from the board (В-404).
+const HIDDEN_KEY: &str = "donatello_hidden";
+/// Settings key of whether the board is shown under the stream.
+const BOARD_KEY: &str = "donatello_board";
+/// Checks between two reads of the totals and the list of donors: about once a minute.
+const BOARD_EVERY: u32 = 6;
+/// Donors on the board.
+pub const TOP_SIZE: usize = 10;
+/// Latest donations on the board.
+const RECENT_SIZE: usize = 5;
+/// Most hidden donors.
+const MAX_HIDDEN: usize = 200;
+/// Encrypted storage key of the callback key (В-543).
+const CALLBACK_SECRET_KEY: &str = "donatello_callback";
+/// Settings key of the moment the last callback arrived.
+const CALLBACK_AT_KEY: &str = "donatello_callback_at";
+/// Longest donation id accepted from a callback; Donatello's look like `D41-123123`.
+const MAX_PUB_ID_CHARS: usize = 64;
+
+/// Saving or using the key failed.
+#[derive(Debug, Error)]
+pub enum DonatelloError {
+    /// The key cannot be a Donatello key.
+    #[error("Це не схоже на ключ API Donatello. Скопіюйте його ще раз з панелі Donatello.")]
+    BadKey,
+    /// Donatello refused the key.
+    #[error(
+        "Donatello не прийняв ключ{0}. Перевірте, що скопійовано весь ключ, або створіть новий у панелі Donatello."
+    )]
+    Refused(String),
+    /// Donatello answered in an unknown way.
+    #[error(
+        "Donatello відповів не так, як очікувалося ({0}). Можливо, вони змінили API: напишіть про це розробникам SyrnykCast."
+    )]
+    Unexpected(String),
+    /// Donatello could not be reached.
+    #[error("Не вдалося зв'язатися з donatello.to. Перевірте інтернет і спробуйте за хвилину.")]
+    Unreachable,
+    /// Internal failure.
+    #[error(transparent)]
+    App(#[from] AppError),
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredKey {
+    token: String,
+}
+
+impl fmt::Debug for StoredKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("StoredKey(<hidden>)")
+    }
+}
+
+/// What the creator's panel shows about Donatello.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct DonatelloStatus {
+    /// A key is saved and the last check worked.
+    pub connected: bool,
+    /// Donatello nickname of the account the key belongs to.
+    pub nickname: String,
+    /// The account's Donatello page name.
+    pub page: String,
+    /// Last successful check, Unix milliseconds.
+    pub checked_at: i64,
+    /// What went wrong last time, for the owner.
+    pub error: String,
+}
+
+/// One person on the board: the name and how much they gave in all.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct Supporter {
+    /// Name as written in Donatello.
+    pub name: String,
+    /// Amount as people read it, `1 500 ₴`.
+    pub amount: String,
+}
+
+/// What Donatello says about the channel, as last read; names are not yet filtered.
+#[derive(Debug, Clone, Default)]
+struct Snapshot {
+    page: String,
+    total_amount: i64,
+    total_count: i64,
+    top: Vec<(String, i64)>,
+    recent: Vec<Supporter>,
+    updated_at: i64,
+}
+
+/// The public board under the stream: totals, top donors and the latest donations, without the
+/// donors the streamer hid. Its JSON is also what a self-made game or widget can read.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct Board {
+    /// The board is switched on and Donatello is connected.
+    pub enabled: bool,
+    /// The channel's Donatello page, for the «Підтримати» button.
+    pub page_url: String,
+    /// Sum of all donations, `12 345 ₴`.
+    pub total: String,
+    /// Number of donations.
+    pub count: i64,
+    /// The most generous donors.
+    pub top: Vec<Supporter>,
+    /// The latest public donations.
+    pub recent: Vec<Supporter>,
+    /// When Donatello was last read, Unix milliseconds.
+    pub updated_at: i64,
+}
+
+/// The running check and its last result.
+#[derive(Default)]
+pub struct DonatelloState {
+    status: Mutex<Option<DonatelloStatus>>,
+    task: Mutex<Option<JoinHandle<()>>>,
+    snapshot: Mutex<Option<Snapshot>>,
+}
+
+impl DonatelloState {
+    fn set_status(&self, status: Option<DonatelloStatus>) {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
+    }
+
+    fn update(&self, change: impl FnOnce(&mut DonatelloStatus)) {
+        if let Some(status) = self
+            .status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            change(status);
+        }
+    }
+
+    fn replace_task(&self, task: Option<JoinHandle<()>>) {
+        let old = std::mem::replace(
+            &mut *self.task.lock().unwrap_or_else(PoisonError::into_inner),
+            task,
+        );
+        if let Some(old) = old {
+            old.abort();
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Me {
+    nickname: String,
+    #[serde(default)]
+    page: String,
+    #[serde(default)]
+    donates: Totals,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Totals {
+    #[serde(default)]
+    total_amount: Value,
+    #[serde(default)]
+    total_count: Value,
+}
+
+#[derive(Deserialize)]
+struct ClientList {
+    #[serde(default)]
+    clients: Vec<ClientTotal>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientTotal {
+    #[serde(default)]
+    client_name: String,
+    #[serde(default)]
+    total_amount: Value,
+}
+
+/// A number Donatello may send as a number or as text.
+fn whole(value: &Value) -> i64 {
+    match value {
+        Value::Number(number) => number.as_f64().map_or(0, |n| n.round() as i64),
+        Value::String(text) => text.trim().parse::<f64>().map_or(0, |n| n.round() as i64),
+        _ => 0,
+    }
+}
+
+/// `12345` as `12 345 ₴`, with thin groups that keep to one line.
+fn hryvnias(amount: i64) -> String {
+    let digits = amount.abs().to_string();
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push('\u{a0}');
+        }
+        grouped.push(digit);
+    }
+    format!("{}{grouped}\u{a0}₴", if amount < 0 { "−" } else { "" })
+}
+
+/// A name in the form the hidden list compares: trimmed, in lower case, without hidden characters.
+#[must_use]
+pub fn name_key(name: &str) -> String {
+    shorten(name, MAX_NAME_CHARS).to_lowercase()
+}
+
+#[derive(Deserialize)]
+struct DonationPage {
+    content: Vec<Donation>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Donation {
+    pub_id: String,
+    #[serde(default)]
+    client_name: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    amount: Value,
+    #[serde(default)]
+    currency: String,
+    /// Read as the donor's or streamer's choice to show the donation publicly; when it is false
+    /// the name and words stay hidden and only the amount is shown.
+    #[serde(default = "shown")]
+    is_published: bool,
+}
+
+const fn shown() -> bool {
+    true
+}
+
+/// Where Donatello stands, or `None` when no key is saved.
+#[must_use]
+pub fn status(app: &App) -> Option<DonatelloStatus> {
+    app.donatello
+        .status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Checks the key with Donatello, saves it encrypted and starts watching for donations. The
+/// donations made before this moment are not announced.
+///
+/// # Errors
+/// Fails when the key is malformed or refused, or Donatello answers in an unknown way.
+pub async fn connect(
+    app: &Arc<App>,
+    token: &str,
+    actor: &str,
+) -> Result<DonatelloStatus, DonatelloError> {
+    let token = token.trim();
+    if token.is_empty()
+        || token.chars().count() > MAX_KEY_CHARS
+        || !token.chars().all(|c| c.is_ascii_graphic())
+    {
+        return Err(DonatelloError::BadKey);
+    }
+    let me: Me = serde_json::from_value(get(app, token, "me", &[]).await?)
+        .map_err(|_| DonatelloError::Unexpected("me".into()))?;
+    let page = latest(app, token, 0).await?;
+    let seen: Vec<String> = page.into_iter().map(|donation| donation.pub_id).collect();
+    app.save_setting(SEEN_KEY, &seen).await?;
+    app.save_secret(
+        SECRET_KEY.into(),
+        &StoredKey {
+            token: token.to_owned(),
+        },
+    )
+    .await?;
+    app.audit(actor, "donatello_connected", &me.nickname, "")
+        .await?;
+    let status = DonatelloStatus {
+        connected: true,
+        nickname: me.nickname,
+        page: me.page,
+        checked_at: now_ms(),
+        error: String::new(),
+    };
+    app.donatello.set_status(Some(status.clone()));
+    let task = tokio::spawn(watch(Arc::clone(app), token.to_owned(), seen.into()));
+    app.donatello.replace_task(Some(task));
+    Ok(status)
+}
+
+/// Forgets the key and stops watching.
+///
+/// # Errors
+/// Fails when the database cannot be written.
+pub async fn disconnect(app: &App, actor: &str) -> Result<(), AppError> {
+    app.donatello.replace_task(None);
+    app.donatello.set_status(None);
+    *app.donatello
+        .snapshot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    app.delete_secret(SECRET_KEY.into()).await?;
+    app.audit(actor, "donatello_disconnected", "", "").await
+}
+
+/// Starts watching at server start when a key is saved.
+///
+/// # Errors
+/// Fails when the stored key cannot be read.
+pub async fn resume(app: &Arc<App>) -> Result<(), AppError> {
+    let Some(stored) = app.load_secret::<StoredKey>(SECRET_KEY.into()).await? else {
+        return Ok(());
+    };
+    let seen: Vec<String> = app.load_setting(SEEN_KEY).await?.unwrap_or_default();
+    app.donatello.set_status(Some(DonatelloStatus::default()));
+    let task = tokio::spawn(watch(Arc::clone(app), stored.token, seen.into()));
+    app.donatello.replace_task(Some(task));
+    Ok(())
+}
+
+/// Checks for new donations until the key is removed or replaced.
+async fn watch(app: Arc<App>, token: String, mut seen: VecDeque<String>) {
+    let every = app.endpoints.donatello_poll;
+    let mut pause = every;
+    let mut until_board = 0;
+    loop {
+        if until_board == 0 {
+            match read_board(&app, &token).await {
+                Ok(snapshot) => {
+                    *app.donatello
+                        .snapshot
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
+                    until_board = BOARD_EVERY;
+                }
+                Err(error) => tracing::warn!(%error, "Donatello board could not be read"),
+            }
+        }
+        until_board = until_board.saturating_sub(1);
+        tokio::time::sleep(pause).await;
+        match check(&app, &token, &mut seen).await {
+            Ok(()) => {
+                pause = every;
+                app.donatello.update(|status| {
+                    status.connected = true;
+                    status.checked_at = now_ms();
+                    status.error.clear();
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Donatello check failed");
+                pause = (pause * 2).min(LONGEST_PAUSE);
+                let text = error.to_string();
+                app.donatello.update(|status| {
+                    status.connected = false;
+                    status.error = text;
+                });
+            }
+        }
+    }
+}
+
+/// Announces the donations not seen before, oldest first.
+async fn check(app: &App, token: &str, seen: &mut VecDeque<String>) -> Result<(), DonatelloError> {
+    let mut fresh: Vec<Donation> = latest(app, token, 0)
+        .await?
+        .into_iter()
+        .filter(|donation| !seen.contains(&donation.pub_id))
+        .collect();
+    if fresh.is_empty() {
+        return Ok(());
+    }
+    // A whole page of new donations means the server was off for a while: older pages may hold
+    // more, and their codes must still reach the wallets.
+    if fresh.len() >= PAGE_SIZE as usize && !seen.is_empty() {
+        catch_up(app, token, seen).await?;
+    }
+    // Donatello lists the newest first.
+    fresh.reverse();
+    for donation in fresh {
+        seen.push_back(donation.pub_id.clone());
+        announce(app, donation).await?;
+    }
+    while seen.len() > SEEN_LIMIT {
+        seen.pop_front();
+    }
+    app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
+    Ok(())
+}
+
+/// Reads older pages after a long pause until a donation seen before turns up, and tops wallets
+/// up from them. Their words are not shown: a chat full of yesterday's donations helps nobody.
+async fn catch_up(
+    app: &App,
+    token: &str,
+    seen: &mut VecDeque<String>,
+) -> Result<(), DonatelloError> {
+    for page in 1..=CATCH_UP_PAGES {
+        let donations = latest(app, token, page).await?;
+        let full = donations.len() >= PAGE_SIZE as usize;
+        let mut reached_seen = false;
+        for donation in donations {
+            if seen.contains(&donation.pub_id) {
+                reached_seen = true;
+                continue;
+            }
+            credit(app, &donation).await?;
+            seen.push_back(donation.pub_id);
+        }
+        if reached_seen || !full {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Tops up the wallet whose code the message carries, live or not; even an
+/// unpublished donation counts, its words just stay hidden. Every donation, with a code or
+/// without, also counts towards a running fundraising goal (В-746).
+async fn credit(app: &App, donation: &Donation) -> Result<(), AppError> {
+    // A free site has no currency; the donation stays a plain donation (requirement В-588).
+    if app.site().free_site {
+        return Ok(());
+    }
+    if let Some(hryvnias) = hryvnias_paid(&donation.amount, &donation.currency) {
+        crate::fund_goal::count_donation(app, format!("dn-{}", donation.pub_id), hryvnias).await?;
+        crate::wallet::credit_donation(
+            app,
+            format!("dn-{}", donation.pub_id),
+            &donation.message,
+            hryvnias,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Whole hryvnias of a donation, or `None` for another currency: the rate is set per hryvnia.
+fn hryvnias_paid(amount: &Value, currency: &str) -> Option<u32> {
+    let currency = currency.trim().to_ascii_uppercase();
+    if !(currency.is_empty() || currency == "UAH") {
+        return None;
+    }
+    u32::try_from(whole(amount)).ok()
+}
+
+/// The message without the subscription code, which is for the server, not for the chat.
+pub(crate) fn without_code(message: &str) -> String {
+    message
+        .split_whitespace()
+        .filter(|word| syrnyk_core::wallet::find_code(word).is_none())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+async fn announce(app: &App, donation: Donation) -> Result<(), AppError> {
+    credit(app, &donation).await?;
+    let (name, words) = if donation.is_published {
+        (
+            shorten(&donation.client_name, MAX_NAME_CHARS),
+            shorten(&without_code(&donation.message), MAX_MESSAGE_CHARS),
+        )
+    } else {
+        (String::new(), String::new())
+    };
+    crate::chat::announce_donation(
+        app,
+        crate::chat::Donation {
+            id: format!("dn-{}", donation.pub_id),
+            name: if name.is_empty() {
+                ANONYMOUS.to_owned()
+            } else {
+                name
+            },
+            amount: amount_text(&donation.amount, &donation.currency),
+            message: words,
+            source: "Donatello",
+        },
+    )
+    .await
+}
+
+/// Reads the totals, the donors and the latest public donations for the board.
+async fn read_board(app: &App, token: &str) -> Result<Snapshot, DonatelloError> {
+    let me: Me = serde_json::from_value(get(app, token, "me", &[]).await?)
+        .map_err(|_| DonatelloError::Unexpected("me".into()))?;
+    let clients: ClientList = serde_json::from_value(get(app, token, "clients", &[]).await?)
+        .map_err(|_| DonatelloError::Unexpected("clients".into()))?;
+    let mut top: Vec<(String, i64)> = clients
+        .clients
+        .iter()
+        .map(|client| {
+            (
+                shorten(&client.client_name, MAX_NAME_CHARS),
+                whole(&client.total_amount),
+            )
+        })
+        .filter(|(name, amount)| !name.is_empty() && *amount > 0)
+        .collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let recent = latest(app, token, 0)
+        .await?
+        .into_iter()
+        .filter(|donation| donation.is_published && !donation.client_name.trim().is_empty())
+        .map(|donation| Supporter {
+            name: shorten(&donation.client_name, MAX_NAME_CHARS),
+            amount: amount_text(&donation.amount, &donation.currency),
+        })
+        .collect();
+    Ok(Snapshot {
+        page: me.page,
+        total_amount: whole(&me.donates.total_amount),
+        total_count: whole(&me.donates.total_count),
+        top,
+        recent,
+        updated_at: now_ms(),
+    })
+}
+
+/// Donors the streamer hid, as the names were written.
+///
+/// # Errors
+/// Fails when the settings cannot be read.
+pub async fn hidden(app: &App) -> Result<Vec<String>, AppError> {
+    Ok(app
+        .load_setting::<Vec<String>>(HIDDEN_KEY)
+        .await?
+        .unwrap_or_default())
+}
+
+/// Replaces the list of hidden donors.
+///
+/// # Errors
+/// Fails when the settings cannot be written.
+pub async fn set_hidden(
+    app: &App,
+    actor: &str,
+    names: Vec<String>,
+) -> Result<Vec<String>, AppError> {
+    let mut list: Vec<String> = Vec::new();
+    for name in names.iter().map(|name| shorten(name, MAX_NAME_CHARS)) {
+        if !name.is_empty() && !list.iter().any(|known| name_key(known) == name_key(&name)) {
+            list.push(name);
+        }
+    }
+    list.truncate(MAX_HIDDEN);
+    app.save_setting(HIDDEN_KEY, &list).await?;
+    app.audit(actor, "donatello_hidden", "", &list.len().to_string())
+        .await?;
+    Ok(list)
+}
+
+/// Whether the board is shown under the stream.
+///
+/// # Errors
+/// Fails when the settings cannot be read.
+pub async fn board_shown(app: &App) -> Result<bool, AppError> {
+    Ok(app.load_setting::<bool>(BOARD_KEY).await?.unwrap_or(false))
+}
+
+/// Shows or hides the board under the stream.
+///
+/// # Errors
+/// Fails when the settings cannot be written.
+pub async fn show_board(app: &App, shown: bool) -> Result<(), AppError> {
+    app.save_setting(BOARD_KEY, &shown).await
+}
+
+/// Every donor Donatello listed, with totals, for the panel where the streamer hides people.
+#[must_use]
+pub fn all_donors(app: &App) -> Vec<Supporter> {
+    app.donatello
+        .snapshot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|snapshot| {
+            snapshot
+                .top
+                .iter()
+                .map(|(name, amount)| Supporter {
+                    name: name.clone(),
+                    amount: hryvnias(*amount),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The channel's Donatello page while Donatello is connected and has named it, for the QR code
+/// on the stream screen (В-580).
+#[must_use]
+pub fn page_url(app: &App) -> Option<String> {
+    app.donatello
+        .snapshot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .filter(|snapshot| !snapshot.page.is_empty())
+        .map(|snapshot| format!("https://donatello.to/{}", snapshot.page))
+}
+
+/// The board as everybody sees it: hidden donors are left out of both lists.
+///
+/// # Errors
+/// Fails when the settings cannot be read.
+pub async fn board(app: &App) -> Result<Board, AppError> {
+    let snapshot = app
+        .donatello
+        .snapshot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let Some(snapshot) = snapshot else {
+        return Ok(Board::default());
+    };
+    if !board_shown(app).await? {
+        return Ok(Board::default());
+    }
+    let hidden: Vec<String> = hidden(app)
+        .await?
+        .iter()
+        .map(|name| name_key(name))
+        .collect();
+    let visible = |name: &str| !hidden.contains(&name_key(name));
+    Ok(build_board(&snapshot, &visible))
+}
+
+fn build_board(snapshot: &Snapshot, visible: &dyn Fn(&str) -> bool) -> Board {
+    Board {
+        enabled: true,
+        page_url: if snapshot.page.is_empty() {
+            String::new()
+        } else {
+            format!("https://donatello.to/{}", snapshot.page)
+        },
+        total: hryvnias(snapshot.total_amount),
+        count: snapshot.total_count,
+        top: snapshot
+            .top
+            .iter()
+            .filter(|(name, _)| visible(name))
+            .take(TOP_SIZE)
+            .map(|(name, amount)| Supporter {
+                name: name.clone(),
+                amount: hryvnias(*amount),
+            })
+            .collect(),
+        recent: snapshot
+            .recent
+            .iter()
+            .filter(|supporter| visible(&supporter.name))
+            .take(RECENT_SIZE)
+            .cloned()
+            .collect(),
+        updated_at: snapshot.updated_at,
+    }
+}
+
+async fn latest(app: &App, token: &str, page: u32) -> Result<Vec<Donation>, DonatelloError> {
+    let size = PAGE_SIZE.to_string();
+    let page = page.to_string();
+    let answer = get(
+        app,
+        token,
+        "donates",
+        &[("page", page.as_str()), ("size", size.as_str())],
+    )
+    .await?;
+    let page: DonationPage = serde_json::from_value(answer)
+        .map_err(|error| DonatelloError::Unexpected(format!("donates: {error}")))?;
+    Ok(page.content)
+}
+
+async fn get(
+    app: &App,
+    token: &str,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<Value, DonatelloError> {
+    let response = app
+        .http
+        .get(format!("{}/{path}", app.endpoints.donatello_api))
+        .header("X-Token", token)
+        .query(query)
+        .send()
+        .await
+        .map_err(|_| DonatelloError::Unreachable)?;
+    let status = response.status();
+    let answer: Value = response.json().await.unwrap_or_default();
+    // Donatello reports a refused key as `success: false`, sometimes with status 200.
+    if matches!(status.as_u16(), 401 | 403) || answer["success"] == Value::Bool(false) {
+        let said = answer["message"]
+            .as_str()
+            .map(|text| format!(" ({})", shorten(text, 120)))
+            .unwrap_or_default();
+        return Err(DonatelloError::Refused(said));
+    }
+    if !status.is_success() {
+        return Err(DonatelloError::Unexpected(format!("{path}: {status}")));
+    }
+    Ok(answer)
+}
+
+/// The amount as people read it: `150 ₴`, `5 €`.
+fn amount_text(amount: &Value, currency: &str) -> String {
+    let number = match amount {
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => text.trim().to_owned(),
+        _ => String::new(),
+    };
+    if number.is_empty() {
+        return String::new();
+    }
+    let sign = match currency.trim().to_ascii_uppercase().as_str() {
+        "UAH" | "" => "₴".to_owned(),
+        "USD" => "$".to_owned(),
+        "EUR" => "€".to_owned(),
+        "PLN" => "zł".to_owned(),
+        other => shorten(other, 5),
+    };
+    // A no-break space keeps the number and the sign on one line.
+    format!("{number}\u{a0}{sign}")
+}
+
+/// Trims, drops control and direction-changing characters, and limits the length.
+pub(crate) fn shorten(text: &str, limit: usize) -> String {
+    text.chars()
+        .filter(|&c| !hidden_character(c))
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(limit)
+        .collect()
+}
+
+/// Characters that are invisible or turn text around, so a name could pass for another one.
+fn hidden_character(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn amounts_read_as_people_write_them() {
+        assert_eq!(amount_text(&json!(150), "UAH"), "150\u{a0}₴");
+        assert_eq!(amount_text(&json!("5.50"), "eur"), "5.50\u{a0}€");
+        assert_eq!(amount_text(&json!(100), ""), "100\u{a0}₴");
+        assert_eq!(amount_text(&Value::Null, "UAH"), "");
+    }
+
+    #[test]
+    fn donations_parse_with_missing_optional_fields() {
+        let page: DonationPage = serde_json::from_value(json!({
+            "content": [{"pubId": "A1", "clientName": "Оля", "amount": 50, "currency": "UAH"}],
+            "page": 0, "size": 20, "total": 1
+        }))
+        .unwrap();
+        assert_eq!(page.content[0].pub_id, "A1");
+        assert!(page.content[0].is_published);
+        assert!(page.content[0].message.is_empty());
+    }
+
+    #[test]
+    fn names_lose_control_characters_and_extra_length() {
+        assert_eq!(shorten("  Оля\u{202e}\n ", 40), "Оля");
+        assert_eq!(shorten(&"я".repeat(60), MAX_NAME_CHARS).chars().count(), 40);
+    }
+
+    #[test]
+    fn hidden_donors_leave_both_lists_and_amounts_read_well() {
+        let snapshot = Snapshot {
+            page: "syrnyk".into(),
+            total_amount: 12_345,
+            total_count: 7,
+            top: vec![
+                ("Колишній".into(), 5_000),
+                ("Оля".into(), 1_500),
+                ("Тарас".into(), 100),
+            ],
+            recent: vec![
+                Supporter {
+                    name: "колишній ".into(),
+                    amount: "50\u{a0}₴".into(),
+                },
+                Supporter {
+                    name: "Оля".into(),
+                    amount: "20\u{a0}₴".into(),
+                },
+            ],
+            updated_at: 1,
+        };
+        let hidden = [name_key("КОЛИШНІЙ")];
+        let board = build_board(&snapshot, &|name| !hidden.contains(&name_key(name)));
+        assert_eq!(board.page_url, "https://donatello.to/syrnyk");
+        assert_eq!(board.total, "12\u{a0}345\u{a0}₴");
+        assert_eq!(
+            board
+                .top
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Оля", "Тарас"]
+        );
+        assert_eq!(board.top[0].amount, "1\u{a0}500\u{a0}₴");
+        assert_eq!(board.recent.len(), 1);
+        assert_eq!(hryvnias(100), "100\u{a0}₴");
+        assert_eq!(hryvnias(1_000_000), "1\u{a0}000\u{a0}000\u{a0}₴");
+        assert_eq!(whole(&json!("150.6")), 151);
+    }
+
+    #[test]
+    fn the_key_never_shows_in_debug_output() {
+        let shown = format!(
+            "{:?}",
+            StoredKey {
+                token: "secret-key".into()
+            }
+        );
+        assert!(!shown.contains("secret-key"));
+    }
+}
+
+/// The key Donatello sends with each callback, kept encrypted like the API key.
+#[derive(Serialize, Deserialize)]
+struct StoredCallback {
+    key: String,
+}
+
+impl fmt::Debug for StoredCallback {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("StoredCallback(<hidden>)")
+    }
+}
+
+/// What the owner pastes into Donatello's «Колбеки» page, and when the last callback came.
+#[derive(Serialize)]
+pub struct CallbackSetup {
+    /// Callbacks are accepted.
+    pub enabled: bool,
+    /// The address for Donatello's URL field.
+    pub url: String,
+    /// The key for Donatello's «API Key» field; shown only to the owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The last accepted callback, Unix milliseconds; 0 when none came yet.
+    pub last_at: i64,
+}
+
+/// Why a callback was not taken.
+#[derive(Debug, Error)]
+pub enum CallbackError {
+    /// Callbacks are switched off.
+    #[error("callbacks are off")]
+    Off,
+    /// The `X-Key` header is missing or wrong.
+    #[error("wrong key")]
+    WrongKey,
+    /// The body is not a Donatello donation.
+    #[error("not a donation")]
+    Malformed,
+    /// Internal failure.
+    #[error(transparent)]
+    App(#[from] AppError),
+}
+
+/// A donation as Donatello's callback sends it (its «Колбеки» page).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CallbackBody {
+    pub_id: String,
+    #[serde(default)]
+    client_name: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    amount: Value,
+    #[serde(default)]
+    currency: String,
+    /// The donation may be shown with its name and words.
+    #[serde(default = "shown")]
+    show: bool,
+}
+
+/// The callback settings for the panel; `origin` is the site's own address.
+///
+/// # Errors
+/// Fails when the stored key cannot be read.
+pub async fn callback_setup(app: &App, origin: &str) -> Result<CallbackSetup, AppError> {
+    let stored = app
+        .load_secret::<StoredCallback>(CALLBACK_SECRET_KEY.into())
+        .await?;
+    Ok(CallbackSetup {
+        enabled: stored.is_some(),
+        url: format!("{origin}/api/v1/donatello/callback"),
+        key: stored.map(|stored| stored.key),
+        last_at: app.load_setting(CALLBACK_AT_KEY).await?.unwrap_or(0),
+    })
+}
+
+/// Turns callbacks on with a fresh key, which replaces any earlier one.
+///
+/// # Errors
+/// Fails when the key cannot be made or stored.
+pub async fn enable_callback(
+    app: &App,
+    actor: &str,
+    origin: &str,
+) -> Result<CallbackSetup, AppError> {
+    let key = crate::crypto::random_token().map_err(AppError::from)?;
+    app.save_secret(CALLBACK_SECRET_KEY.into(), &StoredCallback { key })
+        .await?;
+    app.audit(actor, "donatello_callback_on", "", "").await?;
+    callback_setup(app, origin).await
+}
+
+/// Turns callbacks off; donations still come by the regular check when the API key is saved.
+///
+/// # Errors
+/// Fails when the database cannot be written.
+pub async fn disable_callback(app: &App, actor: &str) -> Result<(), AppError> {
+    app.delete_secret(CALLBACK_SECRET_KEY.into()).await?;
+    app.audit(actor, "donatello_callback_off", "", "").await
+}
+
+/// Takes one donation Donatello sent the moment it was made. It goes the same way as one found by
+/// the regular check — chat line, alert, wallet top-up by code — and the same id keeps either path
+/// from showing it twice.
+///
+/// # Errors
+/// [`CallbackError::Off`], [`CallbackError::WrongKey`], [`CallbackError::Malformed`], or a
+/// database failure.
+pub async fn receive_callback(
+    app: &App,
+    key: Option<&str>,
+    body: &[u8],
+) -> Result<(), CallbackError> {
+    let Some(stored) = app
+        .load_secret::<StoredCallback>(CALLBACK_SECRET_KEY.into())
+        .await?
+    else {
+        return Err(CallbackError::Off);
+    };
+    if !key.is_some_and(|key| crate::crypto::secrets_equal(key.trim(), &stored.key)) {
+        return Err(CallbackError::WrongKey);
+    }
+    let body: CallbackBody = serde_json::from_slice(body).map_err(|_| CallbackError::Malformed)?;
+    let pub_id = body.pub_id.trim();
+    if pub_id.is_empty()
+        || pub_id.chars().count() > MAX_PUB_ID_CHARS
+        || !pub_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(CallbackError::Malformed);
+    }
+    let donation = Donation {
+        pub_id: pub_id.to_owned(),
+        client_name: body.client_name,
+        message: body.message,
+        amount: body.amount,
+        currency: body.currency,
+        is_published: body.show,
+    };
+    announce(app, donation).await?;
+    app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;
+    Ok(())
+}

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SyrnykCast</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <button class="brand" type="button" id="home-link"><img src="icon.png" alt="" width="30" height="30"><span>SyrnykCast</span></button>
+    <nav class="tabs" aria-label="Розділи">
+      <button type="button" data-tab="following" id="tab-following"></button>
+      <button type="button" data-tab="discover" id="tab-discover"></button>
+      <button type="button" data-tab="manage" id="tab-manage"></button>
+    </nav>
+    <form class="add" id="add">
+      <input id="address" type="url" inputmode="url" autocomplete="url" spellcheck="false" required>
+      <button class="primary" type="submit" id="add-button"></button>
+    </form>
+  </header>
+  <p class="error" id="error" role="alert" hidden></p>
+  <aside class="sidebar" id="sidebar">
+    <h2 id="sidebar-title"></h2>
+    <ul class="side-list" id="side-list"></ul>
+  </aside>
+  <main class="content" id="content">
+    <section id="home">
+      <h2 class="section-title" id="live-title"></h2>
+      <div class="cards" id="live-cards"></div>
+      <p class="empty" id="live-empty" hidden></p>
+      <h2 class="section-title" id="offline-title"></h2>
+      <div class="cards small" id="offline-cards"></div>
+      <p class="empty" id="first-time" hidden></p>
+      <p class="note" id="footnote"></p>
+    </section>
+    <section id="discover" hidden>
+      <div class="discover-head"><h2 class="section-title" id="discover-title"></h2><button type="button" id="discover-refresh"></button></div>
+      <p class="note" id="discover-note"></p>
+      <div id="discover-body"></div>
+    </section>
+    <section id="manage" hidden>
+      <h2 class="section-title" id="manage-title"></h2>
+      <ul class="manage-list" id="manage-list"></ul>
+      <div class="agent" id="agent"></div>
+    </section>
+  </main>
+  <nav class="bottom-nav" aria-label="Меню">
+    <button type="button" data-tab="following" id="nav-home"></button>
+    <button type="button" data-tab="discover" id="nav-discover"></button>
+    <button type="button" class="plus" id="nav-add" aria-label="Додати канал">+</button>
+    <button type="button" data-tab="manage" id="nav-manage"></button>
+  </nav>
+  <div class="toast" id="toast" role="status" hidden></div>
+</div>
+</body>
+</html>

@@ -1,0 +1,249 @@
+# Settings sections
+
+[Українською](admin.uk.md)
+
+The settings open at the `/admin` address. Each tab is described below in the order they come. The settings themselves
+are in Ukrainian for now, so each label is given in Ukrainian with an English gloss.
+
+## «Що зробити спершу» (What to do first)
+
+A list of steps with ticks that the server sets itself. In detail: [the first run](first-run.md).
+
+## «Безпека» (Security)
+
+- **Two-factor sign-in:** a password plus a code from the phone. Recovery codes are shown once.
+- **The owner password:** changes only on the server computer. After a change all other browsers are signed out.
+- **Owner sign-in over the internet:** closed by default. It can be allowed only from the server computer and only with
+  two-factor sign-in.
+- **«Дозволені адреси для входу власника» (Allowed addresses for the owner's sign-in):** optional. List the addresses or
+  networks you sign in from, one per line, such as `203.0.113.7` or `203.0.113.0/24`, and the panel will not open over
+  the internet from any other address, even with the right password and code. An empty list allows any address. The
+  list changes only on the server computer and does not apply there, so a changed address at your provider is fixed on
+  that computer.
+- **«Сеанси й входи власника» (Owner sessions and sign-ins):** every browser where you are signed in as the owner, with
+  a «Завершити» (End) button next to each one except the current, and the last 20 password sign-ins with the time and
+  whether they came from the server computer or over the internet. Ending works from any address, so a stolen session can
+  be closed at once; then change the password on the server computer. IP addresses are not stored.
+- **«Перегляд паролів і ключів» (Password and key review):** when the owner password, the OBS stream key and the
+  relaying keys for Twitch and YouTube last changed. The password is due after a year, the stream key after half a
+  year, the relaying keys after a year; then a reminder appears at the top of the panel with where to change each one.
+  The dates come from the change log; the secrets themselves are never shown.
+- **GitHub token reminder:** the program checks the token once and remembers only the account and the expiry date. The
+  token itself is not kept.
+
+## «Канал» (Channel)
+
+- **Name and short description.** They show on the site and in the browser tab.
+- **Channel goals:** one for followers and one for subscribers, each optional. Viewers see the name, a progress bar and
+  how much is left in the channel description. Those who follow now and those with a paid subscription now are counted; a
+  trial subscription does not count. Goal names pass the site's word filter. A goal in money is the
+  [fundraising goal](paid-stickers.md#fundraising-goal) in the «Емоджі» (Emoji) section.
+- **Avatar:** cropped to a 256×256 square.
+- **Banner:** 1600×400, shown when there is no stream and above the channel description.
+- **Panels under the stream:** a heading, text and a link.
+
+The «Стиснути автоматично» (Compress automatically) mode shrinks the file with FFmpeg itself. «Мій файл уже
+оптимізовано» (My file is already optimized) keeps the file as it is if it fits the limits.
+
+## «Трансляція» (Broadcast)
+
+The WHIP address and the key for OBS, making a new key, choosing settings for your graphics card and measuring the load.
+In detail: [OBS](obs.md).
+
+![The «Трансляція» (Broadcast) section](../img/guide/stream.webp)
+
+## «Вхід» (Sign-in)
+
+A card for each service with step-by-step instructions: what to press on its site, which values to copy, where to paste
+the keys. The **«Зберегти й перевірити»** (Save and check) button asks the service at once whether the keys are right.
+
+Codeberg, Forgejo, Gitea and a self-hosted GitLab server have a **quick way**: paste a personal token, and the site makes
+the app itself. The token is used for one request and is not kept.
+
+![The sign-in helper](../img/guide/login-guide.webp)
+
+## «Студія» (Studio)
+
+The `/studio` page is for the stream. It has the shared chat, the stream title and the game with an update on Twitch and
+YouTube, announcements to all platforms, chat modes, clearing the chat and the list of punishments. Press a person's name
+in the chat, and their card opens: what is known about them and what exactly can be done with them on each platform.
+A ban hides the person's messages from the last hour; the box «Під час бану видалити всі повідомлення людини, а не
+лише за останню годину» (With a ban, delete all of their messages, not only the last hour) under the reason hides all of
+them from the site's chat and its history.
+
+The owner also sees the **«Увімкнути режим фільму»** (Turn on film mode) button in the Studio: the film goes only to your
+site, and Twitch and YouTube get a blurred picture through RustTheater ([details](cinema.md#film-mode)).
+
+The **«Увімкнути захист від навали»** (Turn on raid protection) button (for the owner and roles allowed to manage the
+bot) lets into the site's chat only those who have been on the site for at least a day (the threshold changes in «Сайт»
+→ «Захист від навали»; Site → Raid protection), and turns stickers and links off for everyone. The bot says so in the
+chat, so that viewers understand why they cannot send a message. The protection does not stop moderators or you. The
+same press brings back the usual chat.
+
+A sticker that cannot stay in the chat (the flag of muscovy, war propaganda, hate) a moderator bans straight from the
+chat: press the message with it and choose **«Заборонити наліпку»** (Ban the sticker) or, if it is from a subscriber's
+set, **«Заборонити набір»** (Ban the set). A reason can be written for the log or left empty. While the ban stands,
+these pictures are not sent, not added to sets and disappear from shared sets, and the chat history shows a note in their
+place. The same files under another name are banned too. The **«Заборонені набори»** (Banned sets) list in the Studio
+shows all bans, with a «Скасувати заборону» (Lift the ban) button there. Set and sticker names pass the site's word
+filter. The server does not recognize what is in a picture: people decide.
+
+A signed-in viewer can press a message or a sticker and choose **«Поскаржитися»** (Report). The report goes straight into the
+**«Видалено фільтром»** (Removed by the filter) queue marked «Скарга» (Report) with the names of those who reported. The
+message stays in the chat until you or a moderator decide: a ban, a timeout or «Пропустити» (Skip). If you delete the
+message by hand, the report closes itself. One person reports a message once and no more than 10 times an hour.
+
+A viewer can also choose **«Заблокувати для себе»** (Block for me): that person's messages disappear from their own chat
+only. The list stays in the viewer's browser, the blocked person is not told, and the viewer unblocks people in «Мій
+акаунт» (My account), the «Заблоковані мною» (Blocked by me) section. Messages from you and the moderators cannot be
+blocked this way.
+
+The `/chat` page shows only the shared chat. It is handy to open on a second monitor or to add to OBS as a custom dock.
+
+## «Бот і платформи» (Bot and platforms)
+
+Connecting Twitch and YouTube accounts, the connection state and an explanation of how the bot protects the account.
+First save the keys in the «Вхід» (Sign-in) section. If you work on the server computer, open the page exactly as
+`http://localhost:8081`: services return only to the address written in the app.
+
+## «Емоджі» (Emoji)
+
+Uploading pictures, animations and GIFs, categories and their order, search, moving found emoji to another category. The
+`import-emoji` command adds a whole folder: see [containers](../CONTAINERS.md#emoji-from-a-folder).
+
+The **«Наліпки»** (Stickers) card: large pictures and GIFs that viewers send to the chat with the button next to the
+emoji, and the price of one sticker in the channel's currency ([details](stickers.md)).
+
+## «Вигляд» (Look)
+
+The theme, own colours, font, sizes, the chat's position, sharing themes, own CSS and HTML. The page warns if colours are
+hard to read. A viewer can always choose another look for themselves.
+
+A new site starts in the «Сирник з чорницею» (Syrnyk with blueberries) theme, in the colours of the badges and the logo
+by the artist BuffyHunter21. Its light pair «Сметана» (Sour cream) is shown to viewers who chose «as on the device» on a
+device with a light theme. To change the theme, choose another one in the gallery and press «Зберегти» (Save): program
+updates do not change the theme you chose. The role badges in the chat (owner, moderator, subscriber, follower, bot) are
+also the artist's drawings; VIP and «verified channel» have simple badges for now.
+
+## «Сайт» (Site)
+
+- **The shared SyrnykCast feed:** the apps show all SyrnykCast streamers and, separately, newcomers. The site itself
+  sends a signed record about the channel to open Nostr relays. It can be turned off with a box. Only a site with a public
+  `https://` address gets there.
+- **Stream notifications:** viewers who follow the channel turn on browser notifications about a stream starting with
+  the bell. Here you can turn them off, see how many browsers will get the next notification and send a test to yourself
+  ([details](notifications.md)).
+- **Paid features:** the «Сайт повністю безплатний» (The site is completely free) switch removes subscriptions, the
+  currency and payment buttons, and makes what was paid free for everyone ([details](free-site.md)).
+- **The site's main language:** Ukrainian or English. During installation the wizard takes it from your browser's
+  language; if the site was installed without the wizard, from the language of the system the server runs on (a
+  Ukrainian system means Ukrainian, any other means English). Defaults depend on it, for example the minute of silence
+  below. Each viewer sees the pages in their own browser's language. Under the list you can see where the language came
+  from.
+- **«Підтримайте оборону України»** (Support Ukraine's defence): a card with fund banners under the stream. A new card has
+  two banners: the Sternenko Community fundraisers («Русоріз», FPV drones for the army; «Шахедоріз», drones that intercept
+  Shaheds) and Stand for Ukraine. A viewer with an English interface sees English names and the English version of the
+  fund's site.
+  - To remove a banner, press «Прибрати» (Remove); to move it, «Вище» (Up) or «Нижче» (Down). Changes are saved at once.
+  - «Додати зі списку» (Add from the list): «Повернись живим» (Come Back Alive), UNITED24, the Serhiy Prytula
+    Foundation with one press; «+ Свій фонд» (+ Own fund) takes any `https://` link. The card holds at most 6 funds.
+  - «Де стоїть картка» (Where the card stands): first under the stream or after the channel cards. A box at the top hides
+    the card completely.
+  - An empty heading and text mean built-in words in the viewer's language. Viewers see your own words as they are.
+  - If you already changed the card before, it stays as you saved it.
+- **Minute of silence:** at 9:00 Kyiv time during a stream the bot reminds the chat about the nationwide minute of
+  silence. By default it is on only on sites with Ukrainian as the main language. Your choice with the box is kept and
+  does not change, even if you change the site's language.
+- **Announcement and social links:** the time of the next stream and links for the offline page. Here you can also
+  download a page for static hosting.
+- **Games catalogue:** the address of the site the game pages come from. The catalogue itself is not downloaded to your
+  server.
+- **Chat:** the bot's name, slow mode, the longest message, bans from platforms, forwarding messages between platforms.
+  The longest message is from 200 to 2000 characters, 1000 recommended and by default: above 1000 the card warns that
+  such a message takes up the whole chat on a phone. When a viewer nears the limit, «Characters left: N» appears under
+  the input field, and the chat does not send longer text. Each message shows in the chat in full and at once, together
+  with all emoji. The site itself removes from each message, those from Twitch and YouTube included, only what breaks the
+  page: more than two diacritical marks per letter («Zalgo»), more than 20 lines (further lines merge into one) and the
+  text direction control characters that flip neighbouring text. The site withstands a flood of messages: the page draws
+  new messages in batches and keeps only the last 300, and the server closes a connection that floods it with messages.
+- **«Захист від навали»** (Raid protection): switches against a troll raid in the site's chat, all off by default.
+  «Наліпок від однієї людини за хвилину» (Stickers per person per minute; 0 means no limit); «Лише текст і емоджі» (Text
+  and emoji only) turns stickers off; «Поріг новачка» (Newcomer threshold): for that many minutes after the first sign-in
+  a person can write but not send stickers or links; «Захист від навали» (Raid protection): only those who have been on
+  the site longer than the set time (a day by default) can write, and stickers and links are off for everyone. The
+  switches do not stop moderators or the owner. Twitch and YouTube have their own chat modes: the «Режими чату» (Chat
+  modes) button in the Studio changes them.
+
+## «Заборонені слова» (Banned words)
+
+What to do with messages separately for Twitch, YouTube and this site: allow, replace with asterisks, hide, delete, give a
+timeout or a ban. The reaction to a message's language and exceptions for particular people are set here too.
+
+The site notices suspicious links itself, and the owner keeps the «Allowed» and «Blocked» domains in the «Removed by the
+filter» queue: [Suspicious links in the chat](links.md).
+
+## «Допуск у чат» (Chat admission)
+
+How a viewer gets into the site's chat: rules with an «I agree» button, each rule separately, a form or a test. Here too
+are the chat rules, the form and test questions, the «Попросити всіх пройти знову» (Ask everyone to go through it again)
+button and the queue of requests ([details](chat-admission.md)).
+
+## «Підписки» (Subscriptions)
+
+Subscription tiers, the channel's currency and the **«Глядач: гаманець і підписка»** (Viewer: wallet and subscription)
+card. Find a person by name and press «Відкрити» (Open). In the card you can:
+
+- **give a subscription** for 1–12 months for free, or change the tier of an active one (0 months);
+- **give a trial subscription**: choose a tier and the last day (from tomorrow to 31 days ahead) and press «Дати пробну»
+  (Give a trial). It ends by itself at the end of that day and adds no subscription months. If the viewer later buys a
+  subscription, it starts after the trial. The viewer sees «trial subscription until …»;
+- **credit a donation that did not reach the wallet**: the viewer paid on Donatello, but the wallet was not topped up,
+  for example because of a mistake in the code. Enter the amount in hryvnias as Donatello shows it, and the reason. The
+  card shows at once how much currency comes at your rate. After «Зарахувати донат» (Credit the donation) the record
+  appears in the wallet history marked «зараховано вручну» (credited by hand) and in the action log;
+- **credit or take away** currency for another reason: a gift, a refund, fixing a mistake;
+- **take away a subscription**: it ends now, the currency is not returned.
+
+## «Люди й ролі» (People and roles)
+
+Searching for people, roles, permission to bypass the word filter and making your own roles.
+
+## «Нагороди» (Rewards)
+
+Rewards for points, the queue to fulfil, the points rules, the [watch streak](streaks.md) (points for streams in a row and
+milestones) and tokens for programs, for example RustTheater in OBS. A token is shown once and gives access only to
+rewards, the queue and channel events (donations, subscriptions, raids, Super Chat), so that the program can play videos
+on them in OBS.
+
+## «Вебхуки» (Webhooks)
+
+Notifications to Fluxer and compatible services about a stream starting and ending, messages, moderation. There is a test
+button and a delivery log. The «Вхід власника через інтернет» (Owner sign-in over the internet) event reports every owner
+sign-in through the public address and every time that sign-in is allowed or closed, so you learn at once about a
+sign-in that was not yours.
+
+## «Домен і мережа» (Domain and network)
+
+Changing the domain, the ports and HTTPS is done by the `syrnykcast setup` wizard on the server computer. So the wizard
+works even when the site is unreachable.
+
+## Own notification sound
+
+In the notification settings you can upload your own sound or a whole song (OGG, MP3, WAV or FLAC up to 20 MiB) and
+choose a piece of up to a minute that will play. The server does not keep the file as it is: it reads only the first
+audio track and writes it anew in the Opus format (96 kbit/s). Cover art, title, artist, other tracks and anything written
+after the end of the file are dropped, and sound longer than 20 minutes is cut. A damaged file, or a file that only looks
+like sound, is not accepted, and the panel explains why.
+
+## Own font and chat background
+
+The **«Вигляд»** (Look) section has the «Свій шрифт і фон чату» (Own font and chat background) card. Upload a font file
+(WOFF2, WOFF, TTF or OTF up to 4 MiB): it lives on your server, so every viewer sees exactly it at once. The site checks
+that the file is a whole font: it does not accept a damaged file, a font collection (TTC) or a file with extra data at the
+end, and explains why. For the chat you can choose a separate font from the list or another file. Under the messages you
+can put a colour, a gradient, a picture or a GIF, and choose how visible the background is. The text stays opaque. The
+panel highlights a font without the letters Ґ, Є, І, Ї with a warning.
+
+Viewers can turn off your fonts and chat background in the «Appearance» window (the palette button at the top of the
+page). The first option there is a comfortable look: the viewer's device colours and font, ordinary sizes, without your
+design. Your design comes back from the same place.

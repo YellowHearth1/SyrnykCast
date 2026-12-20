@@ -1,0 +1,410 @@
+// Going back in a live broadcast, as on Twitch and YouTube (requirement В-733). It works while the
+// site records the broadcast (В-708): complete parts of the recording play as ordinary MP4 files,
+// and the last minutes — the part still being written — come from the live window, short pieces
+// of fragmented MP4 the browser's media source plays. The live picture keeps its own connection:
+// while the viewer is back in time the server sends it only the sound, which stays silent, so the
+// broadcast's delay never grows, and «Live» brings the picture back at once. What plays is the
+// recording, in the quality the site's owner chose for it, and the player says so.
+import { api, $, setIcon } from './common.js';
+import { t } from './i18n.js';
+import { partAt, clock } from './recording-player.js';
+
+// How often the state is read: while watching live, and while playing the newest minutes.
+const POLL_MS = 5000;
+const EDGE_POLL_MS = 2000;
+// «Back» jumps this far.
+const BACK_SECONDS = 10;
+// Closer than this to the newest recorded moment counts as live.
+const LIVE_MARGIN = 3;
+// The media source keeps this much ahead of the picture, and drops what is older than this.
+const AHEAD_SECONDS = 20;
+const BEHIND_SECONDS = 30;
+const MediaSourceType = window.ManagedMediaSource || window.MediaSource;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sequence = (file) => Number(/(\d+)/.exec(file)?.[1] ?? -1);
+
+/** Appends bytes to a source buffer and waits until it took them. */
+function append(buffer, bytes) {
+  return new Promise((resolve, reject) => {
+    const done = () => { buffer.removeEventListener('updateend', done); buffer.removeEventListener('error', failed); resolve(); };
+    const failed = () => { buffer.removeEventListener('updateend', done); buffer.removeEventListener('error', failed); reject(new Error('append')); };
+    buffer.addEventListener('updateend', done);
+    buffer.addEventListener('error', failed);
+    buffer.appendBuffer(bytes);
+  });
+}
+
+function removeRange(buffer, start, end) {
+  if (end <= start || buffer.updating) return Promise.resolve();
+  return new Promise((resolve) => {
+    buffer.addEventListener('updateend', resolve, { once: true });
+    try { buffer.remove(start, end); } catch { resolve(); }
+  });
+}
+
+async function bytes(url) {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(String(response.status));
+  return response.arrayBuffer();
+}
+
+export class Rewind {
+  constructor({ frame, liveVideo, player }) {
+    Object.assign(this, { frame, liveVideo, player });
+    this.video = $('#rewind-video', frame);
+    this.bar = $('#rewind-bar', frame);
+    this.seek = $('#rewind-seek', frame);
+    this.note = $('#rewind-note', frame);
+    this.pill = $('#rewind-pill', frame);
+    this.back = $('#rewind-back', frame);
+    this.play = $('#rewind-play', frame);
+    this.time = $('#rewind-time', frame);
+    this.clip = $('#clip', frame);
+    this.upscaleButton = $('#upscale', frame);
+    // Sharper enlargement of the recording (В-734), loaded with the first jump back.
+    this.upscaler = null;
+    this.upscaleWanted = false;
+    this.toLiveButton = $('#to-live', frame);
+    this.state = null;
+    this.live = false;
+    this.away = false;
+    // Which recording the picture comes from: 'parts', 'window', 'buffer' or ''.
+    this.source = '';
+    this.partIndex = -1;
+    // A new token stops the media source's loop of an earlier jump.
+    this.token = null;
+    this.timer = null;
+    this.noteTimer = null;
+    this.back.setAttribute('aria-label', t('rewindBack'));
+    this.back.title = t('rewindBack');
+    this.seek.setAttribute('aria-label', t('rewindSeek'));
+    this.toLiveButton.textContent = t('rewindLive');
+    this.clip.setAttribute('aria-label', t('clipTitle'));
+    this.clip.title = t('clipTitle');
+    this.clip.addEventListener('click', () => this.openClip());
+    this.upscaleButton.addEventListener('click', () => {
+      this.upscaleWanted = !this.upscaleWanted;
+      localStorage.setItem('syrnyk-upscale', this.upscaleWanted ? '1' : '0');
+      this.applyUpscale();
+    });
+    this.back.addEventListener('click', () => this.stepBack());
+    this.play.addEventListener('click', () => this.togglePlay());
+    this.toLiveButton.addEventListener('click', () => this.toLive());
+    this.seek.addEventListener('input', () => this.showTime(Number(this.seek.value)));
+    // A paused recording stays paused where it is moved to, even next to the live edge.
+    this.seek.addEventListener('change', () => this.goTo(Number(this.seek.value), { paused: this.away && this.video.paused }));
+    this.video.addEventListener('timeupdate', () => this.showPosition());
+    this.video.addEventListener('play', () => this.drawPlay());
+    this.video.addEventListener('pause', () => this.drawPlay());
+    this.video.addEventListener('ended', () => this.partEnded());
+    this.video.addEventListener('loadedmetadata', () => this.draw());
+    window.addEventListener('resize', () => this.draw());
+    // The sound buttons belong to the live picture; the recording follows them.
+    liveVideo.addEventListener('volumechange', () => this.followSound());
+  }
+
+  /** Called with every status of the site. */
+  setLive(live) {
+    if (live === this.live) return;
+    this.live = live;
+    this.back.hidden = !live;
+    if (!live) {
+      this.toLive();
+      clearTimeout(this.timer);
+      this.state = null;
+      this.draw();
+      return;
+    }
+    this.refresh();
+  }
+
+  async refresh() {
+    clearTimeout(this.timer);
+    const before = this.state?.recording;
+    this.state = await api('/api/v1/rewind').catch(() => this.state);
+    // A new recording means the one being watched has ended: back to the broadcast.
+    if (this.away && before && this.state?.recording !== before) this.toLive();
+    this.draw();
+    if (this.live) this.timer = setTimeout(() => this.refresh(), this.away && this.source !== 'parts' ? EDGE_POLL_MS : POLL_MS);
+  }
+
+  /** Whether the newest minutes play here: the browser has a media source for their codecs. */
+  windowPlays() {
+    const mime = this.state?.window?.mime;
+    return Boolean(mime && MediaSourceType?.isTypeSupported?.(mime));
+  }
+
+  /**
+   * The clip buffer's pieces when this browser plays them: the last minutes at the broadcast's own
+   * quality, from the server's memory (requirements В-119, В-122).
+   */
+  bufferPieces() {
+    const buffer = this.state?.buffer;
+    return buffer?.pieces?.length && MediaSourceType?.isTypeSupported?.(buffer.mime) ? buffer.pieces : [];
+  }
+
+  /** The newest moment on the recording's timeline this browser can play. */
+  edge() {
+    const pieces = this.state?.window?.pieces || [];
+    const parts = this.state?.parts || [];
+    const buffer = this.bufferPieces();
+    const windowEnd = this.windowPlays() && pieces.length ? pieces[pieces.length - 1].end : 0;
+    const bufferEnd = buffer.length ? buffer[buffer.length - 1].end : 0;
+    return Math.max(windowEnd, bufferEnd, parts.length ? parts[parts.length - 1].end : 0);
+  }
+
+  /** The picture height at a moment: the buffer's where it holds the moment, else the recording's. */
+  heightAt(at) {
+    const buffer = this.bufferPieces();
+    return buffer.length && at >= buffer[0].start ? this.state.buffer.height || 0 : this.state?.height || 0;
+  }
+
+  available() {
+    return Boolean(this.state && !this.state.reason && this.edge() > 0);
+  }
+
+  position() {
+    if (!this.away) return this.edge();
+    if (this.source === 'parts') return (this.state?.parts?.[this.partIndex]?.start || 0) + this.video.currentTime;
+    return this.video.currentTime;
+  }
+
+  draw() {
+    const can = this.live && this.available();
+    this.bar.hidden = !can;
+    const edge = this.edge();
+    this.seek.max = String(Math.max(1, Math.floor(edge)));
+    if (!this.seek.matches(':active')) this.seek.value = String(Math.floor(this.away ? this.position() : edge));
+    const height = this.source === 'buffer' ? this.state?.buffer?.height || 0 : this.state?.height || 0;
+    this.pill.textContent = height ? t('rewindQuality').replace('{h}', String(height)) : t('rewindQualityUnknown');
+    // Says to tests what plays: complete parts, the window or the clip buffer.
+    this.video.dataset.source = this.away ? this.source : '';
+    this.pill.hidden = !this.away;
+    this.play.hidden = !can;
+    this.clip.hidden = !can;
+    // Offered only when the recording is drawn bigger than it is (480p on a 1080p screen).
+    const shown = this.video.clientHeight * (window.devicePixelRatio || 1);
+    const enlarged = this.video.videoHeight > 0 && this.video.videoHeight < shown * 0.95;
+    this.upscaleButton.hidden = !(this.away && this.upscaler?.supported && enlarged);
+    const label = t(this.upscaleWanted ? 'upscaleOn' : 'upscaleOff');
+    this.upscaleButton.setAttribute('aria-label', label);
+    this.upscaleButton.title = `${label}. ${t('upscaleNote')}`;
+    this.upscaleButton.setAttribute('aria-pressed', String(this.upscaleWanted));
+    this.pill.title = t('upscaleNote');
+    this.time.hidden = !this.away;
+    this.toLiveButton.hidden = !this.away;
+    this.frame.classList.toggle('rewound', this.away);
+    this.drawPlay();
+    this.showPosition();
+  }
+
+  drawPlay() {
+    const playing = this.away ? !this.video.paused : true;
+    setIcon(this.play, playing ? 'pause' : 'play');
+    const label = playing ? t('rewindPause') : t('rewindPlay');
+    this.play.setAttribute('aria-label', label);
+    this.play.title = label;
+  }
+
+  showPosition() {
+    if (!this.away) return;
+    const at = this.position();
+    if (!this.seek.matches(':active')) this.seek.value = String(Math.floor(at));
+    this.showTime(at);
+  }
+
+  showTime(at) {
+    this.time.textContent = `${clock(at)} / ${clock(this.edge())}`;
+  }
+
+  /** Why going back is not possible, in a note under the picture for a few seconds. */
+  explain() {
+    const reason = this.state?.reason || (this.state ? 'unsupported' : 'waiting');
+    const words = { off: 'rewindOff', waiting: 'rewindWaiting', stopped: 'rewindStopped', unsupported: 'rewindUnsupported' };
+    this.note.textContent = t(words[reason] || 'rewindWaiting');
+    this.note.hidden = false;
+    clearTimeout(this.noteTimer);
+    this.noteTimer = setTimeout(() => { this.note.hidden = true; }, 8000);
+  }
+
+  stepBack() {
+    if (!this.available()) { this.explain(); this.refresh(); return; }
+    this.goTo(this.position() - BACK_SECONDS);
+  }
+
+  togglePlay() {
+    if (!this.away) { this.goTo(this.edge() - 1, { paused: true }); return; }
+    if (this.video.paused) this.video.play().catch(() => {});
+    else this.video.pause();
+  }
+
+  /** A clip ending at the moment on screen (live: the newest recorded moment). */
+  openClip() {
+    if (!this.available()) { this.explain(); return; }
+    const end = this.position();
+    import('./clip-panel.js').then(({ openClipPanel }) => openClipPanel({ after: this.frame, end, height: this.heightAt(Math.max(0, end - 1)), source: { live: true } }));
+  }
+
+  async setupUpscale() {
+    if (this.upscaler) return;
+    const { Upscaler, weakDevice } = await import('./fsr.js');
+    if (this.upscaler) return;
+    this.upscaler = new Upscaler(this.video, $('#upscale-canvas', this.frame));
+    const saved = localStorage.getItem('syrnyk-upscale');
+    this.upscaleWanted = saved ? saved === '1' : !weakDevice();
+    this.applyUpscale();
+  }
+
+  applyUpscale() {
+    this.upscaler?.setEnabled(this.away && this.upscaleWanted);
+    this.draw();
+  }
+
+  followSound() {
+    this.video.volume = this.liveVideo.volume;
+    this.video.muted = this.liveVideo.muted;
+  }
+
+  /** Plays the recording from `seconds` on its timeline. */
+  goTo(seconds, { paused = false } = {}) {
+    if (!this.available()) { this.explain(); return; }
+    const edge = this.edge();
+    if (seconds >= edge - LIVE_MARGIN && !paused) { this.toLive(); return; }
+    const at = Math.max(0, Math.min(seconds, edge - 0.5));
+    if (!this.away) {
+      this.away = true;
+      this.followSound();
+      this.video.hidden = false;
+      // The broadcast's connection keeps only its sound, silent, so «Live» is instant.
+      this.player.setAway(true);
+      this.setupUpscale().then(() => this.applyUpscale()).catch(() => {});
+    }
+    this.paused = paused;
+    // The clip buffer holds the last minutes at the broadcast's own quality. Elsewhere complete
+    // parts are plain files that every browser plays; the window (a media source) only holds what
+    // no part holds yet.
+    const buffer = this.bufferPieces();
+    const pieces = this.state.window?.pieces || [];
+    const parts = this.state.parts || [];
+    const partsEnd = parts.length ? parts[parts.length - 1].end : 0;
+    if (buffer.length && at >= buffer[0].start) this.playMedia('buffer', at);
+    else if (at >= partsEnd - 0.05 && this.windowPlays() && pieces.length && at >= pieces[0].start) this.playMedia('window', at);
+    else this.playParts(at);
+    this.draw();
+    this.refresh();
+  }
+
+  playParts(at) {
+    this.stopWindow();
+    const parts = this.state?.parts || [];
+    const index = partAt(parts, at);
+    if (index < 0) return;
+    this.source = 'parts';
+    this.partIndex = index;
+    const offset = Math.max(0, at - parts[index].start);
+    // A later jump replaces this one before the part has loaded.
+    const token = {};
+    this.token = token;
+    this.video.src = `/api/v1/rewind/parts/${index}`;
+    this.video.addEventListener('loadedmetadata', () => {
+      if (token !== this.token) return;
+      this.video.currentTime = offset;
+      if (!this.paused) this.video.play().catch(() => {});
+    }, { once: true });
+  }
+
+  /** A part ended: the next one, or the newest minutes from the live window. */
+  partEnded() {
+    if (!this.away || this.source !== 'parts') return;
+    const parts = this.state?.parts || [];
+    const end = parts[this.partIndex]?.end || 0;
+    this.paused = false;
+    const buffer = this.bufferPieces();
+    if (this.partIndex + 1 < parts.length) this.playParts(end + 0.01);
+    else if (buffer.length && end >= buffer[0].start) this.playMedia('buffer', end);
+    else if (this.windowPlays()) this.playMedia('window', end);
+    else this.toLive();
+  }
+
+  stopWindow() {
+    this.token = null;
+    if (this.mediaUrl) URL.revokeObjectURL(this.mediaUrl);
+    this.mediaUrl = '';
+  }
+
+  /**
+   * The newest minutes: the pieces of the live window (`window`) or of the clip buffer (`buffer`)
+   * go into a media source one after another. The buffer's pieces keep their own media times, so
+   * the source moves them onto the recording's timeline by the offset the server gives.
+   */
+  async playMedia(kind, at) {
+    this.stopWindow();
+    const token = {};
+    this.token = token;
+    this.source = kind;
+    const listed = () => (kind === 'buffer' ? this.state?.buffer?.pieces : this.state?.window?.pieces) || [];
+    const number = (piece) => (kind === 'buffer' ? piece.seq : sequence(piece.file));
+    const address = (piece) => `/api/v1/rewind/${kind}/${kind === 'buffer' ? piece.seq : piece.file}`;
+    const media = new MediaSourceType();
+    // Apple's managed media source plays only when the picture is not sent to another screen.
+    if (window.ManagedMediaSource) this.video.disableRemotePlayback = true;
+    this.mediaUrl = URL.createObjectURL(media);
+    this.video.src = this.mediaUrl;
+    await new Promise((resolve) => media.addEventListener('sourceopen', resolve, { once: true }));
+    if (token !== this.token) return;
+    try {
+      const buffer = media.addSourceBuffer(kind === 'buffer' ? this.state.buffer.mime : this.state.window.mime);
+      await append(buffer, await bytes(`/api/v1/rewind/${kind}/init.mp4`));
+      if (kind === 'buffer') buffer.timestampOffset = this.state.buffer.offset;
+      const pieces = listed();
+      const first = pieces.find((piece) => at < piece.end) || pieces[pieces.length - 1];
+      let next = number(first);
+      let started = false;
+      while (token === this.token) {
+        const known = listed();
+        const ahead = started ? this.bufferedEnd() - this.video.currentTime : 0;
+        if (ahead > AHEAD_SECONDS) { await sleep(500); continue; }
+        // The window or the buffer moved on past the piece wanted: its oldest piece follows.
+        if (known.length && number(known[0]) > next) next = number(known[0]);
+        const piece = known.find((item) => number(item) === next);
+        if (!piece) { await sleep(EDGE_POLL_MS); continue; }
+        const data = await bytes(address(piece)).catch(() => null);
+        if (token !== this.token) return;
+        if (!data) { await sleep(500); continue; }
+        await append(buffer, data);
+        next += 1;
+        if (!started) {
+          started = true;
+          this.video.currentTime = Math.max(at, piece.start);
+          if (!this.paused) this.video.play().catch(() => {});
+        }
+        await removeRange(buffer, 0, this.video.currentTime - BEHIND_SECONDS);
+      }
+    } catch {
+      // A codec the source refused or a piece that could not be read: the broadcast instead.
+      if (token === this.token) this.toLive();
+    }
+  }
+
+  bufferedEnd() {
+    const ranges = this.video.buffered;
+    return ranges.length ? ranges.end(ranges.length - 1) : 0;
+  }
+
+  /** Back to the broadcast. */
+  toLive() {
+    if (!this.away) return;
+    this.away = false;
+    this.source = '';
+    this.stopWindow();
+    this.video.pause();
+    this.video.removeAttribute('src');
+    this.video.load();
+    this.video.hidden = true;
+    this.upscaler?.setEnabled(false);
+    this.player.setAway(false);
+    this.draw();
+    if (this.live) this.refresh();
+  }
+}

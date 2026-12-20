@@ -1,0 +1,81 @@
+# Words the bot never writes in a person's name on another platform (requirement В-692).
+#
+# This list ships with the program and the streamer cannot switch it off: Twitch and YouTube ban
+# accounts that post slurs against protected groups, Nazi slogans or urging self-harm, whoever
+# chose the name. The channel's own word rules are checked as well. Matching folds look-alike
+# letters, digits, invisible characters, separators and repeated letters, and roots written with
+# `*` that are four or more folded letters long are also searched inside run-together names.
+#
+# Keep roots long enough not to sit inside ordinary names (the Scunthorpe problem): short words
+# stay exact, and folding must not turn them into ordinary words (`coon` folds to «son»,
+# `dyke` to «duke», `spic` to «спис», so they are not listed). `exceptions` compare the real
+# spelling. Every change needs a test in `names.rs`.
+# Sources and the date they were read: docs/PLATFORM_RULES.md.
+
+[[rule]]
+id = "racial"
+patterns = [
+    "nigger*", "nigga*", "niggas", "niggaz", "нігер*", "нігґер*", "нігга*", "нигер*", "нигга*",
+    "chink", "chinks", "gook", "gooks", "kike", "kikes",
+    "wetback*", "raghead*", "towelhead*",
+    "чурка", "чурки", "чурок", "чуркам", "churka", "churki",
+    "хач", "хачі", "хачів", "хачи", "khach", "khachi",
+    "жид", "жиди", "жида", "жиду", "жидів", "жидов", "zhid", "zhidy", "жидяр*", "жидовськ*",
+    "жидівськ*", "жидовск*", "zhidov*",
+    "чорножоп*", "черножоп*", "chernozhop*", "chornozhop*",
+]
+exceptions = [
+    "нігерія", "нігерії", "нігерію", "нігерією", "нігеріє*", "нігерій*", "нигери*", "nigeria*",
+    "жидачів*", "жидачев*", "жидк*", "книг*", "kniga*", "knigi*",
+]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "anti-ukrainian"
+patterns = [
+    "хохол", "хохл*", "хахол*", "хахл*", "hohol*", "hohl*", "khokhol*", "khokhl*", "khakhol*",
+    "khakhl*", "hahol*",
+]
+exceptions = ["хохолок", "хохолк*", "хохолоч*", "хохлат*", "хохлом*"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "homophobic"
+patterns = [
+    "підар*", "підор*", "пидар*", "пидор*", "pidor*", "pidar*", "pidoras*", "педик*", "педер*",
+    "pederast*", "гомік*", "гомик*", "gomik*", "faggot*", "fag", "fags",
+    "tranny", "trannies",
+]
+exceptions = ["педикюр*", "педикул*", "педерсен*", "pedersen*", "фагот*"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "ableist"
+patterns = ["retard*"]
+exceptions = ["retardant*"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "self-harm"
+patterns = [
+    "kys", "killyourself*", "killurself*", "hangyourself*", "вбийся", "вбийсь", "убийся",
+    "убейся", "повісься", "повесься", "застрелься",
+]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "nazi"
+patterns = ["hitler*", "гітлер*", "гитлер*", "siegheil*", "зігхайль*", "зигхайль*"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }

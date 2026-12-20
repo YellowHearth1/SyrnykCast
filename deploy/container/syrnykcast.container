@@ -1,0 +1,25 @@
+# Podman Quadlet. Copy to ~/.config/containers/systemd/ on systemd hosts, set the domain and run:
+#   systemctl --user daemon-reload && systemctl --user start syrnykcast
+[Unit]
+Description=SyrnykCast
+
+[Container]
+Image=localhost/syrnykcast:local
+ContainerName=syrnykcast
+Environment=SYRNYKCAST_BASE_URL=https://stream.example.ua
+Environment=SYRNYKCAST_ANNOUNCE=stream.example.ua:8189
+Environment=SYRNYKCAST_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12
+PublishPort=127.0.0.1:8080:8080/tcp
+PublishPort=8189:8189/udp
+PublishPort=127.0.0.1:8081:8081/tcp
+Volume=syrnykcast-data:/data
+ReadOnly=true
+Tmpfs=/tmp:size=64m,noexec,nosuid,nodev
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

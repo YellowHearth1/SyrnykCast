@@ -1,0 +1,53 @@
+# Starter word list. It exists to protect accounts linked to the bot and to keep chats civil.
+# Owners change it on the settings page. Matching folds look-alike letters, so one spelling of
+# a word covers its disguised forms. `exceptions` compare the real spelling.
+#
+# Twitch and YouTube forbid slurs against protected groups and urging self-harm in chat, and
+# Twitch expects streamers to remove such messages with their tools. These rules therefore
+# delete the message on every platform instead of masking it; it lands in the «Видалено
+# фільтром» queue, where the streamer bans, times out or forgives the author.
+# Sources and the date they were read: docs/PLATFORM_RULES.md.
+
+[[rule]]
+id = "national-mild"
+patterns = ["москал*", "кацап*", "katsap*", "moskal*"]
+exceptions = ["москаленк*", "москалюк*", "москалев*", "москальов*", "москальчук*", "москаленко", "касап*", "kasap*", "moskalenk*", "moskaliuk*", "moskalyuk*", "moskalev*", "moskalov*", "moskalchuk*"]
+twitch = { kind = "mask_edges" }
+
+[[rule]]
+id = "anti-ukrainian"
+patterns = ["хохол", "хохл*", "hohol*", "hohl*", "khokhol*", "khokhl*", "хахол*", "хахл*", "khakhl*"]
+exceptions = ["хохолок", "хохолк*", "хохолоч*", "хохлат*", "хохлом*"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "racial"
+patterns = ["нігер*", "ніггер*", "нігга*", "nigger*", "nigga", "niggas", "niggaz", "chink", "chinks", "чурка", "чурки", "чурок", "чуркам", "чурками", "хач", "хачі", "хачів", "жид", "жиди", "жида", "жиду", "жидів", "жидам", "жидами", "жидах", "жидяр*", "жидовськ*", "жидівськ*"]
+exceptions = ["нігерія", "нігерії", "нігерію", "нігерією", "нігеріє*", "нігерій*", "nigeria*", "жидачів*", "жидачев*", "жидк*", "книг*", "kniga*"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "homophobic"
+patterns = ["підар*", "підор*", "педик*", "педер*", "pidor*", "pidar*", "faggot*", "fag", "fags", "tranny", "trannies"]
+exceptions = ["педикюр*", "педикул*", "педерсен*"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "ableist"
+patterns = ["retard", "retards", "retarded"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }
+
+[[rule]]
+id = "self-harm"
+patterns = ["kys", "вбийся", "вбийсь", "убийся", "повісься", "повесься", "застрелься"]
+twitch = { kind = "delete" }
+youtube = { kind = "delete" }
+syrnykcast = { kind = "delete" }

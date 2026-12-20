@@ -1,0 +1,40 @@
+/* Links in chat that do not open (В-712) and the big warning page /go in front of outside links
+   (В-735). Loaded by link-safety.js when a chat shows such a link, and by the /go page itself. */
+.link-warning-wrap { display: inline; }
+.link-warning {
+  display: inline; min-height: 0; padding: 0 4px; border: 1px dashed var(--danger); border-radius: 4px;
+  background: transparent; color: var(--danger); font: inherit; font-weight: 600; cursor: pointer; overflow-wrap: anywhere;
+}
+.link-warning-why { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; padding: 6px 8px; border-left: 3px solid var(--danger); font-size: .9em; }
+.link-warning-why[hidden] { display: none; }
+.link-warning-address { font-family: ui-monospace, monospace; overflow-wrap: anywhere; color: var(--muted); }
+.link-warning-reason::before { content: "• "; }
+
+.go-page { min-height: 100vh; margin: 0; }
+.go-box { max-width: 40rem; margin: 0 auto; padding: 40px 16px; display: flex; flex-direction: column; gap: 16px; }
+.go-box h1 { margin: 0; font-size: 1.5rem; line-height: 1.3; overflow-wrap: anywhere; }
+.go-box p { margin: 0; }
+.go-leaving .go-box { visibility: hidden; }
+.go-warning {
+  display: flex; flex-direction: column; gap: 12px; padding: 20px; border: 3px solid var(--danger);
+  border-radius: var(--radius); background: var(--panel);
+}
+.go-lead { font-size: 1.15rem; font-weight: 700; color: var(--danger); }
+.go-box .go-host { font-size: clamp(2rem, 8vw, 3.25rem); line-height: 1.1; color: var(--text); overflow-wrap: anywhere; }
+.go-address code { display: block; padding: 8px 10px; border-radius: var(--radius); background: var(--bg); overflow-wrap: anywhere; }
+.go-responsibility { font-size: 1.1rem; font-weight: 700; }
+.go-hint { color: var(--muted); }
+.go-reasons { margin: 0; padding-left: 20px; }
+.go-trust { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
+.go-trust[hidden] { display: none; }
+.go-trust input { flex: none; width: 22px; height: 22px; min-height: 0; margin: 0; padding: 0; }
+.go-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.go-button {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 8px 22px; border-radius: var(--radius);
+  background: var(--accent); color: var(--on-accent); font-weight: 700; text-decoration: none; overflow-wrap: anywhere;
+}
+.go-cancel {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 8px 18px; border: 1px solid var(--muted);
+  border-radius: var(--radius); color: var(--text); text-decoration: none;
+}
+.go-back { display: inline-flex; align-items: center; min-height: 44px; }

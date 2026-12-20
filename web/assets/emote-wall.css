@@ -1,0 +1,7 @@
+/* Emote wall for OBS: a transparent page where emoji from the chat fly across the screen. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color-scheme: normal; }
+#wall { position: fixed; inset: 0; pointer-events: none; }
+.flyer { position: absolute; left: 0; top: 0; display: grid; place-items: center; will-change: transform, opacity; }
+.flyer img { width: 100%; height: 100%; object-fit: contain; }
+.flyer span { font-size: calc(var(--size) * 0.82); line-height: 1; font-family: "Noto Color Emoji", "Twemoji Mozilla", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; }
+.wall-note { position: fixed; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, .6); color: #fff; font: 14px/1.4 sans-serif; }

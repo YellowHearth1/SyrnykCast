@@ -1,0 +1,145 @@
+/* The chat on the stream screen. Variables come from chat-overlay-render.js; the page in OBS is
+   transparent, the preview in the panel puts the same column over a picture. */
+html.overlay-root, html.overlay-root body.chat-overlay-page { background: transparent; margin: 0; overflow: hidden; height: 100%; }
+
+.co-root {
+  --co-accent: #ffc23d;
+  --co-message-font: var(--co-font);
+  position: relative; box-sizing: border-box; height: 100%; width: 100%; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: flex-end; gap: var(--co-gap, 6px);
+  padding: calc(var(--co-back-pad, 12px) + var(--co-ink-y, 0px)) calc(var(--co-back-pad, 12px) + var(--co-ink-x, 0px));
+  font-family: var(--co-font, var(--font)); font-size: var(--co-size, 22px); line-height: var(--co-line, 1.35);
+  color: var(--co-text, #fff); border-radius: var(--co-back-radius, 0);
+  border: var(--co-back-border, 0) solid var(--co-back-border-color, transparent);
+  isolation: isolate;
+}
+/* The column's background sits under everything, with its own opacity, so the text stays solid. */
+.co-root::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+  background: var(--co-back-bg, none); opacity: var(--co-back-opacity, 1);
+}
+.co-root.co-back-shadow { box-shadow: 0 12px 40px rgb(0 0 0 / .45); }
+.co-root[data-newest="top"] { justify-content: flex-start; }
+.co-root[data-side="right"] { align-items: flex-end; text-align: right; }
+.co-root[data-side="left"] { align-items: flex-start; }
+
+.co-msg {
+  position: relative; box-sizing: border-box; max-width: 100%; flex: none;
+  /* Room for the box and for what the outline and the shadow draw outside the letters. */
+  padding: calc(var(--co-bubble-pad, 8px) + var(--co-ink-y, 0px)) calc(var(--co-bubble-pad, 8px) + var(--co-ink-x, 0px));
+  border-radius: var(--co-bubble-radius, 12px);
+  border: var(--co-bubble-border, 0) solid var(--co-bubble-border-color, transparent);
+  font-family: var(--co-message-font);
+  font-weight: var(--co-weight, 500);
+  letter-spacing: var(--co-spacing, 0);
+  color: var(--co-text, #fff);
+  text-shadow: var(--co-shadow, none);
+  overflow-wrap: break-word; hyphens: auto;
+  isolation: isolate;
+}
+.co-msg::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+  background: var(--co-bubble-bg, none); opacity: var(--co-bubble-opacity, 1);
+}
+.co-root.co-bubble-shadow .co-msg { box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
+.co-root.co-bubble-clear .co-msg { padding-inline: var(--co-ink-x, 0px); }
+.co-root.co-stroked .co-msg { -webkit-text-stroke: var(--co-stroke) var(--co-stroke-color); paint-order: stroke fill; }
+.co-root[data-mark="stripe"] .co-msg { border-inline-start: 4px solid var(--co-accent); }
+.co-root[data-mark="stripe"][data-side="right"] .co-msg { border-inline-start: 0; border-inline-end: 4px solid var(--co-accent); }
+
+/* Avatar, badges and the name stay together on one line (typography skill, §1). */
+.co-head { display: inline; white-space: nowrap; }
+.co-root[data-arrangement="stacked"] .co-head { display: block; margin-bottom: .1em; }
+.co-head > * + * { margin-inline-start: .28em; }
+/* A name longer than the whole line may break, after a hyphen first, inside it as the last resort. */
+.co-name { font-weight: var(--co-name-weight, 800); white-space: normal; overflow-wrap: anywhere; }
+.co-upper-names .co-name { text-transform: uppercase; letter-spacing: calc(var(--co-spacing, 0em) + .03em); }
+.co-root[data-arrangement="stacked"] .co-text { display: block; }
+.co-time { font-size: .72em; opacity: .75; font-variant-numeric: tabular-nums; }
+
+/* The platform logo and role badges are centred on the middle of the name's capital letters as
+   drawn (--cap-h from cap-height.js; 1cap, or .7em without the unit, until it is measured), each
+   as tall as the capital height times its optical size (--optical from badges.js), the same rule
+   as the site chat (app.css, В-694, В-695). A plate is a solid square as tall as the capitals,
+   or a disc a little taller (round shapes overshoot), with the drawing inside it (below). The weight is
+   the name's, so the 1cap fallback reads the same face. */
+:root { --cap-default: .7em; }
+@supports (height: 1cap) { :root { --cap-default: 1cap; } }
+.co-logo, .co-badge {
+  --mark-h: var(--cap-h, var(--cap-default));
+  display: inline-block; box-sizing: border-box; vertical-align: baseline;
+  font-weight: var(--co-name-weight, 800);
+}
+.co-logo > svg:not(.plate-picture), .co-logo > img, .co-badge-plain > .glyph, .co-badge-plain > .glyph-picture {
+  display: block; width: auto; height: calc(var(--mark-h) * var(--optical, 1));
+  margin-bottom: calc(var(--mark-h) * (1 - var(--optical, 1)) / 2);
+}
+.co-avatar, .co-msg .badge.achievement {
+  display: inline-grid; place-items: center; vertical-align: -.18em;
+  width: 1.15em; height: 1.15em; flex: none;
+}
+.co-logo-icon { fill: var(--co-accent); filter: drop-shadow(0 0 .06em rgb(0 0 0 / .85)); }
+.co-logo-own { filter: none; }
+/* Plates are one picture each (platePicture in badges.js): the square as tall as the capitals, the
+   disc 6 % taller with its centre on their middle. */
+.co-badge:not(.co-badge-plain) { height: var(--mark-h); color: var(--co-on-plate); }
+.co-logo-plate { --co-plate: var(--co-accent); height: calc(var(--mark-h) * 1.06); vertical-align: calc(var(--mark-h) * -.03); color: #fff; }
+.co-badge > .plate-picture, .co-logo-plate > .plate-picture { display: block; width: auto; height: 100%; }
+/* A badge placed in the badge constructor (В-705): shifted in capital heights, then turned and
+   scaled about its centre. Only placed badges get a transform, so the aligned look of В-695 stays
+   pixel for pixel the same. */
+.co-placed {
+  transform: translate(calc(var(--mark-h) * var(--mark-dx, 0)), calc(var(--mark-h) * var(--mark-dy, 0)))
+    rotate(var(--mark-rot, 0deg)) scale(var(--mark-scale, 1));
+}
+.plate-shape { fill: var(--co-plate); }
+.co-avatar { border-radius: 50%; object-fit: cover; }
+.co-msg .badge.achievement img { width: 100%; height: 100%; }
+.co-msg .emote { height: var(--co-emote, 1.6em); width: auto; vertical-align: middle; margin-block: -.25em; }
+.own-emoji { height: 1.3em; width: auto; margin-block: -.15em; vertical-align: middle; }
+.co-msg .at-name { font-weight: 700; color: var(--co-accent); }
+
+.co-reply { display: block; font-size: .72em; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.co-reply .icon { width: 1em; height: 1em; fill: currentColor; vertical-align: -.15em; margin-inline-end: .25em; }
+
+.co-notice { border-inline-start: 4px solid var(--co-accent); }
+.co-notice-line { display: block; }
+.co-notice-line > .icon { width: 1.05em; height: 1.05em; fill: var(--co-accent); vertical-align: -.16em; margin-inline-end: .3em; }
+.co-notice-line .co-logo { margin-inline-end: .3em; }
+.co-notice .co-text { display: block; margin-top: .15em; }
+/* A sticker sits under the name at a size that follows the chosen font size. */
+.co-sticker { display: block; width: auto; height: 5em; max-width: 100%; margin-top: .2em; object-fit: contain; object-position: left center; }
+
+/* Entrances and the exit. Only the whole box moves, never single words (typography skill, §1). */
+.co-root[data-entrance="fade"] .co-msg.co-new { animation: co-fade .35s ease-out both; }
+.co-root[data-entrance="slide"][data-side="left"] .co-msg.co-new { animation: co-from-left .4s cubic-bezier(.2, .8, .2, 1) both; }
+.co-root[data-entrance="slide"][data-side="right"] .co-msg.co-new { animation: co-from-right .4s cubic-bezier(.2, .8, .2, 1) both; }
+.co-root[data-entrance="rise"] .co-msg.co-new { animation: co-rise .4s cubic-bezier(.2, .8, .2, 1) both; }
+.co-root[data-entrance="pop"] .co-msg.co-new { animation: co-pop .35s cubic-bezier(.3, 1.4, .5, 1) both; }
+.co-msg.co-leaving { animation: co-leave .4s ease-in both; }
+@keyframes co-fade { from { opacity: 0; } }
+@keyframes co-from-left { from { opacity: 0; transform: translateX(-2.5em); } }
+@keyframes co-from-right { from { opacity: 0; transform: translateX(2.5em); } }
+@keyframes co-rise { from { opacity: 0; transform: translateY(1.2em); } }
+@keyframes co-pop { from { opacity: 0; transform: scale(.92); } 60% { transform: scale(1.03); } }
+@keyframes co-leave { to { opacity: 0; transform: translateY(-.4em); } }
+@media (prefers-reduced-motion: reduce) { .co-msg.co-new, .co-msg.co-leaving { animation-duration: .01s; } }
+
+/* The preview in the creator's panel: a made-up game picture behind the column. */
+.co-stage { position: relative; height: 560px; border-radius: 12px; overflow: hidden; background: #1b2230; border: 1px solid var(--line); }
+.co-stage[data-scene="game"] { background:
+  radial-gradient(circle at 70% 30%, #f4bf3a 0 6%, transparent 7%),
+  linear-gradient(160deg, #3f7fbf 0%, #9ec9e8 38%, #6aa84f 39%, #2f6b2a 62%, #8a6a3a 63%, #4b3a22 100%); }
+.co-stage[data-scene="light"] { background: #f2efe8; }
+.co-stage[data-scene="dark"] { background: #0d0f14; }
+.co-stage[data-scene="checks"] { background: repeating-conic-gradient(#8a8f99 0 25%, #c9ccd2 0 50%) 0 0 / 24px 24px; }
+.co-stage .co-root { position: absolute; inset: 0 auto 0 0; width: min(100%, 440px); }
+.co-stage .co-root[data-side="right"] { inset: 0 0 0 auto; }
+.co-panel { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1100px) {
+  .co-panel { grid-template-columns: minmax(0, 1fr) 460px; align-items: start; }
+  .co-panel .co-preview { position: sticky; top: 12px; }
+}
+.co-platform-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.co-platform-cards .alert-section legend { display: flex; align-items: center; gap: 6px; }
+.co-platform-cards .co-logo-icon { width: 18px; height: 18px; filter: none; }

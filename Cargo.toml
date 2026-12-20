@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = ["crates/syrnyk-core", "crates/syrnyk-media", "crates/syrnyk-bridge", "crates/syrnyk-client", "crates/syrnyk-msg", "crates/syrnykcast"]
+exclude = ["apps/syrnykcast-app"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.91"
+license = "Apache-2.0"
+authors = ["YellowHearth1"]
+repository = "https://github.com/YellowHearth1/SyrnykCast"
+publish = false
+
+[workspace.dependencies]
+syrnyk-core = { path = "crates/syrnyk-core" }
+syrnyk-msg = { path = "crates/syrnyk-msg" }
+syrnyk-media = { path = "crates/syrnyk-media" }
+syrnyk-bridge = { path = "crates/syrnyk-bridge" }
+syrnyk-client = { path = "crates/syrnyk-client" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+thiserror = "2"
+tracing = "0.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "signal", "process", "io-util", "io-std", "fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form", "query"] }
+futures-util = "0.3"
+url = { version = "2", features = ["serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+# The nudity filter runs a neural network; without optimisation it takes seconds per picture even
+# in tests, so the inference crates are optimised in debug builds too.
+[profile.dev.package.tract-linalg]
+opt-level = 3
+[profile.dev.package.tract-core]
+opt-level = 3
+[profile.dev.package.tract-onnx]
+opt-level = 3
+
+# SLH-DSA-SHA2-256s signs with hundreds of thousands of hash calls and ML-DSA-87 works on large
+# polynomials; the syrnyk-msg tests sign with them, so they are optimised in debug builds too.
+[profile.dev.package.slh-dsa]
+opt-level = 3
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
+# Full debug info made every test binary about 0.9 GB, and cargo keeps one per build configuration
+# (54 GB of build output on 2026-12-07). Line tables keep file and line in panics and backtraces of
+# our own code; dependencies carry none.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+panic = "abort"
+overflow-checks = true

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- moskovia (В-671, В-672): the flag the site shows in place of the flag of muscovy. The owner's
+       white-blue-white flag, same shape as the other flags, with «404» written on it in black with a
+       white outline, so the digits read on both the white and the blue stripes at 20 px.
+       See own-emoji.js for why. -->
+  <clipPath id="flag"><rect x="1" y="6" width="30" height="20" rx="1.6"/></clipPath>
+  <defs>
+    <g id="digits" fill="none">
+      <path d="M10.6 21.2H4.3L8.1 7.6V24.4"/>
+      <rect x="13.5" y="8.9" width="5" height="14.2" rx="2.3"/>
+      <path d="M29 21.2H22.7L26.5 7.6V24.4"/>
+    </g>
+  </defs>
+  <g clip-path="url(#flag)">
+    <rect x="1" y="6" width="30" height="20" fill="#fff"/>
+    <rect x="1" y="12.67" width="30" height="6.67" fill="#3c44aa"/>
+    <use href="#digits" stroke="#fff" stroke-width="4.4"/>
+    <use href="#digits" stroke="#111" stroke-width="2.6"/>
+  </g>
+  <rect x="1.5" y="6.5" width="29" height="19" rx="1.2" fill="none" stroke="#000" stroke-opacity=".22"/>
+</svg>

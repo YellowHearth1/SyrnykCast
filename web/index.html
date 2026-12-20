@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="uk" data-theme="{{THEME}}" data-chat="{{CHAT_PLACE}}" data-streamer-chat="{{CHAT_PLACE}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>{{SITE_NAME}}</title>
+<meta name="description" content="{{TAGLINE}}">
+<meta name="theme-color" content="{{THEME_COLOR}}">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="alternate" type="application/rss+xml" title="RSS" href="/feed.rss">
+<link rel="alternate" type="application/atom+xml" title="Atom" href="/feed.atom">
+<link rel="preload" href="/assets/fonts/UbuntuSans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/UbuntuSans-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/custom.css">
+<script src="/assets/look.js"></script>
+<script type="module" src="/assets/viewer.js"></script>
+<link rel="modulepreload" href="/assets/common.js">
+<link rel="modulepreload" href="/assets/i18n.js">
+<link rel="modulepreload" href="/assets/locales/uk.js">
+<link rel="modulepreload" href="/assets/locales/en.js">
+<link rel="modulepreload" href="/assets/chat.js">
+<link rel="modulepreload" href="/assets/player.js">
+<link rel="modulepreload" href="/assets/background-play.js">
+</head>
+<body class="viewer">
+<!-- Focus styles live in /assets/app.css (:focus-visible). avoid-ai-design-ignore: K7 -->
+<header class="topbar">
+  <a class="brand" href="/"><img class="brand-mark" src="/assets/syrnyk-64.png" alt="" width="28" height="28"><span>{{SITE_NAME}}</span></a>
+  <span class="spacer"></span>
+  <span id="look-slot"></span>
+  <span id="account"></span>
+</header>
+<div class="custom-slot">{{HEADER_HTML}}</div>
+<main class="stage">
+  <section class="watch" aria-label="Трансляція">
+    <div class="player offline" id="player">
+      <video id="video" autoplay playsinline muted></video>
+      <video class="rewind-video" id="rewind-video" playsinline hidden></video>
+      <canvas class="upscale-canvas" id="upscale-canvas" hidden></canvas>
+      <div class="player-cover" id="player-cover">
+        <div class="cover-avatar" id="cover-avatar"></div>
+        <p class="cover-name">{{SITE_NAME}}</p>
+        <p class="cover-state" id="player-message"></p>
+        <p class="cover-next" id="cover-next" hidden></p>
+        <p class="cover-audio"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#music-note"></use></svg><span id="cover-audio-label">Лише звук</span></p>
+      </div>
+      <div class="player-badges">
+        <span class="live-pill" id="live-pill" hidden></span>
+        <span class="rewind-pill" id="rewind-pill" hidden></span>
+        <span class="viewer-pill" id="viewer-pill" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#account"></use></svg><span id="viewer-pill-count"></span></span>
+      </div>
+      <span class="latency" id="latency" hidden></span>
+      <p class="rewind-note" id="rewind-note" role="status" hidden></p>
+      <div class="rewind-bar" id="rewind-bar" hidden><input class="rewind-seek" id="rewind-seek" type="range" min="0" max="1" step="1" value="1"></div>
+      <div class="player-controls">
+        <div class="volume">
+          <button class="control" id="sound" type="button"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#volume-off"></use></svg></button>
+          <input class="volume-slider" id="volume" type="range" min="0" max="100" step="1" value="0" aria-label="Гучність">
+        </div>
+        <button class="control" id="rewind-back" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#history"></use></svg></button>
+        <button class="control" id="rewind-play" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#pause"></use></svg></button>
+        <button class="control" id="clip" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#video-outline"></use></svg></button>
+        <button class="control" id="upscale" type="button" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#star-four-points-outline"></use></svg></button>
+        <span class="rewind-time" id="rewind-time" hidden></span>
+        <button class="control live-button" id="to-live" type="button" hidden></button>
+        <span class="spacer"></span>
+        <label class="control quality"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#cog-outline"></use></svg><select id="quality" aria-label="Якість"></select></label>
+        <button class="control theatre-button" id="theatre" type="button"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#theater"></use></svg></button>
+        <button class="control" id="pip" type="button" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#picture-in-picture"></use></svg></button>
+        <button class="control" id="fullscreen" type="button" aria-label="На весь екран"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#fullscreen"></use></svg></button>
+      </div>
+    </div>
+    <button class="game-strip" id="game" type="button" hidden></button>
+    <div class="channel-row">
+      <div class="channel-avatar-wrap">
+        <div class="channel-avatar" id="channel-avatar"></div>
+        <span class="live" id="live"></span>
+      </div>
+      <div class="channel-text">
+        <h1 class="channel-name">{{SITE_NAME}}</h1>
+        <p class="stream-title" id="title"></p>
+        <p class="next-stream" id="next-stream" hidden></p>
+        <a class="recordings-link" id="recordings-link" href="/recordings" hidden></a>
+      </div>
+      <div class="channel-stats">
+        <span class="stat viewers-stat" id="viewers-stat" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#account"></use></svg><span id="viewers"></span></span>
+        <span class="stat" id="uptime-stat" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#clock-outline"></use></svg><span id="uptime"></span></span>
+        <button class="share-button follow-button" id="follow" type="button" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#heart-outline"></use></svg><span id="follow-label"></span></button>
+        <button class="share-button notify-button" id="notify" type="button" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#bell-outline"></use></svg><span id="notify-label"></span></button>
+        <span class="follow-count" id="follow-count" hidden></span>
+        <button class="share-button subscribe-button" id="subscribe" type="button" hidden><span class="currency-mark" id="subscribe-mark" aria-hidden="true"></span><span id="subscribe-label"></span></button>
+        <button class="share-button" id="request" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#music-note"></use></svg><span id="request-label"></span></button>
+        <button class="share-button" id="cinema" type="button" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#video-outline"></use></svg><span id="cinema-label"></span></button>
+        <button class="share-button" id="share" type="button"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#share-variant-outline"></use></svg><span id="share-label"></span></button>
+      </div>
+    </div>
+    <div class="about desktop-about" id="about-desktop"></div>
+    <div class="custom-slot">{{FOOTER_HTML}}</div>
+  </section>
+  <section class="side">
+    <div class="view-tabs" role="tablist">
+      <button type="button" role="tab" id="tab-chat" aria-selected="true"></button>
+      <button type="button" role="tab" id="tab-about" aria-selected="false"></button>
+    </div>
+    <div class="chat-header">
+      <button class="icon-button chat-collapse" id="chat-collapse" type="button"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-collapse-right"></use></svg></button>
+      <span id="chat-title"></span>
+    </div>
+    <aside class="chat" id="chat" aria-label="Чат"></aside>
+    <div class="about" id="about" hidden></div>
+  </section>
+  <button class="chat-expand icon-button" id="chat-expand" type="button"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-collapse-left"></use></svg></button>
+</main>
+<dialog id="login"></dialog>
+<dialog id="look" class="wide" aria-label="Вигляд сайту"></dialog>
+<dialog id="game-card" class="wide game-dialog" aria-label="Про гру"></dialog>
+</body>
+</html>

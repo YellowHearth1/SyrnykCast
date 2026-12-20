@@ -1,0 +1,35 @@
+# Builds SyrnykCast for Docker and Podman. Run from the repository root:
+#   docker build -f deploy/container/Containerfile -t syrnykcast:local .
+#   podman build -f deploy/container/Containerfile -t syrnykcast:local .
+FROM docker.io/library/rust:1-slim-trixie AS build
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends clang cmake make pkg-config perl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY Cargo.toml Cargo.lock clippy.toml ./
+COPY crates crates
+COPY web web
+RUN cargo build --release --locked -p syrnykcast
+# Marks what a build leaves behind, so start.sh can remove older builds of SyrnykCast and nothing else.
+LABEL org.syrnykcast.build="stage"
+
+FROM docker.io/library/debian:trixie-slim
+# FFmpeg compresses emoji and banners, makes the server's lighter qualities when asked and turns the
+# sound into AAC for forwarding to Twitch and YouTube. A graphics card is optional (gpu.compose.yaml).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin syrnykcast \
+ && install -d -o syrnykcast -g syrnykcast -m 0700 /data
+COPY --from=build /src/target/release/syrnykcast /usr/local/bin/syrnykcast
+# The nudity filter's model ships as a separate file under its own licence, AGPL-3.0
+# (third_party/nudenet/README.md); the server installs it into the data folder at start.
+COPY third_party/nudenet/320n.onnx third_party/nudenet/LICENSE third_party/nudenet/README.md /usr/share/syrnykcast/nudenet/
+ENV SYRNYKCAST_IN_CONTAINER=1
+USER 10001:10001
+VOLUME /data
+EXPOSE 8080/tcp 8081/tcp 8189/udp
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["syrnykcast", "health"]
+ENTRYPOINT ["syrnykcast"]
+CMD ["serve", "--env"]
+LABEL org.syrnykcast.build="image"

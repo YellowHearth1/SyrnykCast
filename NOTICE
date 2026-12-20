@@ -1,0 +1,21 @@
+SyrnykCast
+https://github.com/YellowHearth1/SyrnykCast
+
+The code is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Artwork
+-------
+The syrnyk logo and the chat role badges are drawn by BuffyHunter21
+(https://buffyhunter21.neocities.org/) and licensed under Creative Commons
+Attribution 4.0 International (CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/). The Apache-2.0 licence of the
+code does not cover them.
+
+Files: art/ (the originals), web/assets/badges/ (copies at 32 and 64 px),
+web/assets/syrnyk-*.png, docs/img/syrnyk-*.png and the app icons in apps/.
+Changes: the copies are resized; the logo is trimmed to its visible edge.
+
+Other third-party files
+-----------------------
+Fonts, icons, data tables and other third-party files shipped with the code,
+with their licences: THIRD-PARTY-NOTICES.md.

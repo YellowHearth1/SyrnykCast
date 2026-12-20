@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="SyrnykCast"
+command="/usr/bin/syrnykcast"
+command_args="serve --config /etc/syrnykcast/config.toml"
+command_user="syrnykcast:syrnykcast"
+command_background=true
+pidfile="/run/syrnykcast.pid"
+output_log="/var/log/syrnykcast.log"
+error_log="/var/log/syrnykcast.log"
+
+depend() {
+	need net
+	after firewall
+}

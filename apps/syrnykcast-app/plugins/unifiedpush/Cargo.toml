@@ -1,0 +1,25 @@
+[package]
+name = "tauri-plugin-unifiedpush"
+version = "0.0.1"
+edition = "2024"
+description = "UnifiedPush notifications for the SyrnykCast app on Android"
+license = "Apache-2.0"
+publish = false
+# Tauri finds the plugin's Android project through this link name.
+links = "tauri-plugin-unifiedpush"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

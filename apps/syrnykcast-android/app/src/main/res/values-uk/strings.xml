@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channels_title">Відстежувані канали</string>
+    <string name="channels_empty">Каналів ще немає. Додайте адресу сайту SyrnykCast або каналу Twitch чи YouTube.</string>
+    <string name="channel_add">Додати канал</string>
+    <string name="channel_address">Адреса</string>
+    <string name="channel_address_hint">stream.example.ua, twitch.tv/назва, youtube.com/@назва</string>
+    <string name="channel_follow">Стежити</string>
+    <string name="channel_adding">Додаю…</string>
+    <string name="channel_open">Відкрити канал</string>
+    <string name="back">Назад</string>
+    <string name="channel_watch">Дивитися</string>
+    <string name="channel_chat">Чат</string>
+    <string name="settings_title">Налаштування</string>
+    <string name="settings_own_look">Не застосовувати зовнішнє оформлення</string>
+    <string name="settings_own_look_hint">Канали показуються кольорами й розміром тексту застосунку, а не стримера</string>
+    <string name="cancel">Скасувати</string>
+    <string name="channel_remove">Прибрати %1$s</string>
+    <string name="channel_removed">%1$s прибрано</string>
+    <string name="undo">Повернути</string>
+    <string name="live">НАЖИВО</string>
+    <string name="offline">Не в етері</string>
+    <string name="no_connection">Немає зв\'язку</string>
+    <string name="reason_language">uk</string>
+    <string name="viewers">Дивляться: %1$d</string>
+    <string name="error_invalid">Це не схоже на адресу сайту</string>
+    <string name="error_not_secure">Потрібна адреса з https://</string>
+    <string name="error_credentials">Адреса не може містити ім\'я чи пароль</string>
+    <string name="error_duplicate">Цей канал уже є у списку</string>
+    <string name="error_full">У списку вже %1$d каналів</string>
+    <string name="error_blocked">Цей сайт у переліку заблокованих сайтів, що постачається з програмою. Причина: %1$s</string>
+    <string name="error_not_syrnykcast">За цією адресою не відповів сайт SyrnykCast</string>
+    <string name="error_saving">Не вдалося зберегти список</string>
+    <string name="error_reading">Не вдалося прочитати збережений список каналів</string>
+    <string name="error_damaged">Збережений список каналів пошкоджено або записано новішою версією, тому його не прочитано</string>
+</resources>

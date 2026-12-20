@@ -1,0 +1,12 @@
+/* The recordings page (requirement В-708). */
+.recordings-page { max-width: 960px; }
+.recording-frame { position: relative; background: #000; border-radius: var(--radius, 8px); overflow: hidden; }
+.recording-frame video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+.recording-frame:fullscreen video { height: 100%; aspect-ratio: auto; }
+.recording-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.recording-controls input[type="range"] { flex: 1 1 200px; min-width: 0; }
+.recording-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recording-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.recording-item { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line, #8884); border-radius: var(--radius, 8px); }
+.recording-item b, .recording-item small { display: block; overflow-wrap: anywhere; }
+.upscale-canvas { position: absolute; pointer-events: none; }

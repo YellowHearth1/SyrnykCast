@@ -1,0 +1,514 @@
+//! Channel statistics for the streamer and ratings for viewers (В-537, В-538).
+//!
+//! Everything is counted from what the site already keeps: the streams, the chat of every
+//! platform, rewards, follows, subscriptions and gifts as chat notices. Nothing new is collected
+//! about anybody. The streamer's statistics cover every platform; the public ratings list only the
+//! site's own people, never the owner, and nobody who asked to stay out of them.
+
+use crate::app::{App, AppError};
+use rusqlite::{Connection, params};
+use serde::Serialize;
+use syrnyk_bridge::now_ms;
+
+/// Places in each list.
+pub const TOP: i64 = 10;
+/// Streams listed one by one.
+const RECENT_STREAMS: i64 = 10;
+/// Settings key of whether viewers see the ratings.
+const SHOWN_KEY: &str = "ratings_shown";
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const WEEK_MS: i64 = 7 * DAY_MS;
+
+/// Which stretch of time is counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Period {
+    /// The last 7 days.
+    Week,
+    /// The last 30 days.
+    Month,
+    /// Since the site started.
+    All,
+}
+
+impl Period {
+    /// Reads `week`, `month` or `all`; anything else means the last 30 days.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "week" => Self::Week,
+            "all" => Self::All,
+            _ => Self::Month,
+        }
+    }
+
+    const fn since(self, now: i64) -> i64 {
+        match self {
+            Self::Week => now - WEEK_MS,
+            Self::Month => now - 30 * DAY_MS,
+            Self::All => 0,
+        }
+    }
+}
+
+/// One place in a list.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Entry {
+    /// Name as people see it now.
+    pub name: String,
+    /// Where the name comes from: `syrnykcast`, `twitch`, `youtube`.
+    pub platform: String,
+    /// The site's person, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person_id: Option<String>,
+    /// Messages, gifts, months, minutes or streams, depending on the list.
+    pub value: i64,
+}
+
+/// One stream in the list.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct StreamRow {
+    /// Title.
+    pub title: String,
+    /// Game or category.
+    pub game: String,
+    /// Start, Unix milliseconds.
+    pub started_at: i64,
+    /// Length so far, minutes.
+    pub minutes: i64,
+    /// Most viewers at once.
+    pub peak_viewers: i64,
+}
+
+/// How often and how long the streamer goes live.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Streams {
+    /// Streams started in the period.
+    pub count: i64,
+    /// Minutes live in all.
+    pub minutes: i64,
+    /// Average length, minutes.
+    pub average_minutes: i64,
+    /// Longest stream, minutes.
+    pub longest_minutes: i64,
+    /// Streams a week on average.
+    pub per_week: f64,
+    /// Most viewers at once in the period.
+    pub peak_viewers: i64,
+    /// The latest streams.
+    pub recent: Vec<StreamRow>,
+}
+
+/// A reward and how often it was taken.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RewardUse {
+    /// Title as it was last called.
+    pub title: String,
+    /// Times taken, without the ones given back.
+    pub count: i64,
+    /// Points spent on it.
+    pub points: i64,
+}
+
+/// What the streamer's panel shows.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ChannelStats {
+    /// The period counted.
+    pub period: Period,
+    /// Streams.
+    pub streams: Streams,
+    /// Chat messages from people, every platform, without notices and deleted ones.
+    pub messages: i64,
+    /// The same by platform, most first.
+    pub messages_by_platform: Vec<(String, i64)>,
+    /// Who wrote most, every platform.
+    pub chatters: Vec<Entry>,
+    /// Rewards taken most often.
+    pub rewards: Vec<RewardUse>,
+    /// Who gave most subscriptions, every platform.
+    pub gifters: Vec<Entry>,
+    /// New followers: on the site and as notices from the platforms.
+    pub new_followers: i64,
+    /// Subscription notices from every platform.
+    pub new_subscriptions: i64,
+}
+
+/// What viewers see.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Ratings {
+    /// The streamer shows ratings.
+    pub enabled: bool,
+    /// The period counted.
+    pub period: Period,
+    /// Who wrote most.
+    pub chatters: Vec<Entry>,
+    /// Who gave most subscriptions.
+    pub gifters: Vec<Entry>,
+    /// Longest running subscriptions, months.
+    pub subscribers: Vec<Entry>,
+    /// Most hours watching, all time, minutes.
+    pub watchers: Vec<Entry>,
+    /// Longest watch streaks, streams in a row.
+    pub streaks: Vec<Entry>,
+}
+
+/// Messages of people: no channel notices, no deleted or held lines, no bot, not the streamer.
+const PEOPLE_MESSAGES: &str =
+    "notice IS NULL AND deleted_at IS NULL AND hidden = 0 AND is_owner = 0
+    AND author_badges NOT LIKE '%\"bot\"%'";
+
+/// One gift counts one on the site; a platform notice counts what it says (a community gift its
+/// total, each of its parts nothing, `syrnyk_bridge::twitch`).
+const GIFTS: &str = "SUM(CASE WHEN platform = 'syrnykcast' THEN 1
+    ELSE CAST(COALESCE(json_extract(notice, '$.count'), 0) AS INTEGER) END)";
+
+fn entries(db: &Connection, sql: &str, since: i64) -> rusqlite::Result<Vec<Entry>> {
+    let mut statement = db.prepare(sql)?;
+    statement
+        .query_map(params![since, TOP], |row| {
+            Ok(Entry {
+                name: row.get(0)?,
+                platform: row.get(1)?,
+                person_id: row.get(2)?,
+                value: row.get(3)?,
+            })
+        })?
+        .collect()
+}
+
+/// Who gave most subscriptions since `since`, every platform; anonymous gifts are left out.
+fn channel_gifters(db: &Connection, since: i64) -> rusqlite::Result<Vec<Entry>> {
+    entries(
+        db,
+        &format!(
+            "SELECT COALESCE((SELECT display_name FROM people WHERE id = m.person_id), m.author_name),
+               m.platform, m.person_id, {GIFTS} AS n, MAX(m.sent_at)
+             FROM messages m WHERE m.notice IS NOT NULL AND json_extract(m.notice, '$.kind') = 'gift'
+               AND m.deleted_at IS NULL AND m.author_id != '' AND m.sent_at >= ?1
+             GROUP BY m.platform, m.author_id HAVING n > 0 ORDER BY n DESC LIMIT ?2"
+        ),
+        since,
+    )
+}
+
+fn streams(db: &Connection, since: i64, now: i64) -> rusqlite::Result<Streams> {
+    let mut statement = db.prepare(
+        "SELECT title, game, started_at, COALESCE(ended_at, ?2), peak_viewers FROM streams
+         WHERE started_at >= ?1 ORDER BY started_at DESC",
+    )?;
+    let rows: Vec<StreamRow> = statement
+        .query_map(params![since, now], |row| {
+            let started_at: i64 = row.get(2)?;
+            let ended_at: i64 = row.get(3)?;
+            Ok(StreamRow {
+                title: row.get(0)?,
+                game: row.get(1)?,
+                started_at,
+                minutes: (ended_at - started_at).max(0) / 60_000,
+                peak_viewers: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+    let minutes: i64 = rows.iter().map(|row| row.minutes).sum();
+    // Weeks counted: the period itself, or since the first stream for «all time».
+    let first = rows.last().map_or(now, |row| row.started_at);
+    let span = now - if since == 0 { first } else { since };
+    #[allow(clippy::cast_precision_loss)]
+    let per_week = if count == 0 {
+        0.0
+    } else {
+        (count as f64 / (span.max(WEEK_MS) as f64 / WEEK_MS as f64) * 10.0).round() / 10.0
+    };
+    Ok(Streams {
+        count,
+        minutes,
+        average_minutes: if count == 0 { 0 } else { minutes / count },
+        longest_minutes: rows.iter().map(|row| row.minutes).max().unwrap_or(0),
+        per_week,
+        peak_viewers: rows.iter().map(|row| row.peak_viewers).max().unwrap_or(0),
+        recent: rows
+            .into_iter()
+            .take(usize::try_from(RECENT_STREAMS).unwrap_or(0))
+            .collect(),
+    })
+}
+
+/// The streamer's statistics for a period.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError> {
+    let now = now_ms();
+    let since = period.since(now);
+    Ok(app
+        .db
+        .run(move |db| {
+            let streams = streams(db, since, now)?;
+            let mut statement = db.prepare(&format!(
+                "SELECT platform, COUNT(*) AS n FROM messages WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1
+                 GROUP BY platform ORDER BY n DESC"
+            ))?;
+            let messages_by_platform: Vec<(String, i64)> = statement
+                .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            // The name from the latest message: SQLite takes bare columns from the MAX() row.
+            let chatters = entries(
+                db,
+                &format!(
+                    "SELECT COALESCE((SELECT display_name FROM people WHERE id = m.person_id), m.author_name),
+                       m.platform, m.person_id, COUNT(*) AS n, MAX(m.sent_at)
+                     FROM messages m WHERE {PEOPLE_MESSAGES} AND m.sent_at >= ?1
+                     GROUP BY m.platform, m.author_id ORDER BY n DESC, MAX(m.sent_at) DESC LIMIT ?2"
+                ),
+                since,
+            )?;
+            let gifters = channel_gifters(db, since)?;
+            let mut statement = db.prepare(
+                "SELECT reward_title, COUNT(*) AS n, SUM(cost), MAX(created_at) FROM redemptions
+                 WHERE created_at >= ?1 AND status != 'canceled'
+                 GROUP BY reward_id ORDER BY n DESC, MAX(created_at) DESC LIMIT ?2",
+            )?;
+            let rewards: Vec<RewardUse> = statement
+                .query_map(params![since, TOP], |row| {
+                    Ok(RewardUse {
+                        title: row.get(0)?,
+                        count: row.get(1)?,
+                        points: row.get(2)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            // Site follows are counted from their own table; their chat notices would count twice.
+            let notices = |kind: &str, platforms: &str| -> rusqlite::Result<i64> {
+                db.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM messages WHERE notice IS NOT NULL AND deleted_at IS NULL
+                           AND json_extract(notice, '$.kind') = ?1 AND sent_at >= ?2 AND {platforms}"
+                    ),
+                    params![kind, since],
+                    |row| row.get(0),
+                )
+            };
+            let site_follows: i64 = db.query_row(
+                "SELECT COUNT(*) FROM follows WHERE first_at >= ?1",
+                [since],
+                |row| row.get(0),
+            )?;
+            let new_followers = site_follows + notices("follow", "platform != 'syrnykcast'")?;
+            let new_subscriptions = notices("subscription", "1")?;
+            Ok(ChannelStats {
+                period,
+                streams,
+                messages: messages_by_platform.iter().map(|(_, n)| n).sum(),
+                messages_by_platform,
+                chatters,
+                rewards,
+                gifters,
+                new_followers,
+                new_subscriptions,
+            })
+        })
+        .await?)
+}
+
+/// Site people who may appear in ratings: not the owner, not hidden by their own choice.
+const RATED: &str =
+    "NOT EXISTS (SELECT 1 FROM person_roles r WHERE r.person_id = p.id AND r.role_id = 'owner')
+    AND p.hide_from_ratings = 0";
+
+/// The ratings viewers see; empty lists while the streamer keeps them off.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
+    let enabled = shown(app).await?;
+    if !enabled {
+        return Ok(Ratings {
+            enabled,
+            period,
+            chatters: Vec::new(),
+            gifters: Vec::new(),
+            subscribers: Vec::new(),
+            watchers: Vec::new(),
+            streaks: Vec::new(),
+        });
+    }
+    let now = now_ms();
+    let since = period.since(now);
+    // A free site has no subscriptions, even ones bought before it became free (В-588).
+    let free_site = app.site().free_site;
+    Ok(app
+        .db
+        .run(move |db| {
+            let chatters = entries(
+                db,
+                &format!(
+                    "SELECT p.display_name, 'syrnykcast', p.id, COUNT(*) AS n FROM messages m
+                     JOIN people p ON p.id = m.person_id
+                     WHERE {PEOPLE_MESSAGES} AND m.sent_at >= ?1 AND {RATED}
+                     GROUP BY p.id ORDER BY n DESC, p.display_name LIMIT ?2"
+                ),
+                since,
+            )?;
+            let gifters = entries(
+                db,
+                &format!(
+                    "SELECT p.display_name, 'syrnykcast', p.id, {GIFTS} AS n FROM messages m
+                     JOIN people p ON p.id = m.person_id
+                     WHERE m.notice IS NOT NULL AND json_extract(m.notice, '$.kind') = 'gift'
+                       AND m.deleted_at IS NULL AND m.sent_at >= ?1 AND {RATED}
+                     GROUP BY p.id HAVING n > 0 ORDER BY n DESC, p.display_name LIMIT ?2"
+                ),
+                since,
+            )?;
+            // Months and hours are totals, not counted by period.
+            let subscribers = if free_site {
+                Vec::new()
+            } else {
+                entries(
+                    db,
+                    &format!(
+                        "SELECT p.display_name, 'syrnykcast', p.id, s.months FROM subscriptions s
+                         JOIN people p ON p.id = s.person_id
+                         WHERE s.expires_at > ?1 AND s.months > 0 AND {RATED}
+                         ORDER BY s.months DESC, p.display_name LIMIT ?2"
+                    ),
+                    now,
+                )?
+            };
+            let watchers = entries(
+                db,
+                &format!(
+                    "SELECT p.display_name, 'syrnykcast', p.id, p.watch_minutes FROM people p
+                     WHERE p.watch_minutes > ?1 AND {RATED}
+                     ORDER BY p.watch_minutes DESC, p.display_name LIMIT ?2"
+                ),
+                0,
+            )?;
+            let streaks = entries(
+                db,
+                &format!(
+                    "SELECT p.display_name, 'syrnykcast', p.id, w.streak FROM watch_streaks w
+                     JOIN people p ON p.id = w.person_id
+                     WHERE w.streak > ?1 AND {RATED}
+                     ORDER BY w.streak DESC, p.display_name LIMIT ?2"
+                ),
+                1,
+            )?;
+            Ok(Ratings {
+                enabled,
+                period,
+                chatters,
+                gifters,
+                subscribers,
+                watchers,
+                streaks,
+            })
+        })
+        .await?)
+}
+
+/// Whether viewers see the ratings; on until the streamer turns them off.
+///
+/// # Errors
+/// Fails when the settings cannot be read.
+pub async fn shown(app: &App) -> Result<bool, AppError> {
+    Ok(app.load_setting::<bool>(SHOWN_KEY).await?.unwrap_or(true))
+}
+
+/// Shows or hides the ratings for viewers.
+///
+/// # Errors
+/// Fails when the settings cannot be written.
+pub async fn show(app: &App, shown: bool) -> Result<(), AppError> {
+    app.save_setting(SHOWN_KEY, &shown).await
+}
+
+/// A person's own choice to stay out of the ratings.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn hide_person(app: &App, person_id: String, hidden: bool) -> Result<(), AppError> {
+    app.db
+        .run(move |db| {
+            db.execute(
+                "UPDATE people SET hide_from_ratings = ?2 WHERE id = ?1",
+                params![person_id, hidden],
+            )
+            .map(|_| ())
+        })
+        .await?;
+    Ok(())
+}
+
+/// Whether the person asked to stay out of the ratings.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn person_hidden(app: &App, person_id: String) -> Result<bool, AppError> {
+    Ok(app
+        .db
+        .run(move |db| {
+            db.query_row(
+                "SELECT hide_from_ratings FROM people WHERE id = ?1",
+                [person_id],
+                |row| row.get(0),
+            )
+        })
+        .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        for migration in crate::db::MIGRATIONS {
+            db.execute_batch(migration).unwrap();
+        }
+        db
+    }
+
+    fn gift(db: &Connection, id: &str, platform: &str, author: &str, count: u32, recipient: &str) {
+        let notice = serde_json::json!({"kind": "gift", "count": count, "amount": "", "level": "",
+            "detail": "", "recipient": recipient});
+        db.execute(
+            "INSERT INTO messages (id, platform, author_id, author_name, text, sent_at, notice)
+             VALUES (?1, ?2, ?3, ?3, '', 1000, ?4)",
+            params![id, platform, author, notice.to_string()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn gifts_count_once_whatever_the_platform_sends() {
+        let db = database();
+        // A site gift names its recipient and counts one.
+        gift(&db, "s1", "syrnykcast", "olena", 0, "Тарас");
+        gift(&db, "s2", "syrnykcast", "olena", 0, "Оксана");
+        // Twitch: a community gift of five and its five parts, which count nothing again.
+        gift(&db, "t0", "twitch", "taras", 5, "");
+        for part in 1..=5 {
+            gift(&db, &format!("t{part}"), "twitch", "taras", 0, "хтось");
+        }
+        // A single Twitch gift counts one; an anonymous one is left out.
+        gift(&db, "t9", "twitch", "ivan", 1, "Олена");
+        gift(&db, "a1", "twitch", "", 3, "");
+        let top = channel_gifters(&db, 0).unwrap();
+        let counted: Vec<(&str, i64)> = top
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.value))
+            .collect();
+        assert_eq!(counted, vec![("taras", 5), ("olena", 2), ("ivan", 1)]);
+    }
+
+    #[test]
+    fn periods_read_as_expected() {
+        assert_eq!(Period::parse("week"), Period::Week);
+        assert_eq!(Period::parse("all"), Period::All);
+        assert_eq!(Period::parse("що завгодно"), Period::Month);
+        assert_eq!(Period::All.since(5), 0);
+        assert_eq!(Period::Week.since(WEEK_MS * 2), WEEK_MS);
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "syrnyk-msg"
+description = "The Lystuvalka messaging protocol without I/O: identity keys, device certificates, envelopes and the cipher-suite registry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# Exact versions (docs/MESSENGER-PROTOCOL.md, section 3.5): the post-quantum crates are young (0.x),
+# so an update is a deliberate change that runs the vectors again, never a side effect of `cargo update`.
+[dependencies]
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+slh-dsa = { version = "=0.2.0", default-features = false }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+sha2 = { version = "0.11.3", default-features = false }
+rand_core = { version = "0.10", default-features = false }
+thiserror.workspace = true
+
+[dev-dependencies]
+rand = "0.10"
+serde_json.workspace = true
+
+[lints]
+workspace = true

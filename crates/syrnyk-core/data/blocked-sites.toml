@@ -1,0 +1,23 @@
+# Blocked SyrnykCast sites (В-736).
+#
+# The project keeps this list in its repository and every new version of the program carries it:
+# sites download nothing from the network. A site on the list is treated by every updated
+# SyrnykCast site and app as if each owner had blocked it: its links do not open, the shared
+# streamer list and the app do not show it, and future links between sites (shared chats by
+# language, stickers, sign-in from another site) refuse it. There is no switch to show a listed
+# site.
+#
+# A site is added only after it bothered many people, for example a self-hosted bot that floods
+# shared chats with links, and only with a public reason that names what happened, not who runs
+# it. The format and the rules are in docs/BLOCKED-SITES.md.
+#
+# One entry per site:
+#
+# [[site]]
+# domain = "spam.example"        # the site's domain; its subdomains count too
+# key = "<64 hex characters>"    # optional: the site's public key from the shared streamer list
+# added = "2026-12-12"           # when the entry was added, YYYY-MM-DD
+# reason_uk = "Бот цього сайту засипає спільні чати посиланнями."
+# reason_en = "A bot of this site floods shared chats with links."
+#
+# The list starts empty.

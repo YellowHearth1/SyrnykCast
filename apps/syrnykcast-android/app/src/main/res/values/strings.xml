@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English is the fallback for every language without its own file, as on the site (i18n.js). -->
+<resources>
+    <string name="app_name" translatable="false">SyrnykCast</string>
+    <string name="channels_title">Followed channels</string>
+    <string name="channels_empty">No channels yet. Add the address of a SyrnykCast site or a Twitch or YouTube channel.</string>
+    <string name="channel_add">Add channel</string>
+    <string name="channel_address">Address</string>
+    <string name="channel_address_hint">stream.example.ua, twitch.tv/name, youtube.com/@name</string>
+    <string name="channel_follow">Follow</string>
+    <string name="channel_adding">Adding…</string>
+    <string name="channel_open">Open channel</string>
+    <string name="back">Back</string>
+    <string name="channel_watch">Watch</string>
+    <string name="channel_chat">Chat</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_own_look">Do not apply the channel\'s look</string>
+    <string name="settings_own_look_hint">Channels show in the app\'s colours and text size, not the streamer\'s</string>
+    <string name="cancel">Cancel</string>
+    <string name="channel_remove">Remove %1$s</string>
+    <string name="channel_removed">%1$s removed</string>
+    <string name="undo">Undo</string>
+    <string name="live">LIVE</string>
+    <string name="offline">Offline</string>
+    <string name="no_connection">No connection</string>
+    <string name="source_twitch" translatable="false">Twitch</string>
+    <string name="source_youtube" translatable="false">YouTube</string>
+    <!-- Which language of a blocked site's public reason to show: en or uk. -->
+    <string name="reason_language">en</string>
+    <string name="viewers">%1$d watching</string>
+    <string name="error_invalid">This does not look like a site address</string>
+    <string name="error_not_secure">The address needs https://</string>
+    <string name="error_credentials">The address cannot contain a name or password</string>
+    <string name="error_duplicate">This channel is already in the list</string>
+    <string name="error_full">The list already has %1$d channels</string>
+    <string name="error_blocked">This site is on the list of blocked sites that comes with the app. Reason: %1$s</string>
+    <string name="error_not_syrnykcast">No SyrnykCast site answered at this address</string>
+    <string name="error_saving">The list could not be saved</string>
+    <string name="error_reading">The saved channel list could not be read</string>
+    <string name="error_damaged">The saved channel list is damaged or comes from a newer version, so it was not read</string>
+    <string name="region_title" translatable="false">Not available in a muscovite interface</string>
+    <string name="region_text" translatable="false">This app is SyrnykCast, which does not work on systems set to muscovite, the language of the occupying state. To use the app, choose another language and remove muscovite from the language list of your system. Then start the app again.</string>
+    <string name="region_ukrainian" translatable="false">Українською</string>
+    <string name="region_title_uk" translatable="false">Недоступно з московським інтерфейсом</string>
+    <string name="region_text_uk" translatable="false">Це застосунок SyrnykCast, що не працює в системах, налаштованих московською, мовою держави-окупанта. Щоб користуватися застосунком, виберіть іншу мову й приберіть московську з переліку мов системи. Потім запустіть застосунок знову.</string>
+    <string name="region_support" translatable="false">Help Ukraine through vetted charities:</string>
+    <string name="region_support_uk" translatable="false">Допомогти Україні через перевірені благодійні фонди:</string>
+    <string name="region_support_link" translatable="false">standforukraine.com</string>
+</resources>

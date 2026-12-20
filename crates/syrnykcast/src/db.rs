@@ -1,0 +1,148 @@
+//! SQLite access. All queries run on blocking threads and use bound parameters.
+
+use rusqlite::Connection;
+use std::fs::{OpenOptions, Permissions};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use thiserror::Error;
+
+/// Ordered schema migrations; `PRAGMA user_version` stores how many were applied.
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_profiles.sql"),
+    include_str!("../migrations/0003_channel.sql"),
+    include_str!("../migrations/0004_emote_categories.sql"),
+    include_str!("../migrations/0005_rewards.sql"),
+    include_str!("../migrations/0006_chat_details.sql"),
+    include_str!("../migrations/0007_chat_rules.sql"),
+    include_str!("../migrations/0008_filter_queue.sql"),
+    include_str!("../migrations/0009_achievements.sql"),
+    include_str!("../migrations/0010_follows.sql"),
+    include_str!("../migrations/0011_command_uses.sql"),
+    include_str!("../migrations/0012_subscriptions.sql"),
+    include_str!("../migrations/0013_media_requests.sql"),
+    include_str!("../migrations/0014_cinema.sql"),
+    include_str!("../migrations/0015_push.sql"),
+    include_str!("../migrations/0016_stickers.sql"),
+    include_str!("../migrations/0017_push_apps.sql"),
+    include_str!("../migrations/0018_packs.sql"),
+    include_str!("../migrations/0019_own_emotes.sql"),
+    include_str!("../migrations/0020_saved_stickers.sql"),
+    include_str!("../migrations/0021_votes.sql"),
+    include_str!("../migrations/0022_link_previews.sql"),
+    include_str!("../migrations/0023_watch_streaks.sql"),
+    include_str!("../migrations/0024_author_color.sql"),
+    include_str!("../migrations/0025_platform_badges.sql"),
+    include_str!("../migrations/0026_name_style.sql"),
+    include_str!("../migrations/0027_name_plate.sql"),
+    include_str!("../migrations/0028_name_history.sql"),
+    include_str!("../migrations/0029_ratings.sql"),
+    include_str!("../migrations/0030_chat_admission.sql"),
+    include_str!("../migrations/0031_subscription_trial.sql"),
+    include_str!("../migrations/0032_country_allowlist.sql"),
+    include_str!("../migrations/0033_ban_evasion.sql"),
+    include_str!("../migrations/0034_recordings.sql"),
+    include_str!("../migrations/0035_kept_clips.sql"),
+    include_str!("../migrations/0036_set_marks.sql"),
+    include_str!("../migrations/0037_sticker_bans.sql"),
+    include_str!("../migrations/0038_complaints.sql"),
+    include_str!("../migrations/0039_msg_relay.sql"),
+    include_str!("../migrations/0040_menu_usage.sql"),
+    include_str!("../migrations/0041_viewer_look.sql"),
+    include_str!("../migrations/0042_emoji_favourites.sql"),
+];
+
+/// How many migrations this version knows: the schema version a database ends up with. An
+/// archive from a newer version has a higher number and is refused (`moving`).
+#[must_use]
+pub const fn schema_version() -> usize {
+    MIGRATIONS.len()
+}
+
+/// A database operation failed.
+#[derive(Debug, Error)]
+pub enum DbError {
+    /// SQLite reported an error.
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// The database file could not be protected.
+    #[error("database file error: {0}")]
+    File(#[from] std::io::Error),
+    /// The worker thread died.
+    #[error("database worker stopped")]
+    Worker,
+}
+
+/// Only the account running the server may read the database. SQLite gives its `-wal` and `-shm`
+/// files the mode of the main file, so protecting that one first covers new companions too.
+const PRIVATE_FILE_MODE: u32 = 0o600;
+
+fn protect_files(path: &Path) -> std::io::Result<()> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(PRIVATE_FILE_MODE)
+        .open(path)?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match std::fs::set_permissions(&name, Permissions::from_mode(PRIVATE_FILE_MODE)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Shared database handle.
+#[derive(Clone)]
+pub struct Db(Arc<Mutex<Connection>>);
+
+impl Db {
+    /// Opens the database and applies pending migrations.
+    ///
+    /// # Errors
+    /// Fails when the file cannot be opened or a migration fails.
+    pub fn open(path: &Path) -> Result<Self, DbError> {
+        protect_files(path)?;
+        let mut connection = Connection::open(path)?;
+        // Deleted messages are overwritten instead of lingering in free pages.
+        connection.execute_batch("PRAGMA secure_delete = ON;")?;
+        connection.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY;",
+        )?;
+        let applied: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let applied = usize::try_from(applied).unwrap_or(0);
+        for (index, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
+            let transaction = connection.transaction()?;
+            transaction.execute_batch(migration)?;
+            transaction.pragma_update(
+                None,
+                "user_version",
+                i64::try_from(index + 1).unwrap_or(i64::MAX),
+            )?;
+            transaction.commit()?;
+        }
+        Ok(Self(Arc::new(Mutex::new(connection))))
+    }
+
+    /// Runs a closure with the connection on a blocking thread.
+    ///
+    /// # Errors
+    /// Returns the closure's error, or [`DbError::Worker`] if the thread failed.
+    pub async fn run<T, F>(&self, work: F) -> Result<T, DbError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
+        let shared = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || {
+            let mut connection = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            work(&mut connection)
+        })
+        .await
+        .map_err(|_| DbError::Worker)?
+        .map_err(DbError::from)
+    }
+}

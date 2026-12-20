@@ -1,0 +1,73 @@
+/* The editor of the look constructor (layout-editor.js, В-705, В-709). Guides are magenta and the
+   pixel grid grey; handles are large enough for a finger. */
+.le {
+  --le-guide: #ff00ff;
+  --le-grid: #8c8c8c;
+  --le-frame: #2f80ff;
+  display: grid; grid-template-columns: minmax(0, 1fr) 17rem; gap: 12px; align-items: start;
+}
+.le-main { display: grid; gap: 8px; min-width: 0; }
+.le-toolbar, .le-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.le-button { min-width: 40px; min-height: 40px; padding: 4px 10px; }
+.le-button[aria-pressed="true"] { outline: 2px solid var(--le-frame); outline-offset: -2px; }
+.le-zoom { min-width: 4.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.le-viewport {
+  overflow: auto; max-height: 60vh; border: 1px solid var(--line, #8886); border-radius: 6px;
+  background-color: #1d1b24;
+  background-image: linear-gradient(45deg, #2a2733 25%, transparent 25%, transparent 75%, #2a2733 75%),
+    linear-gradient(45deg, #2a2733 25%, transparent 25%, transparent 75%, #2a2733 75%);
+  background-size: 16px 16px; background-position: 0 0, 8px 8px;
+}
+.le-canvas { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; outline: none; }
+.le-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--le-frame); }
+.le-canvas.le-panning { cursor: grab; }
+.le-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.le-grid {
+  position: absolute; inset: 0; pointer-events: none; mix-blend-mode: difference; opacity: .7;
+  background-image: linear-gradient(to right, var(--le-grid) var(--le-px, 1px), transparent var(--le-px, 1px)),
+    linear-gradient(to bottom, var(--le-grid) var(--le-px, 1px), transparent var(--le-px, 1px));
+  background-size: var(--le-cell, 5px) var(--le-cell, 5px);
+}
+.le-grid[hidden] { display: none; }
+.le-overlay { position: absolute; inset: 0; pointer-events: none; }
+.le-spot { position: absolute; outline: 1px dashed rgb(255 255 255 / .35); }
+.le-frame { position: absolute; box-sizing: border-box; border: 1px solid var(--le-frame); }
+.le-handle, .le-rotate {
+  position: absolute; width: 12px; height: 12px; box-sizing: border-box; pointer-events: auto;
+  background: #fff; border: 1px solid var(--le-frame);
+}
+/* A finger needs a bigger target than the visible square. */
+.le-handle::after, .le-rotate::after { content: ""; position: absolute; inset: -12px; }
+.le-handle-nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.le-handle-ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.le-handle-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.le-handle-sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.le-stem { position: absolute; left: 50%; top: -24px; height: 24px; border-left: 1px solid var(--le-frame); }
+.le-rotate { left: calc(50% - 7px); top: -38px; width: 14px; height: 14px; border-radius: 50%; cursor: grab; }
+.le-guide { position: absolute; background: var(--le-guide); }
+.le-guide-x { top: 0; bottom: 0; width: 1px; margin-left: -.5px; }
+.le-guide-y { left: 0; right: 0; height: 1px; margin-top: -.5px; }
+.le-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.le-field { display: grid; gap: 2px; font-size: .9em; }
+.le-number { width: 6.5em; min-height: 40px; }
+.le-picker { min-height: 40px; }
+.le-field-wide { flex: 1 1 12rem; }
+.le-hints { position: sticky; top: 8px; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line, #8886); border-radius: 6px; font-size: .92em; }
+.le-hints h3, .le-hints h4 { margin: 0; }
+.le-hints p { margin: 0; }
+.le-tool-name { font-weight: 700; }
+.le-keys { display: grid; grid-template-columns: max-content 1fr; gap: 4px 8px; margin: 0; }
+.le-keys dd { margin: 0; color: var(--muted, inherit); }
+.le-keys kbd { white-space: nowrap; }
+
+/* The open constructor takes the whole window, like a photo editor (admin-chat-overlay.js). */
+.le-full { position: fixed; inset: 0; z-index: 1000; margin: 0; border-radius: 0; overflow: auto; overscroll-behavior: contain; background: var(--panel, #15131b); color: var(--text, #f2f0f7); }
+.le-sheet-head h2 { flex: 1 1 auto; margin: 0; }
+.le-full .le-viewport { max-height: 70vh; }
+html.le-locked { overflow: hidden; }
+
+/* A phone: the hints go under the stage. */
+@media (max-width: 760px) {
+  .le { grid-template-columns: minmax(0, 1fr); }
+  .le-hints { position: static; }
+}

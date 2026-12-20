@@ -1,0 +1,270 @@
+//! Accounts linked for the bot, and starting the platform bridge from them.
+
+use crate::app::{App, AppError};
+use crate::oauth::{ProviderKeys, provider_keys};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::sync::Arc;
+use std::sync::PoisonError;
+use syrnyk_bridge::engine::{Bridge, Connectors};
+use syrnyk_bridge::tokens::{OAuthApp, TokenCell};
+use syrnyk_bridge::twitch::{TwitchClient, TwitchConfig};
+use syrnyk_bridge::youtube::{YouTubeClient, YouTubeConfig};
+use syrnyk_bridge::{AccountKind, BridgeEvent, OAuthTokens};
+use syrnyk_core::chat::Platform;
+use tokio::sync::mpsc;
+
+/// Bridge events waiting to be processed.
+const EVENT_BUFFER: usize = 1_024;
+
+/// A linked platform account.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LinkedAccount {
+    /// Platform account id.
+    pub user_id: String,
+    /// Name shown on the settings page.
+    pub login: String,
+    /// Stored tokens.
+    pub tokens: OAuthTokens,
+    /// Client id of the public application that issued the tokens, when it is not the site's own
+    /// (the shared SyrnykCast application on Twitch, linked with a code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_to: Option<String>,
+}
+
+impl fmt::Debug for LinkedAccount {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LinkedAccount")
+            .field("user_id", &self.user_id)
+            .field("login", &self.login)
+            .finish()
+    }
+}
+
+/// Storage key of an account.
+#[must_use]
+pub fn account_key(kind: AccountKind) -> String {
+    let name = match kind {
+        AccountKind::TwitchBot => "twitch_bot",
+        AccountKind::TwitchBroadcaster => "twitch_broadcaster",
+        AccountKind::YouTubeBot => "youtube_bot",
+    };
+    format!("account:{name}")
+}
+
+/// Parses the purpose stored with a linking flow.
+#[must_use]
+pub fn account_for_purpose(purpose: &str) -> Option<AccountKind> {
+    match purpose {
+        "bot:twitch_bot" => Some(AccountKind::TwitchBot),
+        "bot:twitch_broadcaster" => Some(AccountKind::TwitchBroadcaster),
+        "bot:youtube_bot" => Some(AccountKind::YouTubeBot),
+        _ => None,
+    }
+}
+
+/// Loads a linked account.
+pub async fn load_account(app: &App, kind: AccountKind) -> Result<Option<LinkedAccount>, AppError> {
+    app.load_secret(account_key(kind)).await
+}
+
+/// Saves renewed tokens right away; Twitch refresh tokens cannot be used twice.
+pub async fn save_tokens(
+    app: &App,
+    kind: AccountKind,
+    tokens: OAuthTokens,
+) -> Result<(), AppError> {
+    if let Some(mut account) = load_account(app, kind).await? {
+        account.tokens = tokens;
+        app.save_secret(account_key(kind), &account).await?;
+    }
+    Ok(())
+}
+
+fn cell(
+    kind: AccountKind,
+    keys: &ProviderKeys,
+    token_url: String,
+    http: &reqwest::Client,
+    tokens: OAuthTokens,
+    events: &mpsc::Sender<BridgeEvent>,
+) -> TokenCell {
+    let oauth = OAuthApp {
+        client_id: keys.client_id.clone(),
+        client_secret: keys.client_secret.clone(),
+        token_url,
+    };
+    TokenCell::new(kind, oauth, http.clone(), tokens, events.clone())
+}
+
+/// Shown when the bot and the channel came through different Twitch applications: every Twitch
+/// request carries one application's id, and a token of another application is refused.
+const MIXED_TWITCH_APPS: &str = "Бот і канал підключено різними способами (кодом і через власний застосунок сайту). Відключіть одного й підключіть так само, як іншого.";
+
+/// The Twitch application whose tokens the bot and the channel hold: the shared public one for
+/// accounts linked with a code, otherwise the site's own keys.
+async fn twitch_keys(
+    app: &App,
+    bot: &LinkedAccount,
+    broadcaster: &LinkedAccount,
+) -> Result<Option<ProviderKeys>, AppError> {
+    if bot.issued_to != broadcaster.issued_to {
+        app.connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(Platform::Twitch, (false, MIXED_TWITCH_APPS.to_owned()));
+        return Ok(None);
+    }
+    if let Some(client_id) = &bot.issued_to {
+        return Ok(Some(ProviderKeys {
+            client_id: client_id.clone(),
+            ..ProviderKeys::default()
+        }));
+    }
+    provider_keys(app, "twitch").await
+}
+
+async fn twitch_client(
+    app: &App,
+    events: &mpsc::Sender<BridgeEvent>,
+) -> Result<Option<TwitchClient>, AppError> {
+    let bot = load_account(app, AccountKind::TwitchBot).await?;
+    let broadcaster = load_account(app, AccountKind::TwitchBroadcaster).await?;
+    let (Some(bot), Some(broadcaster)) = (bot, broadcaster) else {
+        return Ok(None);
+    };
+    let Some(keys) = twitch_keys(app, &bot, &broadcaster).await? else {
+        return Ok(None);
+    };
+    let token_url = format!("{}/token", app.endpoints.twitch_id);
+    let bot_cell = cell(
+        AccountKind::TwitchBot,
+        &keys,
+        token_url.clone(),
+        &app.http,
+        bot.tokens,
+        events,
+    );
+    let streamer_cell = cell(
+        AccountKind::TwitchBroadcaster,
+        &keys,
+        token_url,
+        &app.http,
+        broadcaster.tokens,
+        events,
+    );
+    let config = TwitchConfig {
+        client_id: keys.client_id,
+        broadcaster_id: broadcaster.user_id,
+        bot_user_id: bot.user_id,
+        helix_url: app.endpoints.twitch_api.clone(),
+        eventsub_url: app.endpoints.twitch_eventsub.clone(),
+    };
+    Ok(Some(TwitchClient::new(
+        config,
+        app.http.clone(),
+        bot_cell,
+        Some(streamer_cell),
+    )))
+}
+
+async fn youtube_client(
+    app: &App,
+    events: &mpsc::Sender<BridgeEvent>,
+) -> Result<Option<YouTubeClient>, AppError> {
+    let keys = provider_keys(app, "youtube").await?;
+    let account = load_account(app, AccountKind::YouTubeBot).await?;
+    let (Some(keys), Some(account)) = (keys, account) else {
+        return Ok(None);
+    };
+    let token = cell(
+        AccountKind::YouTubeBot,
+        &keys,
+        app.endpoints.google_token.clone(),
+        &app.http,
+        account.tokens,
+        events,
+    );
+    let config = YouTubeConfig {
+        data_api_url: app.endpoints.youtube_api.clone(),
+        grpc_url: app.endpoints.youtube_grpc.clone(),
+    };
+    Ok(Some(YouTubeClient::new(config, app.http.clone(), token)))
+}
+
+/// Keys of sign-in services the bridge itself uses. Saving the keys of any other service must not
+/// restart it: a restart reconnects to Twitch and YouTube, and chat written meanwhile is missed.
+const BRIDGE_PROVIDERS: [&str; 2] = ["twitch", "youtube"];
+
+/// Whether the bridge depends on this sign-in service's keys.
+#[must_use]
+pub fn uses_provider(id: &str) -> bool {
+    BRIDGE_PROVIDERS.contains(&id)
+}
+
+/// Learns which platform accounts are the channel's own bot, so the chat can show their lines
+/// under the bot's name from the settings.
+async fn remember_own_bots(app: &App) -> Result<(), AppError> {
+    let mut bots = std::collections::HashMap::new();
+    for (platform, kind) in [
+        (Platform::Twitch, AccountKind::TwitchBot),
+        (Platform::YouTube, AccountKind::YouTubeBot),
+    ] {
+        if let Some(account) = load_account(app, kind).await? {
+            bots.insert(platform, account.user_id);
+        }
+    }
+    *app.own_bots.lock().unwrap_or_else(PoisonError::into_inner) = bots;
+    Ok(())
+}
+
+/// Starts, or restarts, the bridge with the current accounts.
+pub async fn restart_bridge(app: &Arc<App>) -> Result<(), AppError> {
+    if let Some(task) = app
+        .bridge_task
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        // Dropping the receiver makes the old connectors stop on their next event.
+        task.abort();
+    }
+    *app.bridge.write().unwrap_or_else(PoisonError::into_inner) = None;
+    app.connections
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    remember_own_bots(app).await?;
+    let (events, mut inbox) = mpsc::channel(EVENT_BUFFER);
+    let twitch = twitch_client(app, &events).await?;
+    let youtube = youtube_client(app, &events).await?;
+    if twitch.is_none() && youtube.is_none() {
+        return Ok(());
+    }
+    let site = app.site();
+    let connectors = Connectors {
+        twitch,
+        youtube,
+        twitch_bot_is_moderator: site.twitch_bot_is_moderator,
+        twitch_delay_ms: site.relay.delay_ms(Platform::Twitch),
+        youtube_delay_ms: site.relay.delay_ms(Platform::YouTube),
+    };
+    let bridge = Bridge::start(connectors, events);
+    *app.bridge.write().unwrap_or_else(PoisonError::into_inner) = Some(bridge);
+    let worker = Arc::clone(app);
+    let task = tokio::spawn(async move {
+        while let Some(event) = inbox.recv().await {
+            if let Err(error) = crate::chat::handle_bridge_event(&worker, event).await {
+                tracing::error!(%error, "bridge event failed");
+            }
+        }
+    });
+    *app.bridge_task
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(task);
+    // The channel's subscriber badges, for the site's chat.
+    let badges = Arc::clone(app);
+    tokio::spawn(async move { crate::platform_badges::refresh(&badges).await });
+    Ok(())
+}

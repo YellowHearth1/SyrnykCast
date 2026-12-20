@@ -1,0 +1,231 @@
+/* On-screen alerts: the OBS overlay page and the preview in the creator's panel.
+   A dark colour scheme makes Chromium (and so OBS) paint an opaque dark page; overlays must stay see-through. */
+html.alerts-root, body.alerts-page { height: 100%; margin: 0; overflow: hidden; background: transparent !important; color-scheme: normal !important; }
+.alert-place { --place-pad: 32px; position: fixed; left: 0; right: 0; display: grid; justify-items: center; padding: var(--place-pad); pointer-events: none;
+  font-size: calc(26px * var(--alert-scale, 1)); z-index: 2; }
+.alert-place.top { top: 0; }
+.alert-place.center { top: 50%; transform: translateY(-50%); }
+.alert-place.bottom { bottom: 0; }
+.alert-effects { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; font-size: calc(26px * var(--alert-scale, 1)); }
+
+/* ---- The card ------------------------------------------------------------------------------- */
+.alert-card {
+  --alert-accent: var(--accent); --alert-text: var(--text); --alert-card-color: var(--panel);
+  --alert-font: var(--font); --alert-weight: 800; --alert-spacing: 0; --alert-align: center;
+  --alert-filter: none; --alert-text-blend: normal; --alert-card-opacity: .9; --alert-radius: 14px;
+  --alert-border: 0px; --alert-border-color: var(--alert-accent); --alert-image-size: 1; --kind-size: 1;
+  display: grid; gap: .5em .9em; justify-items: center; max-width: min(40em, 100%); color: var(--alert-text);
+  text-align: var(--alert-align); font-size: calc(1em * var(--kind-size)); font-family: var(--alert-font);
+}
+.alert-media { display: grid; place-items: center; }
+.alert-media img { display: block; max-width: calc(12em * var(--alert-image-size)); max-height: calc(12em * var(--alert-image-size)); object-fit: contain; }
+.alert-media > .icon { width: calc(3.4em * var(--alert-image-size)); height: calc(3.4em * var(--alert-image-size)); padding: .7em; border-radius: 50%;
+  background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--alert-accent); box-shadow: 0 0 0 3px var(--alert-accent), 0 12px 36px rgba(0, 0, 0, .45); }
+/* The text sits in the middle of what is under it, with the same space on every side. */
+.alert-body { position: relative; isolation: isolate; display: grid; gap: .3em; align-content: center; padding: .6em 1.25em; border-radius: var(--alert-radius);
+  border: var(--alert-border) solid var(--alert-border-color); box-sizing: border-box; max-width: 100%; min-width: 0; justify-self: center; }
+/* The padding is the room the outline, shadow and depth draw outside the letters (set by
+   alert-render.js), so the background keeps even space around the ink, not around the boxes. */
+.alert-title { font-size: 1.45em; font-weight: var(--alert-weight); line-height: 1.25; letter-spacing: var(--alert-spacing); overflow-wrap: anywhere; text-wrap: balance;
+  padding: var(--alert-ink-top, 0) var(--alert-ink-x, 0) var(--alert-ink-bottom, 0); font-kerning: normal;
+  filter: var(--alert-filter); mix-blend-mode: var(--alert-text-blend); -webkit-text-stroke: var(--alert-stroke, 0) var(--alert-stroke-color, transparent); paint-order: stroke fill; }
+.alert-var { color: var(--alert-accent); }
+.alert-comment { font-size: 1em; color: var(--alert-text); overflow-wrap: anywhere; opacity: .92; font-weight: 500; }
+.alert-comment .own-emoji { height: 1.3em; width: auto; margin-block: -.15em; vertical-align: middle; }
+.alert-italic .alert-title, .alert-italic .alert-comment { font-style: italic; }
+.alert-upper .alert-title { text-transform: uppercase; }
+
+/* What the letters are filled with: only the innermost pieces of text, so nothing is painted twice.
+   A gradient or picture fill is the streamer's own choice in «Сповіщення», never a default. avoid-ai-design-ignore: C6 */
+.fill-gradient :is(.alert-text, .alert-var:not(.split), .alert-letter),
+.fill-image :is(.alert-text, .alert-var:not(.split), .alert-letter) { background: var(--alert-fill); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* What is under the text: a layer of its own, so its opacity never fades the letters. */
+.alert-body::before { content: ""; position: absolute; inset: calc(-1 * var(--alert-border)); z-index: -1; border-radius: inherit; opacity: var(--alert-card-opacity); pointer-events: none; }
+.card-theme .alert-body::before { background: var(--panel); }
+.card-solid .alert-body::before, .card-banner .alert-body::before { background: var(--alert-card-color); }
+.card-gradient .alert-body::before { background: linear-gradient(135deg, var(--alert-card-color), color-mix(in srgb, var(--alert-card-color) 55%, black)); }
+.card-image .alert-body::before { background-color: transparent; background-image: var(--alert-card-image, none); background-position: center; }
+.card-image.fit-cover .alert-body::before { background-size: cover; background-repeat: no-repeat; }
+.card-image.fit-contain .alert-body::before { background-size: contain; background-repeat: no-repeat; }
+.card-image.fit-tile .alert-body::before { background-size: auto; background-repeat: repeat; }
+.card-image.fit-stretch .alert-body::before { background-size: 100% 100%; background-repeat: no-repeat; }
+.card-clear .alert-body::before { display: none; }
+.card-clear .alert-body { border: 0; }
+.alert-card-shadow:not(.card-clear) .alert-body { box-shadow: 0 14px 44px rgba(0, 0, 0, .45); }
+/* A stripe from edge to edge of the canvas. */
+.card-banner { max-width: none; width: calc(100% + 2 * var(--place-pad, 32px)); margin-inline: calc(-1 * var(--place-pad, 32px)); }
+.alert-card.card-banner .alert-body { justify-self: stretch; border-radius: 0; border-inline: 0; padding-inline: 2em; }
+/* A picture laid over the text: grain, sparkles, a frame. */
+.has-overlay .alert-body::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
+  background: var(--alert-overlay-image) center / cover no-repeat; mix-blend-mode: var(--alert-overlay-blend, normal); opacity: var(--alert-overlay-opacity, 1); }
+.alert-platform { position: absolute; top: -.7em; left: -.7em; z-index: 2; display: grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
+.alert-platform .icon, .alert-platform img { width: 1em; height: 1em; }
+.platform-twitch { background: #9146ff; color: #fff; }
+.platform-youtube { background: #ff0000; color: #fff; }
+.text-delayed { animation: alert-fade .45s ease-out both; animation-delay: var(--text-delay); }
+
+/* Picture on the left. */
+.alert-card.layout-side { grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: start; text-align: left; }
+.alert-card.layout-side:not(.card-banner) .alert-body { justify-self: start; }
+.alert-card.layout-side .alert-media img { max-width: calc(7em * var(--alert-image-size)); max-height: calc(7em * var(--alert-image-size)); }
+/* Text over the picture: always inside it, in the middle. */
+/* The card is as wide as the picture (letters may wrap anywhere), so the text cannot grow past it. */
+.alert-card.layout-over { grid-template-areas: "stack"; align-items: center; width: min-content; max-width: 100%; }
+.alert-card.layout-over > * { grid-area: stack; }
+.alert-card.layout-over .alert-body { align-self: center; justify-self: center; max-width: calc(100% - 1.2em); margin: .6em; }
+.alert-card.layout-over .alert-title { font-size: 1.25em; }
+
+/* ---- Entrance, and the same played backwards (or another) to leave ------------------------- */
+/* The overshoot is part of the entrances the streamer picks («Виїзд», «Поява»); «Згасання» has none.
+   avoid-ai-design-ignore: M4 */
+.in-fade { animation: alert-fade .5s ease-out both; }
+.in-slide_up { animation: alert-slide_up .55s cubic-bezier(.2, .9, .3, 1.15) both; }
+.in-slide_down { animation: alert-slide_down .55s cubic-bezier(.2, .9, .3, 1.15) both; }
+.in-slide_left { animation: alert-slide_left .6s cubic-bezier(.2, .9, .3, 1.1) both; }
+.in-slide_right { animation: alert-slide_right .6s cubic-bezier(.2, .9, .3, 1.1) both; }
+.in-pop { animation: alert-pop .5s cubic-bezier(.2, 1.5, .4, 1) both; }
+.in-bounce { animation: alert-bounce .9s both; }
+.in-zoom { animation: alert-zoom .5s cubic-bezier(.2, .9, .3, 1) both; }
+.in-flip { animation: alert-flip .8s ease-out both; }
+.in-spin { animation: alert-spin .8s cubic-bezier(.2, .9, .3, 1) both; }
+.in-swing { animation: alert-swing 1s ease-out both; transform-origin: top center; }
+.in-jack { animation: alert-jack 1s ease-out both; transform-origin: center bottom; }
+.in-speed { animation: alert-speed .8s ease-out both; }
+.in-roll { animation: alert-roll .8s ease-out both; }
+.in-unfold { animation: alert-unfold .9s ease-in-out both; }
+.leaving { animation-duration: .5s !important; animation-timing-function: ease-in !important; animation-direction: reverse !important; animation-delay: 0s !important; }
+.leaving.out-fade { animation-name: alert-fade; }
+.leaving.out-slide_up { animation-name: alert-slide_up; }
+.leaving.out-slide_down { animation-name: alert-slide_down; }
+.leaving.out-slide_left { animation-name: alert-slide_left; }
+.leaving.out-slide_right { animation-name: alert-slide_right; }
+.leaving.out-pop { animation-name: alert-pop; }
+.leaving.out-bounce { animation-name: alert-bounce; }
+.leaving.out-zoom { animation-name: alert-zoom; }
+.leaving.out-flip { animation-name: alert-flip; }
+.leaving.out-spin { animation-name: alert-spin; }
+.leaving.out-swing { animation-name: alert-swing; transform-origin: top center; }
+.leaving.out-jack { animation-name: alert-jack; transform-origin: center bottom; }
+.leaving.out-speed { animation-name: alert-speed; }
+.leaving.out-roll { animation-name: alert-roll; }
+.leaving.out-unfold { animation-name: alert-unfold; }
+@keyframes alert-fade { from { opacity: 0; } }
+@keyframes alert-slide_up { from { opacity: 0; transform: translateY(2.5em); } }
+@keyframes alert-slide_down { from { opacity: 0; transform: translateY(-2.5em); } }
+@keyframes alert-slide_left { from { opacity: 0; transform: translateX(-120%); } }
+@keyframes alert-slide_right { from { opacity: 0; transform: translateX(120%); } }
+@keyframes alert-pop { from { opacity: 0; transform: scale(.6); } }
+@keyframes alert-zoom { from { opacity: 0; transform: scale(.05); } }
+@keyframes alert-bounce {
+  0% { opacity: 0; transform: translateY(-3em); }
+  45% { opacity: 1; transform: translateY(0); }
+  62% { transform: translateY(-.7em); }
+  78% { transform: translateY(0); }
+  90% { transform: translateY(-.2em); }
+  100% { transform: translateY(0); }
+}
+@keyframes alert-flip { 0% { opacity: 0; transform: perspective(800px) rotateY(90deg); } 60% { opacity: 1; transform: perspective(800px) rotateY(-12deg); } 100% { transform: perspective(800px) rotateY(0); } }
+@keyframes alert-spin { from { opacity: 0; transform: rotate(-540deg) scale(0); } }
+@keyframes alert-swing { 0% { opacity: 0; transform: perspective(600px) rotateX(-100deg); } 40% { opacity: 1; transform: perspective(600px) rotateX(25deg); } 70% { transform: perspective(600px) rotateX(-10deg); } 100% { transform: perspective(600px) rotateX(0); } }
+@keyframes alert-jack { 0% { opacity: 0; transform: scale(.1) rotate(30deg); } 50% { transform: rotate(-10deg); } 70% { transform: rotate(3deg); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes alert-speed { 0% { opacity: 0; transform: translateX(120%) skewX(-30deg); } 60% { opacity: 1; transform: skewX(20deg); } 80% { transform: skewX(-5deg); } 100% { transform: none; } }
+@keyframes alert-roll { from { opacity: 0; transform: translateX(-100%) rotate(-120deg); } }
+@keyframes alert-unfold { 0% { transform: scale(0, .02); } 50% { transform: scale(1, .02); } 100% { transform: scale(1, 1); } }
+
+/* ---- Effects on the text -------------------------------------------------------------------- */
+.alert-word { white-space: nowrap; }
+/* Moving letters get a little air, so they never touch a colon or a mark right after the name. */
+.alert-var.split { padding-inline: .06em; }
+.alert-letter { display: inline-block; white-space: pre; }
+.fx-wave .alert-letter { animation: alert-wave 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 70ms); }
+.fx-wiggle .alert-letter { animation: alert-wiggle .9s ease-in-out infinite; animation-delay: calc(var(--i) * 40ms); }
+.fx-glow .alert-var { animation: alert-glow 1.4s ease-in-out infinite alternate; }
+.fx-bounce .alert-letter { animation: alert-hop 1.2s cubic-bezier(.3, 0, .3, 1) infinite; animation-delay: calc(var(--i) * 60ms); }
+/* Breathing never changes the width of the word: a growing word covers the colon or space next to
+   it, the longer the name the more. It glows, brightens and lifts a little instead. */
+.fx-pulse .alert-var { display: inline-block; animation: alert-breathe 1.4s ease-in-out infinite; }
+/* A chosen rainbow wins over a gradient or picture fill. */
+.alert-card.fx-rainbow .alert-letter { color: hsl(calc(var(--i) * 32) 95% 64%); background: none; animation: alert-rainbow 2.4s linear infinite; }
+.fx-shake .alert-letter { animation: alert-shake .35s linear infinite; animation-delay: calc(var(--i) * -37ms); }
+.fx-jello .alert-letter { animation: alert-jello 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * 30ms); }
+/* Letters that move sideways get room for exactly that much movement (sin, tan and offset of the
+   keyframes below), so they never touch each other or the punctuation. */
+.fx-wiggle .alert-letter { margin-inline: .045em; }
+.fx-jello .alert-letter { margin-inline: .055em; }
+.fx-shake .alert-letter { margin-inline: .035em; }
+.fx-typewriter .alert-letter { animation: alert-type .01s step-end both; animation-delay: calc(var(--text-delay, 0s) + var(--i) * 55ms + .3s); }
+.fx-flicker .alert-var { animation: alert-flicker 2.6s linear infinite; }
+.fx-float .alert-letter { animation: alert-float 3s ease-in-out infinite; animation-delay: calc(var(--i) * 140ms); }
+@keyframes alert-wave { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-.28em); } }
+@keyframes alert-wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-4deg); } 75% { transform: rotate(4deg); } }
+@keyframes alert-glow { from { text-shadow: 0 0 0 transparent; } to { text-shadow: 0 0 .5em var(--alert-accent); } }
+@keyframes alert-hop { 0%, 50%, 100% { transform: translateY(0); } 20% { transform: translateY(-.45em); } 35% { transform: translateY(.05em); } }
+@keyframes alert-breathe { 0%, 100% { transform: translateY(0); text-shadow: 0 0 0 transparent; filter: brightness(1); } 50% { transform: translateY(-.08em); text-shadow: 0 0 .45em var(--alert-accent); filter: brightness(1.25); } }
+@keyframes alert-rainbow { to { filter: hue-rotate(360deg); } }
+@keyframes alert-shake { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(.03em, -.04em); } 50% { transform: translate(-.03em, .03em); } 75% { transform: translate(.025em, .04em); } }
+@keyframes alert-jello { 0%, 100% { transform: none; } 30% { transform: skewX(-5deg) scaleY(1.06); } 45% { transform: skewX(4deg) scaleY(.96); } 60% { transform: skewX(-2deg); } 75% { transform: skewX(1deg); } }
+@keyframes alert-type { from { opacity: 0; } to { opacity: 1; } }
+@keyframes alert-flicker { 0%, 18%, 22%, 25%, 53%, 57%, 100% { opacity: 1; text-shadow: 0 0 .35em var(--alert-accent); } 20%, 24%, 55% { opacity: .25; text-shadow: none; } }
+@keyframes alert-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.18em); } }
+
+/* ---- Particles ------------------------------------------------------------------------------ */
+.particle { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: var(--size); height: var(--size); color: var(--c); line-height: 1;
+  animation: particle-path var(--d) linear both; animation-delay: var(--delay); will-change: transform, opacity; }
+.particle .icon { width: 100%; height: 100%; }
+.p-confetti { height: calc(var(--size) * .45); background: var(--c); border-radius: 2px; animation-timing-function: cubic-bezier(.25, .1, .5, 1); }
+.p-snow { background: var(--c); border-radius: 50%; box-shadow: 0 0 .3em rgba(255, 255, 255, .8); }
+.p-emoji { font-size: var(--size); width: auto; height: auto; }
+.p-hearts, .p-bubbles { animation-timing-function: ease-out; }
+.p-bubbles { border-radius: 50%; border: 2px solid var(--c); background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, .7), transparent 45%); opacity: .8; }
+.p-stars { animation-timing-function: cubic-bezier(.1, .7, .3, 1); filter: drop-shadow(0 0 .25em var(--c)); }
+.p-sparkles { animation-name: particle-twinkle; animation-timing-function: ease-in-out; filter: drop-shadow(0 0 .3em var(--c)); }
+.p-fireworks { border-radius: 50%; background: var(--c); box-shadow: 0 0 .6em .1em var(--c); animation-timing-function: cubic-bezier(.05, .8, .3, 1); }
+@keyframes particle-path {
+  0% { opacity: 0; transform: translate(var(--x0), var(--y0)) rotate(0); }
+  8% { opacity: 1; }
+  50% { transform: translate(var(--xm), var(--ym)) rotate(calc(var(--rot) / 2)); }
+  85% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--x1), var(--y1)) rotate(var(--rot)); }
+}
+@keyframes particle-twinkle {
+  0%, 100% { opacity: 0; transform: translate(var(--x0), var(--y0)) scale(0) rotate(0); }
+  50% { opacity: 1; transform: translate(var(--x0), var(--y0)) scale(1) rotate(var(--rot)); }
+}
+
+/* ---- Effects on the whole screen ------------------------------------------------------------ */
+.screen-shake { animation: screen-shake .8s cubic-bezier(.36, .07, .19, .97) both; }
+.alert-place.center.screen-shake { animation-name: screen-shake-center; }
+.screen-flash { position: absolute; inset: 0; background: #fff; animation: screen-flash .8s ease-out both; }
+.screen-glow { position: absolute; inset: 0; box-shadow: inset 0 0 64px 16px var(--alert-accent, var(--accent)); animation: screen-glow 1.2s ease-in-out infinite alternate; }
+@keyframes screen-shake { 10%, 90% { transform: translate(-2px, 1px); } 20%, 80% { transform: translate(4px, -2px); } 30%, 50%, 70% { transform: translate(-8px, 3px); } 40%, 60% { transform: translate(8px, -3px); } }
+@keyframes screen-shake-center { 10%, 90% { transform: translate(-2px, calc(-50% + 1px)); } 20%, 80% { transform: translate(4px, calc(-50% - 2px)); } 30%, 50%, 70% { transform: translate(-8px, calc(-50% + 3px)); } 40%, 60% { transform: translate(8px, calc(-50% - 3px)); } }
+@keyframes screen-flash { from { opacity: .75; } to { opacity: 0; } }
+@keyframes screen-glow { from { opacity: .35; } to { opacity: 1; } }
+
+.alerts-demo-note { position: fixed; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 14px; z-index: 3; }
+
+/* ---- The preview in the creator's panel ----------------------------------------------------- */
+/* A 1920×1080 canvas, the size of an OBS scene, scaled down to the width of the panel: what fits
+   here fits on stream, at the same place and size. */
+.alert-preview { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius); isolation: isolate;
+  background: linear-gradient(135deg, #1d2b44, #3b2550 55%, #1f4037); border: 1px solid var(--line); }
+.alert-preview.light-video { background: linear-gradient(135deg, #cfe3ff, #ffe7c2 55%, #d6f5e3); }
+.alert-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; transform: scale(var(--stage-scale, .3)); }
+.alert-stage .alert-place, .alert-stage .alert-effects { position: absolute; }
+
+/* «Зараз дивимось» with the poster (В-417): its own card, bottom left, whatever the alert theme. */
+.film-alert { position: fixed; left: 48px; bottom: 48px; display: flex; gap: 22px; align-items: center; max-width: min(900px, 80vw);
+  padding: 20px 28px 20px 20px; border-radius: 18px; background: rgba(12, 12, 14, .88); color: #fff; font-family: var(--font);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .45); animation: film-in .6s cubic-bezier(.2, .8, .2, 1) both; }
+.film-alert.leaving { animation: film-out .8s ease-in both; }
+.film-alert-poster { width: 150px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; }
+.film-alert-text { display: grid; gap: 6px; min-width: 0; }
+.film-alert-label { font-size: 1.3rem; font-weight: 700; color: #ffd166; }
+.film-alert-title { font-size: 2.6rem; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }
+.film-alert-facts, .film-alert-by { font-size: 1.3rem; color: rgba(255, 255, 255, .78); }
+@keyframes film-in { from { opacity: 0; transform: translateY(40px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes film-out { to { opacity: 0; transform: translateY(30px); } }
+@media (prefers-reduced-motion: reduce) { .film-alert, .film-alert.leaving { animation: none; } }
+

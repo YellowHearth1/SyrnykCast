@@ -1,0 +1,4 @@
+post_install() {
+  echo 'SyrnykCast встановлено. Запустіть майстер від свого користувача: syrnykcast setup'
+  echo 'Для служби скопіюйте /usr/share/syrnykcast/config.example.toml до /etc/syrnykcast/config.toml'
+}

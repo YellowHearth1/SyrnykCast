@@ -1,0 +1,539 @@
+//! Settings the owner changes from the website.
+
+use serde::{Deserialize, Serialize};
+use syrnyk_core::Platform;
+use syrnyk_core::chat_admission::ChatAdmission;
+use syrnyk_core::filter::WordAction;
+use syrnyk_core::follow_thanks::FollowThanks;
+use syrnyk_core::look::{self, Layout, Palette};
+use syrnyk_core::own_look::OwnLook;
+use syrnyk_core::relay::RelaySettings;
+
+/// Longest accepted custom CSS or HTML, in bytes.
+pub const MAX_CUSTOM_BYTES: usize = 256 * 1024;
+
+/// Catalog of games with Ukrainian translations, with warnings about games not worth buying.
+const DEFAULT_GAME_CATALOG_URL: &str = "https://yellowhearth1.neocities.org/";
+const DEFAULT_GAME_CATALOG_NAME: &str = "Жовтий Вогник";
+/// Longest chat rules text.
+const MAX_RULES_CHARS: usize = 4_000;
+/// Most panels under the stream.
+const MAX_PANELS: usize = 20;
+/// Longest text of one panel.
+const MAX_PANEL_CHARS: usize = 4_000;
+/// Most links shown on the offline page.
+const MAX_SOCIAL_LINKS: usize = 12;
+
+/// A link to the streamer's page elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocialLink {
+    /// Name shown on the button.
+    pub title: String,
+    /// Address.
+    pub url: String,
+}
+
+/// A block of text under the stream, like a channel panel on Twitch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPanel {
+    /// Heading.
+    pub title: String,
+    /// Plain text; line breaks are kept.
+    pub text: String,
+    /// Optional link.
+    #[serde(default)]
+    pub link_url: String,
+    /// Link caption.
+    #[serde(default)]
+    pub link_title: String,
+}
+
+/// What the bot does with messages detected as muscovite, per platform.
+///
+/// New installations delete such messages everywhere; each removal waits in
+/// the «Видалено фільтром» queue, where a wrongly caught author can be given immunity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LanguageFilter {
+    /// Action on Twitch.
+    pub twitch: WordAction,
+    /// Action on YouTube.
+    pub youtube: WordAction,
+    /// Action on the site.
+    pub syrnykcast: WordAction,
+}
+
+impl Default for LanguageFilter {
+    fn default() -> Self {
+        Self {
+            twitch: WordAction::Delete,
+            youtube: WordAction::Delete,
+            syrnykcast: WordAction::Delete,
+        }
+    }
+}
+
+impl LanguageFilter {
+    /// The configured action for a platform.
+    #[must_use]
+    pub const fn action_for(self, platform: Platform) -> WordAction {
+        match platform {
+            Platform::Twitch => self.twitch,
+            Platform::YouTube => self.youtube,
+            Platform::SyrnykCast => self.syrnykcast,
+        }
+    }
+}
+
+/// Most relays a site publishes to.
+const MAX_RELAYS: usize = 8;
+
+/// Taking part in the shared list of SyrnykCast streamers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DirectorySettings {
+    /// The channel appears in the list.
+    pub enabled: bool,
+    /// Nostr relays the note goes to.
+    pub relays: Vec<String>,
+}
+
+impl Default for DirectorySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            relays: syrnyk_client::directory::DEFAULT_RELAYS
+                .iter()
+                .map(|relay| (*relay).to_owned())
+                .collect(),
+        }
+    }
+}
+
+impl DirectorySettings {
+    /// Keeps only well-formed WebSocket addresses; whether a host may be contacted is decided
+    /// when publishing.
+    fn sanitize(&mut self) {
+        let mut seen = Vec::new();
+        for relay in &self.relays {
+            let relay = relay.trim().trim_end_matches('/').to_owned();
+            let usable = url::Url::parse(&relay).is_ok_and(|url| {
+                matches!(url.scheme(), "wss" | "ws")
+                    && url.host().is_some()
+                    && url.username().is_empty()
+            });
+            if usable && !seen.contains(&relay) && seen.len() < MAX_RELAYS {
+                seen.push(relay);
+            }
+        }
+        self.relays = seen;
+    }
+}
+
+/// Longest chat message on a new site (В-700).
+pub const DEFAULT_MESSAGE_CHARS: usize = 1_000;
+/// The shortest limit a streamer may set: a sentence or two must always fit.
+pub const MIN_MESSAGE_CHARS: usize = 200;
+/// The longest limit a streamer may set; `chat_guard::MAX_BYTES` is sized for it.
+pub const MAX_MESSAGE_CHARS: usize = 2_000;
+
+/// Site-wide settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SiteSettings {
+    /// The shared list of SyrnykCast streamers.
+    pub directory: DirectorySettings,
+    /// Name of the site, replaces «SyrnykCast» everywhere.
+    pub site_name: String,
+    /// Short line under the name.
+    pub tagline: String,
+    /// Name of the built-in bot.
+    pub bot_name: String,
+    /// Current stream title.
+    pub stream_title: String,
+    /// Current game or category.
+    pub game_title: String,
+    /// Where the game can be found.
+    pub game_url: String,
+    /// Site with the game catalog; empty switches the catalog off.
+    pub game_catalog_url: String,
+    /// Name of that catalog, shown as the source of the data.
+    pub game_catalog_name: String,
+    /// Channel picture, content hash.
+    pub channel_avatar: Option<String>,
+    /// Wide channel background, content hash.
+    pub channel_banner: Option<String>,
+    /// Blocks shown under the stream.
+    pub panels: Vec<ChannelPanel>,
+    /// Automatic moderation of message language.
+    pub language_filter: LanguageFilter,
+    /// Where people can find the streamer while the site is off.
+    pub social_links: Vec<SocialLink>,
+    /// Announced start of the next broadcast, Unix milliseconds.
+    pub next_stream_at_ms: Option<i64>,
+    /// Announcement text.
+    pub next_stream_note: String,
+    /// Seconds between messages of one person; zero disables slow mode.
+    pub slow_mode_seconds: u32,
+    /// Chat rules people agree to before their first message. Empty means no agreement is asked.
+    pub chat_rules: String,
+    /// How a viewer gets into the chat: the rules, each rule point, a form or a test.
+    pub chat_admission: ChatAdmission,
+    /// Switches against a raid of trolls (В-772): sticker limit, text and emoji only, the
+    /// newcomer threshold and «Захист від навали».
+    pub chat_shield: syrnyk_core::chat_shield::ChatShield,
+    /// Bans made on Twitch or YouTube also apply here.
+    pub sync_platform_bans: bool,
+    /// The bot removes forbidden words written directly on Twitch or YouTube.
+    pub censor_platform_chat: bool,
+    /// The bot has moderator rights on Twitch, which raises the sending limit.
+    pub twitch_bot_is_moderator: bool,
+    /// Longest message, in characters, that people may write in this site's chat (В-700).
+    pub max_message_chars: usize,
+    /// Where chat is relayed.
+    pub relay: RelaySettings,
+    /// The bot's thanks for new followers on the other platforms (requirement В-692).
+    pub follow_thanks: FollowThanks,
+    /// The owner may also sign in through the public address. Needs the second factor.
+    pub owner_remote_access: bool,
+    /// Addresses the owner may use through the public address (Етап 9б). Empty allows any address
+    /// once remote access is on. Changes only through its own endpoint on the server itself.
+    #[serde(default)]
+    pub owner_networks: Vec<ipnet::IpNet>,
+    /// A completely free site (requirement В-588): no subscriptions, currency or payment buttons,
+    /// and whatever a subscription or the currency used to give is free for everybody. The
+    /// streamer's prices and tiers stay stored, so turning it off brings them back unchanged.
+    pub free_site: bool,
+    /// Built-in theme the look starts from.
+    pub theme: String,
+    /// Which default look this site has been brought up to ([`LOOK_DEFAULTS`]). Missing in sites
+    /// written before В-780, so it reads as 0 there and [`SiteSettings::adopt_new_defaults`] runs
+    /// once; every save writes the current number.
+    #[serde(default)]
+    pub look_defaults: u8,
+    /// The streamer's own colours; `None` keeps those of the built-in theme.
+    pub palette: Option<Palette>,
+    /// Typeface, sizes and the position of the chat.
+    pub layout: Layout,
+    /// The streamer's own font files and the background behind the chat.
+    pub own_look: OwnLook,
+    /// Owner's CSS added after the theme.
+    pub custom_css: String,
+    /// Sanitised HTML above the player.
+    pub custom_header_html: String,
+    /// Sanitised HTML at the end of the page.
+    pub custom_footer_html: String,
+}
+
+impl Default for SiteSettings {
+    fn default() -> Self {
+        Self {
+            site_name: "SyrnykCast".into(),
+            tagline: "Власні трансляції без посередників".into(),
+            bot_name: "Бот".into(),
+            stream_title: "Трансляція".into(),
+            game_title: String::new(),
+            game_url: String::new(),
+            game_catalog_url: DEFAULT_GAME_CATALOG_URL.into(),
+            directory: DirectorySettings::default(),
+            game_catalog_name: DEFAULT_GAME_CATALOG_NAME.into(),
+            channel_avatar: None,
+            channel_banner: None,
+            panels: Vec::new(),
+            language_filter: LanguageFilter::default(),
+            social_links: Vec::new(),
+            next_stream_at_ms: None,
+            next_stream_note: String::new(),
+            slow_mode_seconds: 0,
+            chat_rules: String::new(),
+            chat_admission: ChatAdmission::default(),
+            chat_shield: syrnyk_core::chat_shield::ChatShield::default(),
+            sync_platform_bans: true,
+            censor_platform_chat: true,
+            twitch_bot_is_moderator: false,
+            max_message_chars: DEFAULT_MESSAGE_CHARS,
+            relay: RelaySettings::default(),
+            follow_thanks: FollowThanks::default(),
+            owner_remote_access: false,
+            owner_networks: Vec::new(),
+            free_site: false,
+            theme: look::DEFAULT_PRESET.into(),
+            look_defaults: LOOK_DEFAULTS,
+            palette: None,
+            layout: Layout::default(),
+            own_look: OwnLook::default(),
+            custom_css: String::new(),
+            custom_header_html: String::new(),
+            custom_footer_html: String::new(),
+        }
+    }
+}
+
+/// The current default look, counted up when the default theme changes: 1 is the theme of
+/// BuffyHunter21's badges (В-780).
+pub const LOOK_DEFAULTS: u8 = 1;
+
+impl SiteSettings {
+    /// Brings settings stored by an older version to the current default look, once. A site whose
+    /// stored theme is the old default and has no colours of its own never had a look chosen for
+    /// it (the first-steps card said so too), so it takes the new default; any other choice is
+    /// kept. Called when the settings are read from the database, before [`Self::sanitize`].
+    pub fn adopt_new_defaults(&mut self) {
+        if self.look_defaults < LOOK_DEFAULTS
+            && self.palette.is_none()
+            && self.theme == look::PREVIOUS_DEFAULT_PRESET
+        {
+            self.theme = look::DEFAULT_PRESET.into();
+        }
+        self.look_defaults = LOOK_DEFAULTS;
+    }
+
+    /// Short fingerprint of the chat rules; when the text changes, people agree again. The
+    /// admission epoch is part of it once the streamer asked everyone to pass again; epoch 0
+    /// keeps the fingerprints of sites made before that existed.
+    #[must_use]
+    pub fn rules_version(&self) -> String {
+        let text = self.chat_rules.trim();
+        if text.is_empty() {
+            return String::new();
+        }
+        let hashed = match self.chat_admission.epoch {
+            0 => crate::crypto::sha256_hex(text.as_bytes()),
+            epoch => crate::crypto::sha256_hex(format!("{epoch}\n{text}").as_bytes()),
+        };
+        hashed[..16].to_owned()
+    }
+
+    /// The colours visitors see when they keep the streamer's look.
+    #[must_use]
+    pub fn resolved_palette(&self) -> Palette {
+        self.palette.unwrap_or_else(|| {
+            look::find_preset(&self.theme)
+                .unwrap_or_else(|| look::default_preset())
+                .palette
+        })
+    }
+
+    /// Cleans owner input before it is stored.
+    pub fn sanitize(&mut self) {
+        self.site_name = short(&self.site_name, 60, "SyrnykCast");
+        self.bot_name = short(&self.bot_name, 32, "Бот");
+        self.tagline = short(&self.tagline, 160, "");
+        self.stream_title = short(&self.stream_title, 140, "Трансляція");
+        self.game_title = short(&self.game_title, 120, "");
+        self.game_url = safe_link(&self.game_url);
+        self.game_catalog_url = catalog_address(&self.game_catalog_url);
+        self.directory.sanitize();
+        self.own_look.sanitize();
+        self.game_catalog_name = short(&self.game_catalog_name, 60, DEFAULT_GAME_CATALOG_NAME);
+        self.next_stream_note = short(&self.next_stream_note, 280, "");
+        self.channel_avatar = self
+            .channel_avatar
+            .take()
+            .filter(|hash| is_content_hash(hash));
+        self.channel_banner = self
+            .channel_banner
+            .take()
+            .filter(|hash| is_content_hash(hash));
+        self.panels = self
+            .panels
+            .iter()
+            .take(MAX_PANELS)
+            .map(|panel| ChannelPanel {
+                title: short(&panel.title, 80, "Про канал"),
+                text: panel
+                    .text
+                    .chars()
+                    .filter(|c| !c.is_control() || *c == '\n')
+                    .take(MAX_PANEL_CHARS)
+                    .collect(),
+                link_url: safe_link(&panel.link_url),
+                link_title: short(&panel.link_title, 60, "Перейти"),
+            })
+            .collect();
+        self.social_links = self
+            .social_links
+            .iter()
+            .filter_map(|link| {
+                let url = safe_link(&link.url);
+                (!url.is_empty()).then(|| SocialLink {
+                    title: short(&link.title, 40, "Посилання"),
+                    url,
+                })
+            })
+            .take(MAX_SOCIAL_LINKS)
+            .collect();
+        self.slow_mode_seconds = self.slow_mode_seconds.min(3_600);
+        self.chat_shield.sanitize();
+        self.max_message_chars = self
+            .max_message_chars
+            .clamp(MIN_MESSAGE_CHARS, MAX_MESSAGE_CHARS);
+        let ceiling = syrnyk_core::relay::MAX_RELAY_DELAY_S;
+        self.relay.twitch_delay_s = self.relay.twitch_delay_s.min(ceiling);
+        self.relay.youtube_delay_s = self.relay.youtube_delay_s.min(ceiling);
+        self.follow_thanks.sanitize();
+        self.chat_rules = self
+            .chat_rules
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\n')
+            .take(MAX_RULES_CHARS)
+            .collect();
+        self.chat_admission.sanitize();
+        if look::find_preset(&self.theme).is_none() {
+            self.theme = look::DEFAULT_PRESET.into();
+        }
+        // Whatever is saved now was chosen with the current defaults in front of the streamer.
+        self.look_defaults = LOOK_DEFAULTS;
+        self.layout.clamp();
+        self.custom_css = limited(&self.custom_css);
+        self.custom_header_html = ammonia::clean(&limited(&self.custom_header_html));
+        self.custom_footer_html = ammonia::clean(&limited(&self.custom_footer_html));
+    }
+}
+
+/// True for a lowercase SHA-256 in hexadecimal.
+#[must_use]
+pub fn is_content_hash(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn short(value: &str, limit: usize, fallback: &str) -> String {
+    let cleaned: String = value
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(limit)
+        .collect();
+    if cleaned.is_empty() {
+        fallback.to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn limited(value: &str) -> String {
+    let mut end = value.len().min(MAX_CUSTOM_BYTES);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
+}
+
+/// Normalises the catalog address: public HTTPS, ending in a slash. Anything else turns it off.
+fn catalog_address(value: &str) -> String {
+    let Ok(mut url) = url::Url::parse(value.trim()) else {
+        return String::new();
+    };
+    if crate::netguard::check_public_url(&url).is_err() {
+        return String::new();
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    if !url.path().ends_with('/') {
+        let path = format!("{}/", url.path());
+        url.set_path(&path);
+    }
+    url.into()
+}
+
+/// Keeps only absolute http(s) links.
+#[must_use]
+pub fn safe_link(value: &str) -> String {
+    url::Url::parse(value.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
+        .map(String::from)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_are_removed_from_custom_html() {
+        let mut settings = SiteSettings {
+            custom_header_html: "<b onclick=alert(1)>ok</b><script>alert(1)</script>".into(),
+            ..SiteSettings::default()
+        };
+        settings.sanitize();
+        assert!(!settings.custom_header_html.contains("script"));
+        assert!(!settings.custom_header_html.contains("onclick"));
+        assert!(settings.custom_header_html.contains("<b>ok</b>"));
+    }
+
+    #[test]
+    fn the_catalog_address_must_be_public_https() {
+        for (entered, kept) in [
+            ("https://games.example.ua", "https://games.example.ua/"),
+            (
+                " https://games.example.ua/ua?x=1#y ",
+                "https://games.example.ua/ua/",
+            ),
+            ("http://games.example.ua/", ""),
+            ("https://127.0.0.1/", ""),
+            ("", ""),
+        ] {
+            assert_eq!(catalog_address(entered), kept, "{entered}");
+        }
+    }
+
+    #[test]
+    fn only_web_links_are_kept() {
+        assert_eq!(safe_link("javascript:alert(1)"), "");
+        assert_eq!(
+            safe_link("https://store.steampowered.com/app/6900/"),
+            "https://store.steampowered.com/app/6900/"
+        );
+    }
+
+    #[test]
+    fn empty_names_fall_back_to_defaults() {
+        let mut settings = SiteSettings {
+            bot_name: "  ".into(),
+            theme: "../../x".into(),
+            ..SiteSettings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.bot_name, "Бот");
+        assert_eq!(settings.theme, look::DEFAULT_PRESET);
+    }
+
+    #[test]
+    fn a_site_that_never_chose_a_look_takes_the_new_default_once() {
+        // Written before В-780: no look_defaults, the old default theme, no own colours.
+        let mut never_chose: SiteSettings =
+            serde_json::from_str(r#"{"site_name":"Канал","theme":"siryi"}"#).unwrap();
+        assert_eq!(never_chose.look_defaults, 0);
+        never_chose.adopt_new_defaults();
+        never_chose.sanitize();
+        assert_eq!(never_chose.theme, look::DEFAULT_PRESET);
+        assert_eq!(never_chose.look_defaults, LOOK_DEFAULTS);
+
+        // Another theme, or the old default with own colours, was a choice: kept.
+        for stored in [
+            r#"{"theme":"syrnyk"}"#,
+            r##"{"theme":"siryi","palette":{"light":false,"bg":"#101010","panel":"#181818","raised":"#222222","line":"#333333","text":"#ffffff","muted":"#bbbbbb","accent":"#ffcc00","danger":"#ff7777","ok":"#66dd99","live":"#cc0000"}}"##,
+        ] {
+            let mut chose: SiteSettings = serde_json::from_str(stored).unwrap();
+            let before = chose.theme.clone();
+            chose.adopt_new_defaults();
+            assert_eq!(chose.theme, before, "{stored}");
+        }
+
+        // Saved after В-780: «Сіра» picked on purpose stays «Сіра» on the next start.
+        let mut picked = SiteSettings {
+            theme: look::PREVIOUS_DEFAULT_PRESET.into(),
+            ..SiteSettings::default()
+        };
+        picked.sanitize();
+        let mut read_back: SiteSettings =
+            serde_json::from_str(&serde_json::to_string(&picked).unwrap()).unwrap();
+        read_back.adopt_new_defaults();
+        assert_eq!(read_back.theme, look::PREVIOUS_DEFAULT_PRESET);
+    }
+}

@@ -1,0 +1,20 @@
+# Зазвичай цей файл створює майстер: syrnykcast setup
+base_url = "https://stream.example.ua"
+bind = "127.0.0.1:8080"
+# The owner's setup and admin pages, for this computer only. Caddy must not point here.
+# By default this is the port after `bind`; "off" closes it.
+# local_bind = "127.0.0.1:8081"
+data_dir = "/var/lib/syrnykcast"
+trusted_proxy = true
+
+[media]
+udp_bind = "0.0.0.0:3478"
+announce = "stream.example.ua:3478"
+max_viewers = 500
+ffmpeg = "ffmpeg"
+
+[geo]
+# Заголовок із кодом країни, який додає проксі, наприклад CF-IPCountry.
+country_header = ""
+# Країни, з яких сайт не пускає: московія та Іран. Білорусь не відмовляється.
+blocked = ["RU", "IR"]

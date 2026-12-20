@@ -1,0 +1,1842 @@
+//! WebRTC relay: OBS publishes once over WHIP and every viewer receives the same packets over
+//! WHEP. Nothing is decoded or re-encoded, which keeps latency and server load minimal and makes
+//! the server independent of GPU drivers.
+//!
+//! The session handling follows the single-socket design of str0m's `chat` example
+//! (<https://github.com/algesten/str0m>, MIT).
+
+use crate::restream::{RestreamFrame, RestreamLink, SourceFrame};
+use crate::transcode::{SERVER_RIDS, TapFrame, TranscodeLink};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+use std::io::ErrorKind;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use str0m::change::SdpOffer;
+use str0m::format::Codec;
+use str0m::format::{CodecSpec, PayloadParams};
+use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid, Rid};
+use str0m::net::{Protocol, Receive};
+use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use thiserror::Error;
+use tokio::sync::{oneshot, watch};
+
+/// A connection that has not finished its handshake by now is abandoned.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Upper bound for how long the loop sleeps without looking at commands.
+const MAX_IDLE: Duration = Duration::from_millis(50);
+/// A forwarder's layer silent this long, while others come, counts as gone.
+const LAYER_GONE: Duration = Duration::from_secs(3);
+/// Keyframe requests sent to OBS at most this often per layer.
+const KEYFRAME_REQUEST_GAP: Duration = Duration::from_secs(1);
+/// Memory limit for frames kept so new viewers start instantly. A longer stretch since the last
+/// keyframe (4K and 8K at tens of Mbit/s) is not kept: a new viewer gets a fresh keyframe instead.
+const MAX_CACHED_BYTES: usize = 8 * 1024 * 1024;
+/// A new viewer receives the kept frames this many times faster than the broadcast plays, so the
+/// picture catches up within a second without one burst the network would drop (owner message
+/// 116); and never slower than [`MIN_REPLAY_BYTES_PER_SECOND`].
+const REPLAY_SPEED: f64 = 2.0;
+/// 16 Mbit/s: the pace of a replay of a light layer.
+const MIN_REPLAY_BYTES_PER_SECOND: f64 = 2_000_000.0;
+/// The most a replay sends at once after a pause, in seconds of its pace.
+const MAX_REPLAY_BURST_SECONDS: f64 = 0.05;
+/// How often a replay in progress gets its next share.
+const REPLAY_STEP: Duration = Duration::from_millis(5);
+/// Largest UDP datagram read.
+const MAX_DATAGRAM: usize = 2_000;
+/// Video packets str0m keeps for resending to one viewer: about a second of the strongest layer,
+/// within these bounds (two seconds at 6 Mbit/s; a second at about 180 Mbit/s).
+const MIN_SEND_BUFFER_PACKETS: usize = 2_000;
+const MAX_SEND_BUFFER_PACKETS: usize = 20_000;
+/// Typical size of one RTP video packet, for sizing buffers.
+const PACKET_BYTES: usize = 1_150;
+/// What the relay asks the system for each way of its UDP socket: two thirds of a second at
+/// 200 Mbit/s, room for the keyframes of 8K (В-493, В-494). The system grants at most
+/// `net.core.rmem_max` and `net.core.wmem_max`.
+pub const WANTED_SOCKET_BUFFER: usize = 16 * 1024 * 1024;
+/// Frame rates people know: a measured 59 or 143 is shown as 60 or 144.
+const COMMON_FPS: [u32; 15] = [
+    24, 25, 30, 48, 50, 60, 72, 90, 100, 120, 144, 165, 180, 200, 240,
+];
+
+/// Network settings of the relay.
+#[derive(Debug, Clone)]
+pub struct RelayConfig {
+    /// Local UDP address to bind.
+    pub bind: SocketAddr,
+    /// Address that viewers and OBS can reach.
+    pub announce: SocketAddr,
+    /// Address for devices in the local network, which often cannot reach the public one.
+    pub announce_local: Option<SocketAddr>,
+    /// New viewers are refused above this number.
+    pub max_viewers: usize,
+}
+
+/// Why a session could not start.
+#[derive(Debug, Error)]
+pub enum RelayError {
+    /// The SDP text is invalid.
+    #[error("invalid SDP offer")]
+    BadOffer,
+    /// The negotiation failed.
+    #[error("the offer could not be accepted")]
+    Negotiation,
+    /// The relay reached its viewer limit.
+    #[error("the viewer limit has been reached")]
+    Full,
+    /// The relay thread is gone.
+    #[error("the media relay is not running")]
+    Stopped,
+    /// The UDP socket could not be opened.
+    #[error("could not open the media port: {0}")]
+    Socket(#[from] std::io::Error),
+}
+
+/// Which simulcast layer a viewer wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QualityChoice {
+    /// The strongest layer.
+    High,
+    /// The middle layer.
+    Medium,
+    /// The lightest layer.
+    Low,
+    /// Sound only: no video is sent, which saves almost all of the traffic (requirement В-349).
+    Audio,
+    /// The layer of this picture height, or the strongest one below it (one of
+    /// 1080p, 720p, 480p, 360p, 144p, each on its own).
+    Height(u32),
+}
+
+/// One quality layer currently received from OBS or made by the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerStatus {
+    /// RTP stream id, empty without simulcast.
+    pub rid: String,
+    /// Measured bitrate.
+    pub kbps: u32,
+    /// Picture width, 0 while unknown (only H.264 tells it).
+    #[serde(default)]
+    pub width: u32,
+    /// Picture height, 0 while unknown.
+    #[serde(default)]
+    pub height: u32,
+    /// Measured frames per second, 0 while unknown (В-493, В-494).
+    #[serde(default)]
+    pub fps: u32,
+    /// Codec as browsers name it after `video/`: `h264`, `h265`, `vp8`, `vp9`, `av1`; empty
+    /// while unknown (В-498…В-500).
+    #[serde(default)]
+    pub codec: String,
+    /// The H.264 profile (`baseline`, `main`, `high`), which not every browser plays; empty for
+    /// other codecs.
+    #[serde(default)]
+    pub profile: String,
+}
+
+/// A codec's name as browsers write it after `video/`.
+fn codec_name(codec: Codec) -> &'static str {
+    match codec {
+        Codec::H264 => "h264",
+        Codec::H265 => "h265",
+        Codec::H266 => "h266",
+        Codec::Vp8 => "vp8",
+        Codec::Vp9 => "vp9",
+        Codec::Av1 => "av1",
+        _ => "",
+    }
+}
+
+/// The H.264 profile named by `profile-level-id` (RFC 6184): its first byte is the profile.
+fn h264_profile(params: &PayloadParams) -> &'static str {
+    match params
+        .spec()
+        .format
+        .profile_level_id
+        .map(|id| (id >> 16) & 0xff)
+    {
+        Some(0x42) => "baseline",
+        Some(0x4d) => "main",
+        Some(0x58) => "extended",
+        Some(0x64) => "high",
+        _ => "",
+    }
+}
+
+/// Usable sizes of the media socket's buffers the system granted, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocketBuffers {
+    /// Room for packets arriving from OBS and viewers.
+    pub receive: usize,
+    /// Room for packets on their way to viewers.
+    pub send: usize,
+}
+
+impl SocketBuffers {
+    /// Asks the system for [`WANTED_SOCKET_BUFFER`] each way and reads back what it granted.
+    fn apply(socket: &UdpSocket) -> Self {
+        use rustix::net::sockopt;
+        // The system silently caps the request at its limit; Linux reports twice the granted
+        // size, the second half being its own bookkeeping.
+        let _ = sockopt::set_socket_recv_buffer_size(socket, WANTED_SOCKET_BUFFER);
+        let _ = sockopt::set_socket_send_buffer_size(socket, WANTED_SOCKET_BUFFER);
+        Self {
+            receive: sockopt::socket_recv_buffer_size(socket).unwrap_or(0) / 2,
+            send: sockopt::socket_send_buffer_size(socket).unwrap_or(0) / 2,
+        }
+    }
+
+    /// Whether a broadcast at this bitrate fits: the receive buffer holds a quarter of a second
+    /// of it, about one large keyframe arriving at once.
+    #[must_use]
+    pub fn fit(&self, kbps: u32) -> bool {
+        self.receive >= needed_buffer(kbps)
+    }
+}
+
+/// Receive buffer a broadcast at this bitrate needs, in bytes.
+#[must_use]
+pub fn needed_buffer(kbps: u32) -> usize {
+    kbps as usize * 1000 / 8 / 4
+}
+
+/// A measured frame rate, shown as the familiar one when it is within 4 % of it.
+fn familiar_fps(measured: u32) -> u32 {
+    COMMON_FPS
+        .iter()
+        .copied()
+        .find(|common| measured.abs_diff(*common) * 25 <= *common)
+        .unwrap_or(measured)
+}
+
+/// Video packets to keep for resending to a viewer of a broadcast whose strongest layer has
+/// this bitrate.
+fn send_buffer_packets(strongest_kbps: u32) -> usize {
+    (strongest_kbps as usize * 1000 / 8 / PACKET_BYTES)
+        .clamp(MIN_SEND_BUFFER_PACKETS, MAX_SEND_BUFFER_PACKETS)
+}
+
+/// Public state of the relay.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayStatus {
+    /// OBS is connected and sending.
+    pub live: bool,
+    /// When the current broadcast started, Unix milliseconds.
+    pub live_since_ms: Option<u64>,
+    /// Connected viewers.
+    pub viewers: usize,
+    /// Quality layers, strongest first.
+    pub layers: Vec<LayerStatus>,
+    /// Measured bitrate of the sound, the same for every quality.
+    #[serde(default)]
+    pub audio_kbps: u32,
+}
+
+/// A started WebRTC session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartedSession {
+    /// Identifier used to end the session.
+    pub id: u64,
+    /// SDP answer for the client.
+    pub answer: String,
+}
+
+enum Command {
+    Start {
+        role: Role,
+        offer: String,
+        /// The layer a viewer starts with, so the first pictures are already the right size.
+        quality: QualityChoice,
+        reply: oneshot::Sender<Result<StartedSession, RelayError>>,
+    },
+    Close {
+        id: u64,
+    },
+    SetQuality {
+        id: u64,
+        quality: QualityChoice,
+    },
+    /// Starts or stops feeding the server's transcoder (requirement В-482).
+    Transcode(Option<TranscodeLink>),
+    /// Replaces the forwarders to Twitch and YouTube (requirement В-483).
+    Restream(Vec<RestreamLink>),
+    /// Connects or disconnects the recorder (requirement В-708).
+    Record(Option<RestreamLink>),
+    /// Connects or disconnects the clip buffer (requirements В-119, В-122).
+    Buffer(Option<RestreamLink>),
+    /// Announces another IP address, on the same port, to new sessions (requirement В-738).
+    Announce(IpAddr),
+}
+
+/// Handle to the relay thread.
+#[derive(Clone)]
+pub struct MediaRelay {
+    commands: Sender<Command>,
+    status: watch::Receiver<RelayStatus>,
+    buffers: SocketBuffers,
+}
+
+impl MediaRelay {
+    /// Binds the UDP port and starts the relay thread.
+    ///
+    /// # Errors
+    /// Returns [`RelayError::Socket`] when the port cannot be opened.
+    pub fn start(config: RelayConfig) -> Result<Self, RelayError> {
+        // Installing twice is harmless: only the first provider is kept.
+        str0m::crypto::from_feature_flags().install_process_default();
+        let socket = UdpSocket::bind(config.bind)?;
+        let buffers = SocketBuffers::apply(&socket);
+        if buffers.receive < WANTED_SOCKET_BUFFER {
+            tracing::info!(
+                granted = buffers.receive,
+                wanted = WANTED_SOCKET_BUFFER,
+                "the system limits the media socket buffer (net.core.rmem_max); broadcasts above \
+                 about {} Mbit/s may lose packets",
+                buffers.receive * 8 * 4 / 1_000_000
+            );
+        }
+        let (commands, inbox) = mpsc::channel();
+        let (status_tx, status) = watch::channel(RelayStatus::default());
+        thread::Builder::new()
+            .name("media-relay".into())
+            .spawn(move || Relay::new(socket, config, inbox, status_tx).run())?;
+        Ok(Self {
+            commands,
+            status,
+            buffers,
+        })
+    }
+
+    /// The media socket's buffer sizes the system granted.
+    #[must_use]
+    pub fn socket_buffers(&self) -> SocketBuffers {
+        self.buffers
+    }
+
+    async fn start_session(
+        &self,
+        role: Role,
+        offer: String,
+        quality: QualityChoice,
+    ) -> Result<StartedSession, RelayError> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::Start {
+                role,
+                offer,
+                quality,
+                reply,
+            })
+            .map_err(|_| RelayError::Stopped)?;
+        answer.await.map_err(|_| RelayError::Stopped)?
+    }
+
+    /// Accepts the broadcaster's WHIP offer, replacing any previous broadcaster.
+    ///
+    /// # Errors
+    /// Returns [`RelayError`] when the offer is unusable.
+    pub async fn publish(&self, offer: String) -> Result<StartedSession, RelayError> {
+        self.start_session(Role::Publisher, offer, QualityChoice::High)
+            .await
+    }
+
+    /// Accepts a viewer's WHEP offer; the viewer starts with `quality`, so a small screen never
+    /// receives the strongest layer first (В-490…В-492).
+    ///
+    /// # Errors
+    /// Returns [`RelayError`] when the offer is unusable or the relay is full.
+    pub async fn watch(
+        &self,
+        offer: String,
+        quality: QualityChoice,
+    ) -> Result<StartedSession, RelayError> {
+        self.start_session(Role::Viewer, offer, quality).await
+    }
+
+    /// Ends a session.
+    pub fn close(&self, id: u64) {
+        // A stopped relay has no sessions left to close.
+        let _ = self.commands.send(Command::Close { id });
+    }
+
+    /// Changes the layer a viewer receives.
+    pub fn set_quality(&self, id: u64, quality: QualityChoice) {
+        // A stopped relay has no viewers left to update.
+        let _ = self.commands.send(Command::SetQuality { id, quality });
+    }
+
+    /// Connects the server's transcoder, which makes lighter layers from the broadcast, or
+    /// disconnects it with `None`.
+    pub fn set_transcoder(&self, link: Option<TranscodeLink>) {
+        // A stopped relay has nothing to feed.
+        let _ = self.commands.send(Command::Transcode(link));
+    }
+
+    /// Connects the forwarders to other platforms; an empty list stops forwarding. Dropping the
+    /// old links lets their forwarders end the platforms' broadcasts.
+    pub fn set_restreams(&self, links: Vec<RestreamLink>) {
+        // A stopped relay has nothing to forward.
+        let _ = self.commands.send(Command::Restream(links));
+    }
+
+    /// Connects the recorder, which has a slot of its own so changing the forwarders never stops
+    /// a recording; `None` disconnects it and ends the recording.
+    pub fn set_recorder(&self, link: Option<RestreamLink>) {
+        // A stopped relay has nothing to record.
+        let _ = self.commands.send(Command::Record(link));
+    }
+
+    /// Connects the clip buffer, in a slot of its own like the recorder's; `None` disconnects it.
+    pub fn set_clip_buffer(&self, link: Option<RestreamLink>) {
+        let _ = self.commands.send(Command::Buffer(link));
+    }
+
+    /// Announces `ip`, on the same port, to viewers and OBS that connect from now on, such as after
+    /// the internet provider changed the home address (requirement В-738); no restart is needed.
+    /// Sessions already running keep the address they were given.
+    pub fn set_announce_ip(&self, ip: IpAddr) {
+        let _ = self.commands.send(Command::Announce(ip));
+    }
+
+    /// Subscribes to status changes.
+    #[must_use]
+    pub fn status(&self) -> watch::Receiver<RelayStatus> {
+        self.status.clone()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Publisher,
+    Viewer,
+}
+
+/// A media frame on its way from the publisher to viewers.
+#[derive(Clone)]
+struct Frame {
+    kind: MediaKind,
+    rid: Option<Rid>,
+    params: PayloadParams,
+    time: MediaTime,
+    network_time: Instant,
+    data: Arc<[u8]>,
+    keyframe: bool,
+    /// OBS's last sender report for this stream: wall clock and RTP time of that moment.
+    sender: Option<(SystemTime, MediaTime)>,
+}
+
+enum Action {
+    Frame(Frame),
+    NeedKeyframe(Option<Rid>),
+    ViewerConnected(u64),
+}
+
+struct Session {
+    id: u64,
+    role: Role,
+    rtc: Rtc,
+    /// The address this session was given; packets for it keep arriving there after the relay
+    /// announces another one to new sessions.
+    announce: SocketAddr,
+    created: Instant,
+    connected: bool,
+    video_mid: Option<Mid>,
+    audio_mid: Option<Mid>,
+    quality: QualityChoice,
+    /// Layer the viewer currently decodes; outer `None` means nothing was sent yet.
+    current_layer: Option<Option<Rid>>,
+    /// Frames waiting after a replay, oldest first, each with the layer the viewer wanted for
+    /// it: the replay is paced, so a large cache never leaves in one burst (В-493, В-494).
+    backlog: VecDeque<(Frame, Option<Rid>)>,
+    /// Bytes the backlog may send now; negative after a large frame.
+    budget: f64,
+    /// Pace of the backlog in bytes per second.
+    pace: f64,
+    /// When the backlog last got its share.
+    paced_at: Instant,
+    /// What this viewer's browser agreed to play: each layer's codec (and server-made or not)
+    /// with the answer, so nobody gets a layer that stays black (В-500).
+    playable: Vec<(CodecSpec, bool, bool)>,
+}
+
+impl Session {
+    fn new(id: u64, role: Role, rtc: Rtc, announce: SocketAddr) -> Self {
+        Self {
+            id,
+            role,
+            rtc,
+            announce,
+            created: Instant::now(),
+            connected: false,
+            video_mid: None,
+            audio_mid: None,
+            quality: QualityChoice::High,
+            current_layer: None,
+            backlog: VecDeque::new(),
+            budget: 0.0,
+            pace: MIN_REPLAY_BYTES_PER_SECOND,
+            paced_at: Instant::now(),
+            playable: Vec::new(),
+        }
+    }
+
+    /// Whether this viewer's browser plays pictures of a layer with these parameters. Before the
+    /// video is negotiated nothing is ruled out.
+    fn plays(&mut self, params: PayloadParams, server_layer: bool) -> bool {
+        let spec = params.spec();
+        if let Some(&(_, _, known)) = self
+            .playable
+            .iter()
+            .find(|(known, server, _)| *known == spec && *server == server_layer)
+        {
+            return known;
+        }
+        let Some(mid) = self.video_mid else {
+            return true;
+        };
+        let Some(writer) = self.rtc.writer(mid) else {
+            return true;
+        };
+        // A server-made layer is plain Baseline H.264, sent with the viewer's own Baseline type.
+        let plays = if server_layer {
+            baseline_pt(writer.payload_params()).is_some()
+        } else {
+            negotiated_pt(writer.payload_params(), params).is_some()
+        };
+        self.playable.push((spec, server_layer, plays));
+        plays
+    }
+
+    /// The layers this viewer can play, strongest first.
+    fn playable_layers(
+        &mut self,
+        ranked: &[(Option<Rid>, u32)],
+        params: &[(Option<Rid>, PayloadParams)],
+    ) -> Vec<(Option<Rid>, u32)> {
+        ranked
+            .iter()
+            .filter(|(rid, _)| {
+                params
+                    .iter()
+                    .find(|(layer, _)| layer == rid)
+                    .is_none_or(|(layer, params)| self.plays(*params, is_server_layer(*layer)))
+            })
+            .copied()
+            .collect()
+    }
+
+    /// Queues the kept frames of a layer for a new viewer, to be sent at `pace` bytes per second.
+    fn start_replay(&mut self, cache: &[Frame], layer: Option<Rid>, pace: f64) {
+        self.backlog
+            .extend(cache.iter().map(|frame| (frame.clone(), layer)));
+        self.pace = pace;
+        self.paced_at = Instant::now();
+        self.budget = pace * MAX_REPLAY_BURST_SECONDS;
+    }
+
+    /// Sends the backlog's share for the time passed. Returns whether something was sent and
+    /// whether frames are still waiting.
+    fn drain(&mut self, now: Instant) -> (bool, bool) {
+        if self.backlog.is_empty() {
+            return (false, false);
+        }
+        let elapsed = now.saturating_duration_since(self.paced_at).as_secs_f64();
+        self.paced_at = now;
+        self.budget = (self.budget + elapsed * self.pace).min(self.pace * MAX_REPLAY_BURST_SECONDS);
+        let mut sent = false;
+        while self.budget > 0.0 {
+            let Some((frame, layer)) = self.backlog.pop_front() else {
+                break;
+            };
+            #[expect(clippy::cast_precision_loss, reason = "frame sizes are far below 2^52")]
+            let size = frame.data.len() as f64;
+            self.budget -= size;
+            self.send(&frame, layer);
+            sent = true;
+        }
+        (sent, !self.backlog.is_empty())
+    }
+
+    fn on_event(&mut self, event: Event, actions: &mut VecDeque<Action>) {
+        match event {
+            Event::Connected => {
+                self.connected = true;
+                if self.role == Role::Viewer {
+                    actions.push_back(Action::ViewerConnected(self.id));
+                }
+            }
+            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+                self.rtc.disconnect()
+            }
+            Event::MediaAdded(added) => self.on_media_added(added.mid, added.kind, added.direction),
+            Event::MediaData(data) if self.role == Role::Publisher => {
+                let kind = if Some(data.mid) == self.video_mid {
+                    MediaKind::Video
+                } else {
+                    MediaKind::Audio
+                };
+                if !data.contiguous && kind == MediaKind::Video {
+                    actions.push_back(Action::NeedKeyframe(data.rid));
+                }
+                actions.push_back(Action::Frame(Frame {
+                    kind,
+                    rid: data.rid,
+                    params: data.params,
+                    time: data.time,
+                    network_time: data.network_time,
+                    keyframe: data.is_keyframe(),
+                    data: data.data,
+                    sender: data
+                        .last_sender_info
+                        .map(|info| (info.ntp_time, info.rtp_time)),
+                }));
+            }
+            Event::KeyframeRequest(_) if self.role == Role::Viewer => {
+                actions.push_back(Action::NeedKeyframe(self.current_layer.flatten()));
+            }
+            _ => {}
+        }
+    }
+
+    fn on_media_added(&mut self, mid: Mid, kind: MediaKind, direction: Direction) {
+        let usable = match self.role {
+            Role::Publisher => direction.is_receiving(),
+            Role::Viewer => direction.is_sending(),
+        };
+        if usable {
+            match kind {
+                MediaKind::Video => self.video_mid = Some(mid),
+                MediaKind::Audio => self.audio_mid = Some(mid),
+            }
+        }
+    }
+
+    fn write(&mut self, mid: Mid, frame: &Frame) {
+        let Some(writer) = self.rtc.writer(mid) else {
+            return;
+        };
+        // The server's layers are plain Baseline H.264, which every viewer with H.264 can play,
+        // also one whose browser cannot take the original's profile (Firefox takes Baseline only).
+        let pt = if is_server_layer(frame.rid) {
+            baseline_pt(writer.payload_params())
+        } else {
+            negotiated_pt(writer.payload_params(), frame.params)
+        };
+        let Some(pt) = pt else {
+            return;
+        };
+        if writer
+            .write(pt, frame.network_time, frame.time, Arc::clone(&frame.data))
+            .is_err()
+        {
+            self.rtc.disconnect();
+        }
+    }
+
+    /// Sends a live frame, or queues it behind a replay still in progress to keep the order.
+    fn forward(&mut self, frame: &Frame, wanted_layer: Option<Rid>) {
+        if !self.connected {
+            return;
+        }
+        if !self.backlog.is_empty() {
+            self.backlog.push_back((frame.clone(), wanted_layer));
+            return;
+        }
+        self.send(frame, wanted_layer);
+    }
+
+    fn send(&mut self, frame: &Frame, wanted_layer: Option<Rid>) {
+        match frame.kind {
+            MediaKind::Audio => {
+                if let Some(mid) = self.audio_mid {
+                    self.write(mid, frame);
+                }
+            }
+            MediaKind::Video => {
+                let Some(mid) = self.video_mid else { return };
+                // Layers can only be switched on a keyframe, or the picture breaks.
+                if frame.rid == wanted_layer && frame.keyframe {
+                    self.current_layer = Some(frame.rid);
+                }
+                if self.current_layer == Some(frame.rid) {
+                    self.write(mid, frame);
+                }
+            }
+        }
+    }
+}
+
+fn drive(session: &mut Session, socket: &UdpSocket, actions: &mut VecDeque<Action>) -> Instant {
+    loop {
+        if !session.rtc.is_alive() {
+            return Instant::now();
+        }
+        match session.rtc.poll_output() {
+            Ok(Output::Timeout(at)) => return at,
+            Ok(Output::Transmit(packet)) => {
+                // UDP loss is normal; WebRTC recovers from it.
+                let _ = socket.send_to(&packet.contents, packet.destination);
+            }
+            Ok(Output::Event(event)) => session.on_event(event, actions),
+            Err(error) => {
+                tracing::debug!(%error, session = session.id, "ending WebRTC session");
+                session.rtc.disconnect();
+            }
+        }
+    }
+}
+
+/// Frames since the last keyframe of one layer, for instant start.
+#[derive(Default)]
+struct LayerState {
+    cache: Vec<Frame>,
+    cached_bytes: usize,
+    window_bytes: usize,
+    kbps: u32,
+    /// Frames in the current second, and the measured rate (В-493, В-494).
+    window_frames: u32,
+    fps: u32,
+    last_keyframe_request: Option<Instant>,
+    /// Picture size from the last H.264 keyframe's parameter set.
+    size: Option<(u32, u32)>,
+    /// The layer's codec as negotiated with OBS; the original's for server-made layers.
+    params: Option<PayloadParams>,
+    /// The last sender report of this layer, for the forwarders' clocks.
+    sender: Option<(SystemTime, MediaTime)>,
+    /// When the layer's last picture came.
+    last_frame: Option<Instant>,
+}
+
+impl LayerState {
+    fn remember(&mut self, frame: &Frame) {
+        self.last_frame = Some(frame.network_time);
+        if frame.sender.is_some() {
+            self.sender = frame.sender;
+        }
+        self.window_bytes += frame.data.len();
+        self.window_frames += 1;
+        self.params = Some(frame.params);
+        if frame.keyframe {
+            self.cache.clear();
+            self.cached_bytes = 0;
+            if frame.params.spec().codec == Codec::H264
+                && let Some(size) = crate::h264::picture_size(&frame.data)
+            {
+                self.size = Some(size);
+            }
+        }
+        if !frame.keyframe && self.cache.is_empty() {
+            return;
+        }
+        if self.cached_bytes + frame.data.len() <= MAX_CACHED_BYTES {
+            self.cached_bytes += frame.data.len();
+            self.cache.push(frame.clone());
+        } else {
+            // A cut stretch would break the picture; a new viewer asks for a keyframe instead.
+            self.cache.clear();
+            self.cached_bytes = 0;
+        }
+    }
+}
+
+struct Relay {
+    socket: UdpSocket,
+    config: RelayConfig,
+    inbox: Receiver<Command>,
+    status: watch::Sender<RelayStatus>,
+    sessions: Vec<Session>,
+    routes: HashMap<SocketAddr, u64>,
+    layers: HashMap<Option<Rid>, LayerState>,
+    actions: VecDeque<Action>,
+    next_id: u64,
+    live_since_ms: Option<u64>,
+    last_stats: Instant,
+    next_deadline: Instant,
+    /// The server's transcoder, when it makes the lighter layers.
+    transcode: Option<TranscodeLink>,
+    /// Counts the original's pictures offered to the transcoder, so it notices skipped ones.
+    tap_seq: u64,
+    /// Payload of the original video, which the made layers reuse: viewers agreed on it.
+    original_params: Option<PayloadParams>,
+    /// Sound bytes since the last bitrate measurement, and the last measurement.
+    audio_window_bytes: usize,
+    audio_kbps: u32,
+    /// Forwarders to other platforms (requirement В-483).
+    restreams: Vec<RestreamLink>,
+    /// The recorder's link, fed like a forwarder of the strongest layer.
+    recorder: Option<RestreamLink>,
+    /// The clip buffer's link, fed the same way.
+    buffer: Option<RestreamLink>,
+    /// Something was forwarded in the current broadcast, so its end must be told.
+    restreaming: bool,
+}
+
+/// The viewer's own payload type for pictures with these parameters, among the types its browser
+/// agreed to. str0m's `match_params` also looks at types the browser never offered: Firefox then
+/// got High-profile H.264 it cannot decode and stayed black (found 21.11.2026). For H.264 the
+/// profile and packetization mode must be the same; other codecs match by name and clock.
+fn negotiated_pt<'a>(
+    negotiated: impl Iterator<Item = &'a PayloadParams>,
+    wanted: PayloadParams,
+) -> Option<str0m::media::Pt> {
+    let want = wanted.spec();
+    let profile = |spec: &CodecSpec| spec.format.profile_level_id.map(|id| (id >> 16) & 0xff);
+    negotiated
+        .filter(|params| {
+            let spec = params.spec();
+            spec.codec == want.codec
+                && spec.clock_rate == want.clock_rate
+                && (want.codec != Codec::H264
+                    || (profile(&spec) == profile(&want)
+                        && spec.format.packetization_mode.unwrap_or(0)
+                            == want.format.packetization_mode.unwrap_or(0)))
+        })
+        .map(PayloadParams::pt)
+        .next()
+}
+
+/// The viewer's H.264 payload for whole pictures (packetization mode 1), Baseline preferred.
+fn baseline_pt<'a>(params: impl Iterator<Item = &'a PayloadParams>) -> Option<str0m::media::Pt> {
+    let h264: Vec<&PayloadParams> = params
+        .filter(|params| {
+            let spec = params.spec();
+            spec.codec == Codec::H264 && spec.format.packetization_mode == Some(1)
+        })
+        .collect();
+    let baseline = |params: &PayloadParams| {
+        params
+            .spec()
+            .format
+            .profile_level_id
+            .is_some_and(|id| (id >> 16) & 0xff == 0x42)
+    };
+    h264.iter()
+        .copied()
+        .find(|params| baseline(params))
+        .or_else(|| h264.first().copied())
+        .map(PayloadParams::pt)
+}
+
+/// True for a layer the server made rather than OBS.
+fn is_server_layer(rid: Option<Rid>) -> bool {
+    rid.is_some_and(|rid| SERVER_RIDS.iter().any(|server| Rid::from(*server) == rid))
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+impl Relay {
+    fn new(
+        socket: UdpSocket,
+        config: RelayConfig,
+        inbox: Receiver<Command>,
+        status: watch::Sender<RelayStatus>,
+    ) -> Self {
+        Self {
+            socket,
+            config,
+            inbox,
+            status,
+            sessions: Vec::new(),
+            routes: HashMap::new(),
+            layers: HashMap::new(),
+            actions: VecDeque::new(),
+            next_id: 1,
+            live_since_ms: None,
+            last_stats: Instant::now(),
+            next_deadline: Instant::now(),
+            transcode: None,
+            tap_seq: 0,
+            original_params: None,
+            audio_window_bytes: 0,
+            audio_kbps: 0,
+            restreams: Vec::new(),
+            recorder: None,
+            buffer: None,
+            restreaming: false,
+        }
+    }
+
+    fn run(mut self) {
+        let mut buffer = vec![0_u8; MAX_DATAGRAM];
+        loop {
+            if !self.handle_commands() {
+                return;
+            }
+            let now = Instant::now();
+            if now >= self.next_deadline {
+                self.tick(now);
+            }
+            self.collect_made();
+            self.flush_actions();
+            self.pace_replays();
+            self.housekeeping();
+            let wait = self
+                .next_deadline
+                .saturating_duration_since(Instant::now())
+                .clamp(Duration::from_millis(1), MAX_IDLE);
+            if self.socket.set_read_timeout(Some(wait)).is_err() {
+                return;
+            }
+            match self.socket.recv_from(&mut buffer) {
+                Ok((length, source)) => self.on_datagram(&buffer[..length], source),
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(error) => tracing::warn!(%error, "media socket read failed"),
+            }
+        }
+    }
+
+    fn handle_commands(&mut self) -> bool {
+        loop {
+            match self.inbox.try_recv() {
+                Ok(Command::Start {
+                    role,
+                    offer,
+                    quality,
+                    reply,
+                }) => {
+                    // The caller may have gone away; the session then times out by itself.
+                    let _ = reply.send(self.start_session(role, &offer, quality));
+                }
+                Ok(Command::Close { id }) => {
+                    if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
+                        session.rtc.disconnect();
+                    }
+                }
+                Ok(Command::SetQuality { id, quality }) => {
+                    if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
+                        session.quality = quality;
+                    }
+                }
+                Ok(Command::Transcode(link)) => {
+                    self.transcode = link;
+                    self.layers.retain(|rid, _| !is_server_layer(*rid));
+                }
+                Ok(Command::Restream(links)) => self.restreams = links,
+                Ok(Command::Record(link)) => self.recorder = link,
+                Ok(Command::Buffer(link)) => self.buffer = link,
+                Ok(Command::Announce(ip)) => {
+                    let address = SocketAddr::new(ip, self.config.announce.port());
+                    if address != self.config.announce {
+                        tracing::info!(%address, "new sessions get another media address");
+                        self.config.announce = address;
+                    }
+                }
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+    }
+
+    fn start_session(
+        &mut self,
+        role: Role,
+        offer: &str,
+        quality: QualityChoice,
+    ) -> Result<StartedSession, RelayError> {
+        if role == Role::Viewer {
+            let viewers = self
+                .sessions
+                .iter()
+                .filter(|s| s.role == Role::Viewer)
+                .count();
+            if viewers >= self.config.max_viewers {
+                return Err(RelayError::Full);
+            }
+        }
+        let offer = SdpOffer::from_sdp_string(offer).map_err(|_| RelayError::BadOffer)?;
+        let strongest_kbps = self
+            .layers
+            .values()
+            .map(|state| state.kbps)
+            .max()
+            .unwrap_or(0);
+        let mut rtc = Rtc::builder()
+            .set_ice_lite(true)
+            .clear_codecs()
+            .enable_h264(true)
+            .enable_h265(true)
+            .enable_vp9(true)
+            .enable_vp8(true)
+            .enable_av1(true)
+            .enable_opus(true, false)
+            .set_send_buffer_video(send_buffer_packets(strongest_kbps))
+            .build(Instant::now());
+        let candidate =
+            Candidate::host(self.config.announce, "udp").map_err(|_| RelayError::Negotiation)?;
+        rtc.add_local_candidate(candidate);
+        if let Some(local) = self.config.announce_local {
+            let candidate = Candidate::host(local, "udp").map_err(|_| RelayError::Negotiation)?;
+            rtc.add_local_candidate(candidate);
+        }
+        let answer = rtc
+            .sdp_api()
+            .accept_offer(offer)
+            .map_err(|_| RelayError::Negotiation)?;
+        if role == Role::Publisher {
+            for session in self
+                .sessions
+                .iter_mut()
+                .filter(|s| s.role == Role::Publisher)
+            {
+                session.rtc.disconnect();
+            }
+            self.layers.clear();
+            // A new broadcaster starts clocks of its own: the forwarders begin anew.
+            self.end_restreams();
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut session = Session::new(id, role, rtc, self.config.announce);
+        session.quality = quality;
+        self.sessions.push(session);
+        self.next_deadline = Instant::now();
+        Ok(StartedSession {
+            id,
+            answer: answer.to_sdp_string(),
+        })
+    }
+
+    fn on_datagram(&mut self, datagram: &[u8], source: SocketAddr) {
+        let Ok(contents) = datagram.try_into() else {
+            return;
+        };
+        let routed = self.routes.get(&source).copied();
+        // A session keeps the address it was given when the relay announces a new one.
+        let announced = routed
+            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
+            .map_or(self.config.announce, |session| session.announce);
+        let destination =
+            local_destination(self.config.announce_local, source).unwrap_or(announced);
+        let input = Input::Receive(
+            Instant::now(),
+            Receive {
+                proto: Protocol::Udp,
+                source,
+                destination,
+                contents,
+            },
+        );
+        let index = routed
+            .and_then(|id| {
+                self.sessions
+                    .iter()
+                    .position(|s| s.id == id && s.rtc.accepts(&input))
+            })
+            .or_else(|| self.sessions.iter().position(|s| s.rtc.accepts(&input)));
+        let Some(index) = index else { return };
+        self.routes.insert(source, self.sessions[index].id);
+        let session = &mut self.sessions[index];
+        if session.rtc.handle_input(input).is_err() {
+            session.rtc.disconnect();
+        }
+        let deadline = drive(session, &self.socket, &mut self.actions);
+        self.next_deadline = self.next_deadline.min(deadline);
+    }
+
+    fn tick(&mut self, now: Instant) {
+        let mut next = now + MAX_IDLE;
+        for session in &mut self.sessions {
+            if session.rtc.is_alive() && session.rtc.handle_input(Input::Timeout(now)).is_err() {
+                session.rtc.disconnect();
+            }
+            next = next.min(drive(session, &self.socket, &mut self.actions));
+        }
+        self.next_deadline = next;
+    }
+
+    /// Each layer's codec parameters, as far as known.
+    fn layer_params(&self) -> Vec<(Option<Rid>, PayloadParams)> {
+        self.layers
+            .iter()
+            .filter_map(|(rid, state)| state.params.map(|params| (*rid, params)))
+            .collect()
+    }
+
+    /// Layers ordered from strongest to weakest: by picture height when every layer tells it,
+    /// otherwise by measured bitrate. Each comes with its height, 0 while unknown.
+    fn ranked_layers(&self) -> Vec<(Option<Rid>, u32)> {
+        let all_sized = self.layers.values().all(|state| state.size.is_some());
+        let mut ranked: Vec<(Option<Rid>, u32, usize)> = self
+            .layers
+            .iter()
+            .map(|(rid, state)| {
+                let height = state.size.map_or(0, |(_, height)| height);
+                (*rid, height, state.kbps as usize + state.window_bytes)
+            })
+            .collect();
+        if all_sized {
+            ranked.sort_by_key(|(_, height, weight)| std::cmp::Reverse((*height, *weight)));
+        } else {
+            ranked.sort_by_key(|(_, _, weight)| std::cmp::Reverse(*weight));
+        }
+        ranked
+            .into_iter()
+            .map(|(rid, height, _)| (rid, height))
+            .collect()
+    }
+
+    fn flush_actions(&mut self) {
+        let mut wrote = false;
+        while let Some(action) = self.actions.pop_front() {
+            match action {
+                Action::Frame(frame) => {
+                    self.deliver(&frame);
+                    wrote = true;
+                }
+                Action::NeedKeyframe(rid) => self.request_keyframe(rid),
+                Action::ViewerConnected(id) => {
+                    self.replay_cache(id);
+                    wrote = true;
+                }
+            }
+        }
+        if wrote {
+            self.next_deadline = Instant::now();
+        }
+    }
+
+    /// Offers a picture of the original to the transcoder. Only a broadcast of one H.264 layer is
+    /// transcoded: OBS that already sends several qualities needs no help.
+    fn tap(&mut self, frame: &Frame) {
+        let Some(link) = &self.transcode else { return };
+        if frame.kind != MediaKind::Video
+            || is_server_layer(frame.rid)
+            || frame.params.spec().codec != Codec::H264
+        {
+            return;
+        }
+        let single = self
+            .layers
+            .keys()
+            .filter(|rid| !is_server_layer(**rid))
+            .all(|rid| *rid == frame.rid);
+        if !single {
+            return;
+        }
+        self.original_params = Some(frame.params);
+        self.tap_seq += 1;
+        // A full queue means FFmpeg is behind; the skipped number tells it to start afresh.
+        let _ = link.tap.try_send(TapFrame {
+            seq: self.tap_seq,
+            data: Arc::clone(&frame.data),
+            time: frame.time,
+            network_time: frame.network_time,
+            keyframe: frame.keyframe,
+        });
+    }
+
+    /// Tells the forwarders that the broadcast is over, once per broadcast.
+    fn end_restreams(&mut self) {
+        if !self.restreaming {
+            return;
+        }
+        self.restreaming = false;
+        for link in self
+            .restreams
+            .iter_mut()
+            .chain(&mut self.recorder)
+            .chain(&mut self.buffer)
+        {
+            link.locked = None;
+            let _ = link.frames.try_send(RestreamFrame::End);
+        }
+    }
+
+    /// Offers a frame to the forwarders: the sound, and the pictures of each forwarder's quality.
+    /// A forwarder stays on the layer it started with until the broadcast ends.
+    fn restream(&mut self, frame: &Frame, ranked: &[(Option<Rid>, u32)]) {
+        if self.restreams.is_empty() && self.recorder.is_none() && self.buffer.is_none() {
+            return;
+        }
+        let spec = frame.params.spec();
+        for link in self
+            .restreams
+            .iter_mut()
+            .chain(&mut self.recorder)
+            .chain(&mut self.buffer)
+        {
+            if frame.kind == MediaKind::Video {
+                match link.locked {
+                    Some(rid) if rid != frame.rid => continue,
+                    Some(_) => {}
+                    None => {
+                        // Before the start the forwarder sees the layer it would choose, which
+                        // ties its clocks; the first keyframe fixes the layer.
+                        if layer_for(link.quality, ranked) != Some(frame.rid) {
+                            continue;
+                        }
+                        if frame.keyframe {
+                            link.locked = Some(frame.rid);
+                        }
+                    }
+                }
+            }
+            link.seq += 1;
+            let source = SourceFrame {
+                seq: link.seq,
+                data: Arc::clone(&frame.data),
+                time: frame.time,
+                network_time: frame.network_time,
+                keyframe: frame.keyframe,
+                sender: frame.sender,
+                codec: codec_name(spec.codec),
+                channels: spec.channels.unwrap_or(2),
+            };
+            let message = if frame.kind == MediaKind::Video {
+                RestreamFrame::Video(source)
+            } else {
+                RestreamFrame::Audio(source)
+            };
+            // A full queue means the upload is behind; the skipped number tells the forwarder.
+            let _ = link.frames.try_send(message);
+        }
+        self.restreaming = true;
+    }
+
+    /// Hands the transcoder's pictures to viewers as layers of their own.
+    fn collect_made(&mut self) {
+        let Some(link) = &self.transcode else { return };
+        let Some(params) = self.original_params else {
+            // Nothing was transcoded yet; old pictures from an earlier broadcast are dropped.
+            while link.made.try_recv().is_ok() {}
+            return;
+        };
+        while let Ok(made) = link.made.try_recv() {
+            let Some(rid) = SERVER_RIDS.get(made.layer) else {
+                continue;
+            };
+            self.actions.push_back(Action::Frame(Frame {
+                kind: MediaKind::Video,
+                rid: Some(Rid::from(*rid)),
+                params,
+                time: made.time,
+                network_time: made.network_time,
+                data: made.data,
+                keyframe: made.keyframe,
+                // Made pictures keep the original's timestamps, which its reports describe.
+                sender: self
+                    .layers
+                    .iter()
+                    .find(|(rid, _)| !is_server_layer(**rid))
+                    .and_then(|(_, state)| state.sender),
+            }));
+        }
+    }
+
+    fn deliver(&mut self, frame: &Frame) {
+        if frame.kind == MediaKind::Video {
+            self.layers.entry(frame.rid).or_default().remember(frame);
+        } else {
+            self.audio_window_bytes += frame.data.len();
+        }
+        self.tap(frame);
+        let ranked = self.ranked_layers();
+        self.restream(frame, &ranked);
+        let params = self.layer_params();
+        for viewer in self.sessions.iter_mut().filter(|s| s.role == Role::Viewer) {
+            if frame.kind == MediaKind::Audio {
+                viewer.forward(frame, frame.rid);
+                continue;
+            }
+            // A listener gets the sound alone.
+            if viewer.quality == QualityChoice::Audio {
+                continue;
+            }
+            let mine = viewer.playable_layers(&ranked, &params);
+            // Nothing this browser plays: it gets the sound, and the page explains why.
+            let Some(wanted) = layer_for(viewer.quality, &mine) else {
+                continue;
+            };
+            viewer.forward(frame, wanted);
+        }
+    }
+
+    fn replay_cache(&mut self, id: u64) {
+        let ranked = self.ranked_layers();
+        let params = self.layer_params();
+        let Some(viewer) = self.sessions.iter_mut().find(|s| s.id == id) else {
+            return;
+        };
+        if viewer.quality == QualityChoice::Audio {
+            return;
+        }
+        let mine = viewer.playable_layers(&ranked, &params);
+        let Some(layer) = layer_for(viewer.quality, &mine) else {
+            return;
+        };
+        let Some(state) = self.layers.get(&layer) else {
+            return;
+        };
+        if state.cache.is_empty() {
+            // Nothing kept (a 4K or 8K stretch too long to keep): the next keyframe starts it.
+            self.request_keyframe(layer);
+            return;
+        }
+        let realtime = f64::from(state.kbps) * 1000.0 / 8.0;
+        viewer.start_replay(
+            &state.cache,
+            layer,
+            (realtime * REPLAY_SPEED).max(MIN_REPLAY_BYTES_PER_SECOND),
+        );
+        self.next_deadline = Instant::now();
+    }
+
+    /// Gives every replay in progress its share and keeps the loop awake while one lasts.
+    fn pace_replays(&mut self) {
+        let now = Instant::now();
+        let mut waiting = false;
+        let mut sent = false;
+        for session in &mut self.sessions {
+            let (did_send, still) = session.drain(now);
+            sent |= did_send;
+            waiting |= still;
+        }
+        if sent {
+            self.next_deadline = now;
+        } else if waiting {
+            self.next_deadline = self.next_deadline.min(now + REPLAY_STEP);
+        }
+    }
+
+    fn request_keyframe(&mut self, rid: Option<Rid>) {
+        // The server's layers get a keyframe every second anyway; OBS does not know them.
+        if is_server_layer(rid) {
+            return;
+        }
+        let state = self.layers.entry(rid).or_default();
+        let now = Instant::now();
+        if state
+            .last_keyframe_request
+            .is_some_and(|at| now - at < KEYFRAME_REQUEST_GAP)
+        {
+            return;
+        }
+        state.last_keyframe_request = Some(now);
+        let Some(publisher) = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.role == Role::Publisher && s.rtc.is_alive())
+        else {
+            return;
+        };
+        let Some(mid) = publisher.video_mid else {
+            return;
+        };
+        if let Some(mut writer) = publisher.rtc.writer(mid) {
+            // OBS may ignore the request; the short keyframe interval covers that case.
+            let _ = writer.request_keyframe(rid, KeyframeRequestKind::Pli);
+        }
+    }
+
+    fn housekeeping(&mut self) {
+        let now = Instant::now();
+        for session in &mut self.sessions {
+            if !session.connected && now - session.created > CONNECT_TIMEOUT {
+                session.rtc.disconnect();
+            }
+        }
+        let before = self.sessions.len();
+        self.sessions.retain(|session| session.rtc.is_alive());
+        if self.sessions.len() != before {
+            let alive: Vec<u64> = self.sessions.iter().map(|s| s.id).collect();
+            self.routes.retain(|_, id| alive.contains(id));
+        }
+        let live = self
+            .sessions
+            .iter()
+            .any(|s| s.role == Role::Publisher && s.connected);
+        if !live {
+            self.layers.clear();
+            self.original_params = None;
+            self.audio_kbps = 0;
+            // OBS stopped: the platforms' broadcasts end now, not after a timeout.
+            self.end_restreams();
+        }
+        match (live, self.live_since_ms) {
+            (true, None) => self.live_since_ms = Some(unix_ms()),
+            (false, Some(_)) => self.live_since_ms = None,
+            _ => {}
+        }
+        let elapsed = now - self.last_stats;
+        if elapsed >= Duration::from_secs(1) {
+            let millis = u64::try_from(elapsed.as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1);
+            for state in self.layers.values_mut() {
+                let bits = state.window_bytes as u64 * 8;
+                state.kbps = u32::try_from(bits / millis).unwrap_or(u32::MAX);
+                state.window_bytes = 0;
+                let frames = (u64::from(state.window_frames) * 1000 + millis / 2) / millis;
+                state.fps = familiar_fps(u32::try_from(frames).unwrap_or(u32::MAX));
+                state.window_frames = 0;
+            }
+            let audio_bits = self.audio_window_bytes as u64 * 8;
+            self.audio_kbps = u32::try_from(audio_bits / millis).unwrap_or(u32::MAX);
+            self.audio_window_bytes = 0;
+            self.last_stats = now;
+        }
+        if live {
+            self.release_vanished_layers(now);
+        }
+        self.publish_status(live);
+    }
+
+    /// A forwarder whose layer went silent while other layers still come starts anew on a layer
+    /// that is there (the server's encoder failed, say), instead of leaving a frozen picture on
+    /// the platform until the layer returns.
+    fn release_vanished_layers(&mut self, now: Instant) {
+        let fresh = |state: &LayerState| {
+            state
+                .last_frame
+                .is_some_and(|at| now.saturating_duration_since(at) < LAYER_GONE)
+        };
+        if !self.layers.values().any(fresh) {
+            return;
+        }
+        for link in self
+            .restreams
+            .iter_mut()
+            .chain(&mut self.recorder)
+            .chain(&mut self.buffer)
+        {
+            let Some(rid) = link.locked else { continue };
+            if self.layers.get(&rid).is_some_and(fresh) {
+                continue;
+            }
+            link.locked = None;
+            let _ = link.frames.try_send(RestreamFrame::End);
+        }
+    }
+
+    fn publish_status(&self, live: bool) {
+        let layers = self
+            .ranked_layers()
+            .into_iter()
+            .map(|(rid, _)| {
+                let state = self.layers.get(&rid);
+                let (width, height) = state.and_then(|state| state.size).unwrap_or((0, 0));
+                LayerStatus {
+                    rid: rid.map(|rid| rid.to_string()).unwrap_or_default(),
+                    kbps: state.map_or(0, |state| state.kbps),
+                    width,
+                    height,
+                    fps: state.map_or(0, |state| state.fps),
+                    // Server-made layers are always Baseline H.264 (`write`).
+                    codec: if is_server_layer(rid) {
+                        "h264".to_owned()
+                    } else {
+                        state
+                            .and_then(|state| state.params)
+                            .map(|params| codec_name(params.spec().codec).to_owned())
+                            .unwrap_or_default()
+                    },
+                    profile: if is_server_layer(rid) {
+                        "baseline".to_owned()
+                    } else {
+                        state
+                            .and_then(|state| state.params)
+                            .filter(|params| params.spec().codec == Codec::H264)
+                            .map(|params| h264_profile(&params).to_owned())
+                            .unwrap_or_default()
+                    },
+                }
+            })
+            .collect();
+        let status = RelayStatus {
+            live,
+            live_since_ms: self.live_since_ms,
+            viewers: self
+                .sessions
+                .iter()
+                .filter(|s| s.role == Role::Viewer && s.connected)
+                .count(),
+            layers,
+            audio_kbps: if live { self.audio_kbps } else { 0 },
+        };
+        self.status.send_if_modified(|current| {
+            let changed = *current != status;
+            if changed {
+                *current = status;
+            }
+            changed
+        });
+    }
+}
+
+/// A datagram from a private network was addressed to the local candidate.
+fn local_destination(local: Option<SocketAddr>, source: SocketAddr) -> Option<SocketAddr> {
+    let is_local = match source.ip() {
+        std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        std::net::IpAddr::V6(ip) => {
+            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+        }
+    };
+    local.filter(|_| is_local)
+}
+
+fn layer_for(quality: QualityChoice, ranked: &[(Option<Rid>, u32)]) -> Option<Option<Rid>> {
+    let last = ranked.len().checked_sub(1)?;
+    let index = match quality {
+        QualityChoice::High => 0,
+        QualityChoice::Medium => last.div_ceil(2),
+        // Sound only takes no video; when the viewer turns video back on, the lightest layer
+        // starts fastest.
+        QualityChoice::Low | QualityChoice::Audio => last,
+        QualityChoice::Height(wanted) => {
+            if ranked.iter().all(|(_, height)| *height == 0) {
+                // Sizes are unknown (not H.264): the strongest layer, as for «high».
+                0
+            } else {
+                ranked
+                    .iter()
+                    .position(|(_, height)| *height == wanted)
+                    .or_else(|| {
+                        ranked
+                            .iter()
+                            .position(|(_, height)| *height > 0 && *height <= wanted)
+                    })
+                    .unwrap_or(last)
+            }
+        }
+    };
+    ranked.get(index).map(|(rid, _)| *rid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An offer of a viewer's browser that receives video.
+    fn viewer_offer() -> String {
+        let mut client = Rtc::builder()
+            .clear_codecs()
+            .enable_h264(true)
+            .build(Instant::now());
+        let candidate = Candidate::host(SocketAddr::from(([192, 0, 2, 1], 5000)), "udp").unwrap();
+        client.add_local_candidate(candidate);
+        let mut change = client.sdp_api();
+        change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        change.apply().unwrap().0.to_sdp_string()
+    }
+
+    #[test]
+    fn new_sessions_get_the_address_announced_now_and_running_ones_keep_theirs() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let bind = socket.local_addr().unwrap();
+        let before = SocketAddr::from(([198, 51, 100, 7], 3478));
+        let after = SocketAddr::from(([203, 0, 113, 9], 3478));
+        let (commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind,
+            announce: before,
+            announce_local: None,
+            max_viewers: 4,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let first = relay
+            .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High)
+            .unwrap();
+        assert!(
+            first.answer.contains("198.51.100.7 3478"),
+            "{}",
+            first.answer
+        );
+        commands.send(Command::Announce(after.ip())).unwrap();
+        assert!(relay.handle_commands());
+        let second = relay
+            .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High)
+            .unwrap();
+        assert!(
+            second.answer.contains("203.0.113.9 3478") && !second.answer.contains("198.51.100.7"),
+            "{}",
+            second.answer
+        );
+        let given: Vec<SocketAddr> = relay.sessions.iter().map(|s| s.announce).collect();
+        assert_eq!(given, vec![before, after]);
+    }
+
+    #[test]
+    fn private_senders_use_the_local_address() {
+        let local = SocketAddr::from(([192, 168, 88, 250], 8189));
+        assert_eq!(
+            local_destination(Some(local), SocketAddr::from(([192, 168, 88, 20], 5000))),
+            Some(local)
+        );
+        assert_eq!(
+            local_destination(Some(local), SocketAddr::from(([176, 118, 48, 75], 5000))),
+            None
+        );
+        assert_eq!(
+            local_destination(None, SocketAddr::from(([10, 0, 0, 1], 5000))),
+            None
+        );
+    }
+
+    #[test]
+    fn quality_maps_to_layers_for_any_layer_count() {
+        let a = Some(Rid::from("a"));
+        let b = Some(Rid::from("b"));
+        let c = Some(Rid::from("c"));
+        let no_sizes = [(a, 0), (b, 0), (c, 0)];
+        assert_eq!(layer_for(QualityChoice::Medium, &no_sizes), Some(b));
+        assert_eq!(layer_for(QualityChoice::Low, &no_sizes), Some(c));
+        assert_eq!(layer_for(QualityChoice::High, &no_sizes), Some(a));
+        assert_eq!(layer_for(QualityChoice::Low, &[(None, 0)]), Some(None));
+        assert_eq!(layer_for(QualityChoice::High, &[]), None);
+        // A height without known sizes means the strongest, as «high».
+        assert_eq!(layer_for(QualityChoice::Height(480), &no_sizes), Some(a));
+    }
+
+    #[test]
+    fn a_height_picks_that_layer_or_the_strongest_below_it() {
+        // The owner's set: 1080p from OBS, the rest made by the server (В-490…В-492).
+        let original = None;
+        let made = |rid: &str| Some(Rid::from(rid));
+        let ranked = [
+            (original, 1080),
+            (made("srv1"), 720),
+            (made("srv2"), 480),
+            (made("srv3"), 360),
+            (made("srv4"), 144),
+        ];
+        let pick = |height| layer_for(QualityChoice::Height(height), &ranked);
+        assert_eq!(pick(1080), Some(original));
+        assert_eq!(pick(480), Some(made("srv2")));
+        assert_eq!(pick(144), Some(made("srv4")));
+        // A height that is not there: the strongest one below it, or the lightest of all.
+        assert_eq!(pick(540), Some(made("srv2")));
+        assert_eq!(pick(100), Some(made("srv4")));
+        assert_eq!(
+            serde_json::from_str::<QualityChoice>(r#"{"height":360}"#).ok(),
+            Some(QualityChoice::Height(360))
+        );
+    }
+
+    #[test]
+    fn only_types_the_browser_agreed_to_are_used() {
+        use str0m::format::{Codec, CodecSpec, FormatParams};
+        use str0m::media::{Frequency, Pt};
+        let h264 = |pt: u8, profile_level_id: u32| {
+            PayloadParams::new(
+                Pt::from(pt),
+                None,
+                CodecSpec {
+                    codec: Codec::H264,
+                    clock_rate: Frequency::NINETY_KHZ,
+                    channels: None,
+                    format: FormatParams {
+                        packetization_mode: Some(1),
+                        profile_level_id: Some(profile_level_id),
+                        ..FormatParams::default()
+                    },
+                },
+            )
+        };
+        let vp9 = PayloadParams::new(
+            Pt::from(98),
+            None,
+            CodecSpec {
+                codec: Codec::Vp9,
+                clock_rate: Frequency::NINETY_KHZ,
+                channels: None,
+                format: FormatParams::default(),
+            },
+        );
+        // Firefox: Constrained Baseline only, and VP9.
+        let firefox = [h264(126, 0x42_e0_1f), vp9];
+        assert_eq!(
+            negotiated_pt(firefox.iter(), h264(102, 0x42_e0_2a)),
+            Some(Pt::from(126)),
+            "the browser's own type for the same profile, any level"
+        );
+        assert_eq!(
+            negotiated_pt(firefox.iter(), h264(108, 0x64_00_33)),
+            None,
+            "High profile is not offered"
+        );
+        assert_eq!(negotiated_pt(firefox.iter(), vp9), Some(Pt::from(98)));
+        assert_eq!(baseline_pt(firefox.iter()), Some(Pt::from(126)));
+    }
+
+    #[test]
+    fn measured_frame_rates_read_as_familiar_ones() {
+        assert_eq!(familiar_fps(59), 60);
+        assert_eq!(familiar_fps(143), 144);
+        assert_eq!(familiar_fps(30), 30);
+        assert_eq!(familiar_fps(119), 120);
+        // Far from any familiar rate, the number stays as measured.
+        assert_eq!(familiar_fps(37), 37);
+        assert_eq!(familiar_fps(0), 0);
+    }
+
+    #[test]
+    fn buffers_grow_with_the_bitrate_within_bounds() {
+        assert_eq!(send_buffer_packets(0), MIN_SEND_BUFFER_PACKETS);
+        assert_eq!(send_buffer_packets(6_000), MIN_SEND_BUFFER_PACKETS);
+        // 4K at 50 Mbit/s keeps about a second of packets.
+        assert_eq!(
+            send_buffer_packets(50_000),
+            50_000 * 1000 / 8 / PACKET_BYTES
+        );
+        assert_eq!(send_buffer_packets(1_000_000), MAX_SEND_BUFFER_PACKETS);
+        // The system's usual 208 KB fits 6 Mbit/s but not 4K at 50 Mbit/s.
+        let usual = SocketBuffers {
+            receive: 212_992,
+            send: 212_992,
+        };
+        assert!(usual.fit(6_000));
+        assert!(!usual.fit(50_000));
+        let raised = SocketBuffers {
+            receive: WANTED_SOCKET_BUFFER,
+            send: WANTED_SOCKET_BUFFER,
+        };
+        assert!(raised.fit(200_000));
+    }
+
+    #[test]
+    fn sound_only_is_a_choice_of_its_own() {
+        let a = Some(Rid::from("a"));
+        let c = Some(Rid::from("c"));
+        // Turning video back on starts from the lightest layer.
+        assert_eq!(layer_for(QualityChoice::Audio, &[(a, 0), (c, 0)]), Some(c));
+        assert_eq!(
+            serde_json::from_str::<QualityChoice>("\"audio\"").ok(),
+            Some(QualityChoice::Audio)
+        );
+    }
+    #[test]
+    fn forwarders_get_the_sound_and_one_fixed_layer_and_hear_the_end() {
+        use str0m::format::{CodecSpec, FormatParams};
+        use str0m::media::{Frequency, Pt};
+        let video = PayloadParams::new(
+            Pt::from(102),
+            None,
+            CodecSpec {
+                codec: Codec::H264,
+                clock_rate: Frequency::NINETY_KHZ,
+                channels: None,
+                format: FormatParams {
+                    packetization_mode: Some(1),
+                    profile_level_id: Some(0x42_e0_1f),
+                    ..FormatParams::default()
+                },
+            },
+        );
+        let sound = PayloadParams::new(
+            Pt::from(111),
+            None,
+            CodecSpec {
+                codec: Codec::Opus,
+                clock_rate: Frequency::FORTY_EIGHT_KHZ,
+                channels: Some(2),
+                format: FormatParams::default(),
+            },
+        );
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = socket.local_addr().unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: address,
+            announce: address,
+            announce_local: None,
+            max_viewers: 1,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let (frames, received) = mpsc::sync_channel(100);
+        relay.restreams.push(RestreamLink {
+            frames,
+            quality: QualityChoice::High,
+            locked: None,
+            seq: 0,
+        });
+        let frame = |kind, rid: &str, size: usize, keyframe| Frame {
+            kind,
+            rid: (kind == MediaKind::Video).then(|| Rid::from(rid)),
+            params: if kind == MediaKind::Video {
+                video
+            } else {
+                sound
+            },
+            time: MediaTime::from_90khz(0),
+            network_time: Instant::now(),
+            data: Arc::from(vec![1u8; size]),
+            keyframe,
+            sender: None,
+        };
+        let mut log = Vec::new();
+        let look = |log: &mut Vec<String>| {
+            while let Ok(message) = received.try_recv() {
+                log.push(match message {
+                    RestreamFrame::Video(frame) => {
+                        format!("video {} {}", frame.data.len(), frame.keyframe)
+                    }
+                    RestreamFrame::Audio(frame) => format!("audio {}", frame.channels),
+                    RestreamFrame::End => "end".to_owned(),
+                });
+            }
+        };
+        relay.deliver(&frame(MediaKind::Audio, "", 3, false));
+        // Before the start the forwarder sees only the layer it would choose: the strongest.
+        relay.deliver(&frame(MediaKind::Video, "h", 1_000, false));
+        relay.deliver(&frame(MediaKind::Video, "l", 100, false));
+        relay.deliver(&frame(MediaKind::Video, "h", 1_000, true));
+        // Now the other layer becomes the strongest, but the forwarder stays where it began.
+        relay.deliver(&frame(MediaKind::Video, "l", 50_000, true));
+        relay.deliver(&frame(MediaKind::Video, "h", 1_000, false));
+        look(&mut log);
+        assert_eq!(
+            log,
+            [
+                "audio 2",
+                "video 1000 false",
+                "video 1000 true",
+                "video 1000 false"
+            ]
+        );
+        // No broadcaster is connected, so the next round of housekeeping ends the broadcast.
+        relay.housekeeping();
+        look(&mut log);
+        assert_eq!(log.last().map(String::as_str), Some("end"));
+        assert_eq!(relay.restreams[0].locked, None);
+        relay.housekeeping();
+        look(&mut log);
+        assert_eq!(
+            log.iter().filter(|line| *line == "end").count(),
+            1,
+            "told once"
+        );
+
+        // A layer that goes silent while another still comes lets the forwarder start anew.
+        let later = Instant::now() + Duration::from_secs(4);
+        let late = |rid: &str| {
+            let mut late = frame(MediaKind::Video, rid, 1_000, true);
+            late.network_time = later;
+            late
+        };
+        relay.deliver(&frame(MediaKind::Video, "h", 1_000, true));
+        look(&mut log);
+        assert_eq!(relay.restreams[0].locked, Some(Some(Rid::from("h"))));
+        relay.deliver(&late("l"));
+        relay.release_vanished_layers(later);
+        look(&mut log);
+        assert_eq!(relay.restreams[0].locked, None);
+        assert_eq!(log.last().map(String::as_str), Some("end"));
+        // While the locked layer still comes, nothing changes.
+        relay.deliver(&late("h"));
+        let ends = log.len();
+        relay.release_vanished_layers(later);
+        look(&mut log);
+        assert_eq!(log.len(), ends + 1, "only the new picture, no end: {log:?}");
+    }
+}

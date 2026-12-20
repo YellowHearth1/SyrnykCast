@@ -1,0 +1,17 @@
+target
+.git
+.github
+.claude
+docs
+web-tests
+packaging
+data-dev
+*.db
+*.db-wal
+*.db-shm
+secret.key
+setup-code
+.env
+# The desktop and Android app is built on its own and never goes into the server image.
+apps
+**/target

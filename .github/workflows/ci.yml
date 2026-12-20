@@ -1,0 +1,13 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg cmake clang
+      - run: rustup update stable && rustup component add rustfmt clippy
+      - run: cargo install --locked cargo-audit cargo-deny
+      - run: scripts/check.sh

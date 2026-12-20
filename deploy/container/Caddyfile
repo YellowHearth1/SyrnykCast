@@ -1,0 +1,12 @@
+# Standalone setup. Addresses of visitors must never reach this proxy's logs:
+# no `log` directive here, and `handle_errors` stops Caddy from writing failed
+# requests, with the visitor's address, to its error log.
+{$SYRNYKCAST_DOMAIN} {
+	reverse_proxy syrnykcast:8080 {
+		flush_interval -1
+	}
+	header -Server
+	handle_errors {
+		respond "Сервер тимчасово недоступний" {err.status_code}
+	}
+}

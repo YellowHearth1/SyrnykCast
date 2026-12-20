@@ -1,0 +1,19 @@
+:root { color-scheme: light dark; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 18px/1.55 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+main { max-width: 40rem; padding: 2rem 1.25rem; text-align: center; }
+img { max-width: 100%; height: auto; }
+h1 { font-size: 1.6rem; margin: 1.5rem 0 .5rem; }
+p { margin: .6rem 0; }
+hr { margin: 2rem 0; border: 0; border-top: 1px solid GrayText; }
+a { color: LinkText; }
+/* The Support Ukraine picture is a link: its caption says where it leads, and it lights up under the pointer. */
+.support { margin: 0; }
+.support img { display: block; margin: 0 auto; border-radius: 6px; }
+.support a:hover img, .support a:focus-visible img { outline: 3px solid LinkText; outline-offset: 4px; }
+.support figcaption { margin: .6rem 0 0; font-size: .95rem; }
+/* The Ukrainian text waits behind one button: the page opens in English. */
+details { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid GrayText; }
+summary { cursor: pointer; color: LinkText; }
+h2 { font-size: 1.3rem; margin: 1rem 0 .5rem; }
+/* The pass code a person may send to the streamer (В-664): no words around it, easy to select. */
+.code { margin-top: 2rem; font: 1.1rem/1.4 ui-monospace, monospace; letter-spacing: .08em; color: GrayText; user-select: all; }
