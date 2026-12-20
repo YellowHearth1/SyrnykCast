@@ -44,15 +44,16 @@ which ordinary tests check.
 
 ## A shared feed without a server of our own
 
-Every SyrnykCast site with a public `https://` address sends one signed record about itself to open Nostr relays
+Every SyrnykCast site with a public `https://` address whose owner turned the feed on sends one signed record about itself to open Nostr relays
 (`wss://relay.damus.io`, `wss://nos.lol`, `wss://relay.primal.net`) every 10 minutes during a stream and on every change.
 The format is NIP-53, «live activity», tagged `syrnykcast`. Other people run the relays, so neither the owner nor we have
 to keep a server running around the clock.
 
 The app reads the records from the relays, checks the BIP-340 signature and asks the site itself (`/api/v1/directory`)
 whether it really is its key. Without this confirmation a channel does not get into the feed, so someone else's channel
-cannot be faked. The record holds only what is visible on the channel page anyway. The owner turns participation off in
-the settings: «Сайт» → «Загальна стрічка SyrnykCast» (Site → The shared SyrnykCast feed).
+cannot be faked. The record holds only what is visible on the channel page anyway. The record is public: other Nostr
+apps for live streams can show it too. A new site stays out of the feed until the owner ticks the box in «Сайт» →
+«Загальна стрічка SyrnykCast» (Site → The shared SyrnykCast feed).
 
 Why the channel page does not stand next to the list: Tauri on Linux puts several pages in one window only one under
 another, not side by side (`tauri-runtime-wry`, `WebviewKind::WindowChild` uses `gtk::Box`). The «Channels» menu replaces

@@ -101,7 +101,9 @@ pub struct DirectorySettings {
 impl Default for DirectorySettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            // A new site joins the public list only when its owner ticks the box: the record is
+            // public and other Nostr clients show it too.
+            enabled: false,
             relays: syrnyk_client::directory::DEFAULT_RELAYS
                 .iter()
                 .map(|relay| (*relay).to_owned())
@@ -504,6 +506,11 @@ pub fn safe_link(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_site_stays_out_of_the_public_list_until_its_owner_joins() {
+        assert!(!SiteSettings::default().directory.enabled);
+    }
 
     #[test]
     fn the_design_gallery_keeps_only_named_design_codes() {

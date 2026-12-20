@@ -136,7 +136,7 @@ name. Up to 24 designs; a design with its own CSS is marked for viewers.
 ## «Сайт» (Site)
 
 - **The shared SyrnykCast feed:** the apps show all SyrnykCast streamers and, separately, newcomers. The site itself
-  sends a signed record about the channel to open Nostr relays. It can be turned off with a box. Only a site with a public
+  sends a signed record about the channel to open Nostr relays. A new site stays out of it until you tick the box; the record is public, and other Nostr apps for live streams can show it too. Only a site with a public
   `https://` address gets there.
 - **Stream notifications:** viewers who follow the channel turn on browser notifications about a stream starting with
   the bell. Here you can turn them off, see how many browsers will get the next notification and send a test to yourself
