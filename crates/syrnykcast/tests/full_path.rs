@@ -13150,6 +13150,14 @@ async fn channel_goals_count_followers_and_paid_subscribers() {
         olena.get("/api/v1/channel-goals").await.1,
         json!({"goals": []})
     );
+    // The OBS page for the goals is open to anyone, like the API it reads.
+    let page = Browser::new(&h.base)
+        .raw(reqwest::Method::GET, "/goals-overlay", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("/assets/goals-overlay.js"), "{page}");
 
     // Only the owner sets goals, and the site's word filter checks their titles.
     let goals = json!({"goals": [

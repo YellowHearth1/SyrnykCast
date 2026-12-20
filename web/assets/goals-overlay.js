@@ -1,0 +1,81 @@
+// Channel goals on the stream screen for OBS (В-571): the same goals as the card under the
+// stream, each with its bar, the count and how many are left. The streamer adds /goals-overlay as
+// a browser source; /goals-overlay?kind=followers or ?kind=subscribers shows one goal only.
+// The page redraws when the server says the goals moved (`channel_goals_changed` on the socket),
+// and the strings are Ukrainian like the rest of the streamer's panel.
+import { api } from './common.js';
+
+const kind = new URLSearchParams(location.search).get('kind');
+const root = document.getElementById('goals');
+const MAX_RECONNECT_MS = 15000;
+
+const node = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text ?? '' });
+
+/** «1 послідовник», «3 послідовники», «5 послідовників». */
+function counted(number, [one, few, many]) {
+  const rule = new Intl.PluralRules('uk').select(number);
+  return `${number} ${rule === 'one' ? one : rule === 'few' ? few : many}`;
+}
+
+const WORDS = {
+  followers: { title: 'Ціль: послідовники', forms: ['послідовник', 'послідовники', 'послідовників'] },
+  subscribers: { title: 'Ціль: підписники', forms: ['підписник', 'підписники', 'підписників'] },
+};
+
+/** One goal as the server sends it (`kind`, `title`, `target`, `current`, `left`, `reached`). */
+export function goalNode(goal) {
+  const words = WORDS[goal.kind] || WORDS.followers;
+  const box = node('section', goal.reached ? 'go-goal reached' : 'go-goal');
+  box.dataset.kind = goal.kind;
+  const head = node('div', 'go-head');
+  head.append(node('span', 'go-title', goal.title || words.title), node('span', 'go-count', `${goal.current} / ${goal.target}`));
+  const track = node('div', 'go-track');
+  const fill = node('div', 'go-fill');
+  fill.style.width = `${Math.min(100, goal.target ? (goal.current / goal.target) * 100 : 0)}%`;
+  track.append(fill);
+  track.setAttribute('role', 'progressbar');
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', String(goal.target));
+  track.setAttribute('aria-valuenow', String(Math.min(goal.current, goal.target)));
+  const note = node('div', 'go-note', goal.reached ? 'Досягнуто! Дякуємо!' : `Залишилося: ${counted(goal.left, words.forms)}`);
+  box.append(head, track, note);
+  return box;
+}
+
+async function draw() {
+  const answer = await api('/api/v1/channel-goals').catch(() => null);
+  if (!answer) return;
+  const goals = answer.goals.filter((goal) => !kind || goal.kind === kind);
+  // Keep the old bars where they were, so the width slides to the new count instead of jumping.
+  const old = new Map([...root.querySelectorAll('.go-goal')].map((box) => [box.dataset.kind, box]));
+  const next = goals.map((goal) => {
+    const fresh = goalNode(goal);
+    const before = old.get(goal.kind);
+    if (before) {
+      const width = fresh.querySelector('.go-fill').style.width;
+      before.replaceChildren(...fresh.childNodes);
+      before.className = fresh.className;
+      const fill = before.querySelector('.go-fill');
+      fill.style.width = before.dataset.width || '0%';
+      requestAnimationFrame(() => { fill.style.width = width; });
+      before.dataset.width = width;
+      return before;
+    }
+    fresh.dataset.width = fresh.querySelector('.go-fill').style.width;
+    return fresh;
+  });
+  root.replaceChildren(...next);
+}
+
+function connect(delay = 1000) {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
+  let opened = false;
+  socket.onopen = () => { opened = true; draw(); };
+  socket.onmessage = (event) => { if (JSON.parse(event.data).t === 'channel_goals_changed') draw(); };
+  socket.onclose = () => setTimeout(() => connect(opened ? 1000 : Math.min(delay * 2, MAX_RECONNECT_MS)), opened ? 1000 : delay);
+}
+
+await draw();
+root.dataset.ready = 'true';
+connect();

@@ -977,6 +977,9 @@ function channelGoalsCard() {
     box.replaceChildren(
       el('p', { class: 'note', text: 'Глядачі бачать цілі в описі каналу зі смужкою поступу й тим, скільки залишилося, як на Twitch. Ціль у грошах — це ціль збору в розділі «Емоджі».' }),
       ...rows,
+      el('p', { class: 'note', text: 'Щоб показати цілі на екрані етеру, додайте адресу в OBS як «Браузер» (Browser Source). Фон прозорий, смужка займає ширину джерела й рухається сама, щойно лічильник зміниться.' }),
+      copyRow('Усі цілі: адреса для OBS', `${location.origin}/goals-overlay`).node,
+      ...kinds.filter(([kind]) => goals.some((item) => item.kind === kind)).map(([kind, label]) => copyRow(`Лише «${label}»: адреса для OBS`, `${location.origin}/goals-overlay?kind=${kind}`).node),
       el('button', { class: 'primary', type: 'button', text: 'Зберегти цілі', onclick: () => run(() => api('/api/v1/admin/channel-goals', { method: 'PUT', body: { goals: rows.map((row) => row.read()).filter(Boolean) } })).then((done) => { if (done) load(); }) }));
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   load();

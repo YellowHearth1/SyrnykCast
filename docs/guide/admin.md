@@ -41,7 +41,9 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
 - **Channel goals:** one for followers and one for subscribers, each optional. Viewers see the name, a progress bar and
   how much is left in the channel description. Those who follow now and those with a paid subscription now are counted; a
   trial subscription does not count. Goal names pass the site's word filter. A goal in money is the
-  [fundraising goal](paid-stickers.md#fundraising-goal) in the «Емоджі» (Emoji) section.
+  [fundraising goal](paid-stickers.md#fundraising-goal) in the «Емоджі» (Emoji) section. To show the goals on the stream
+  screen, add `/goals-overlay` to OBS as a browser source (`/goals-overlay?kind=followers` or `?kind=subscribers` for one
+  goal): the background is transparent, the bar fills the source's width and moves as soon as a count changes.
 - **Avatar:** cropped to a 256×256 square.
 - **Banner:** 1600×400, shown when there is no stream and above the channel description.
 - **Panels under the stream:** a heading, text and a link.
