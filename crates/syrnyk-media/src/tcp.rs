@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 
 /// Most TCP connections kept at once; more are closed right away.
 const MAX_LINKS: usize = 1_024;
+/// Most connections from one address, so one machine cannot take every place. A household or an
+/// office behind one address still fits several viewers.
+const MAX_LINKS_PER_ADDRESS: usize = 16;
 /// Longest packet accepted from a browser. WebRTC packets stay near 1 200 bytes.
 const MAX_FRAME: usize = 4_096;
 /// Unsent bytes kept for one connection; packets beyond it are skipped whole, as UDP loses them.
@@ -153,7 +156,13 @@ impl TcpDoor {
         loop {
             match self.listener.accept() {
                 Ok((stream, peer)) => {
+                    let from_same = self
+                        .links
+                        .iter()
+                        .filter(|link| link.peer.ip() == peer.ip())
+                        .count();
                     if self.links.len() >= MAX_LINKS
+                        || from_same >= MAX_LINKS_PER_ADDRESS
                         || stream.set_nonblocking(true).is_err()
                         || stream.set_nodelay(true).is_err()
                     {
@@ -224,6 +233,21 @@ mod tests {
         let mut fresh = Vec::new();
         assert!(frame_into(&mut fresh, b"ab"));
         assert_eq!(fresh, [0, 2, b'a', b'b']);
+    }
+
+    #[test]
+    fn one_address_cannot_take_every_place() {
+        let mut door = TcpDoor::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = door.local_addr().unwrap();
+        let clients: Vec<TcpStream> = (0..MAX_LINKS_PER_ADDRESS + 4)
+            .map(|_| TcpStream::connect(address).unwrap())
+            .collect();
+        for _ in 0..50 {
+            door.poll(|_, _| {});
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(door.links.len(), MAX_LINKS_PER_ADDRESS);
+        drop(clients);
     }
 
     #[test]
