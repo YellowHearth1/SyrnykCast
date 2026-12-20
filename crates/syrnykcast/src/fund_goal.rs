@@ -76,8 +76,18 @@ pub async fn reached(app: &App) -> Result<bool, AppError> {
     Ok(load(app).await?.is_reached())
 }
 
-/// Reads the goal, changes it with `change` and stores it, all inside one database call.
+/// Reads the goal, changes it with `change` and stores it, all inside one database call, then
+/// tells open pages (the stream-screen bar among them) to read it again.
 async fn update<T: Send + 'static>(
+    app: &App,
+    change: impl FnOnce(&mut FundGoal) -> T + Send + 'static,
+) -> Result<(T, FundGoal), AppError> {
+    let stored = stored_update(app, change).await?;
+    app.publish(crate::app::ServerEvent::FundGoalChanged);
+    Ok(stored)
+}
+
+async fn stored_update<T: Send + 'static>(
     app: &App,
     change: impl FnOnce(&mut FundGoal) -> T + Send + 'static,
 ) -> Result<(T, FundGoal), AppError> {

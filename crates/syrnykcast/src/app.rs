@@ -108,6 +108,8 @@ pub enum ServerEvent {
     RewardsChanged,
     /// A channel goal (В-571) changed or the number it counts did; open pages reload the goals.
     ChannelGoalsChanged,
+    /// The fundraising goal (В-746) started, ended or moved; open pages reload it.
+    FundGoalChanged,
     /// The streamer changed the on-screen alerts; overlays reload their settings.
     AlertsChanged,
     /// The streamer changed the chat on the stream screen; overlays redraw with the new settings.

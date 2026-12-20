@@ -179,6 +179,7 @@ fn event_visible(event: &ServerEvent, staff: bool, viewer_id: Option<&str>) -> b
         | ServerEvent::Redemption { .. }
         | ServerEvent::RewardsChanged
         | ServerEvent::ChannelGoalsChanged
+        | ServerEvent::FundGoalChanged
         | ServerEvent::AchievementEarned { .. }
         | ServerEvent::AchievementsChanged
         // The alert overlay in OBS listens without signing in; a test alert holds no names.

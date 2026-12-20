@@ -1,8 +1,9 @@
 // Channel goals on the stream screen for OBS (В-571): the same goals as the card under the
-// stream, each with its bar, the count and how many are left. The streamer adds /goals-overlay as
-// a browser source; /goals-overlay?kind=followers or ?kind=subscribers shows one goal only.
-// The page redraws when the server says the goals moved (`channel_goals_changed` on the socket),
-// and the strings are Ukrainian like the rest of the streamer's panel.
+// stream, each with its bar, the count and how many are left, and the fundraising goal (В-746) in
+// the site's currency after them. The streamer adds /goals-overlay as a browser source;
+// /goals-overlay?kind=followers, ?kind=subscribers or ?kind=fund shows one goal only. The page
+// redraws when the server says a goal moved (`channel_goals_changed`, `fund_goal_changed` on the
+// socket), and the strings are Ukrainian like the rest of the streamer's panel.
 import { api } from './common.js';
 
 const kind = new URLSearchParams(location.search).get('kind');
@@ -22,9 +23,18 @@ const WORDS = {
   subscribers: { title: 'Ціль: підписники', forms: ['підписник', 'підписники', 'підписників'] },
 };
 
+/** The fundraising goal in the shape of a channel goal, with the site's currency for its words. */
+function fundAsGoal(goal, currency) {
+  const raised = Math.max(0, Math.min(goal.raised, goal.target));
+  return {
+    kind: 'fund', title: goal.title, target: goal.target, current: raised, left: goal.target - raised, reached: goal.reached,
+    words: { title: 'Збір', forms: [currency.name_one, currency.name_few, currency.name_many], done: 'Зібрано! Дякуємо!' },
+  };
+}
+
 /** One goal as the server sends it (`kind`, `title`, `target`, `current`, `left`, `reached`). */
-export function goalNode(goal) {
-  const words = WORDS[goal.kind] || WORDS.followers;
+function goalNode(goal) {
+  const words = goal.words || WORDS[goal.kind] || WORDS.followers;
   const box = node('section', goal.reached ? 'go-goal reached' : 'go-goal');
   box.dataset.kind = goal.kind;
   const head = node('div', 'go-head');
@@ -37,15 +47,16 @@ export function goalNode(goal) {
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', String(goal.target));
   track.setAttribute('aria-valuenow', String(Math.min(goal.current, goal.target)));
-  const note = node('div', 'go-note', goal.reached ? 'Досягнуто! Дякуємо!' : `Залишилося: ${counted(goal.left, words.forms)}`);
+  const note = node('div', 'go-note', goal.reached ? words.done || 'Досягнуто! Дякуємо!' : `Залишилося: ${counted(goal.left, words.forms)}`);
   box.append(head, track, note);
   return box;
 }
 
 async function draw() {
-  const answer = await api('/api/v1/channel-goals').catch(() => null);
-  if (!answer) return;
-  const goals = answer.goals.filter((goal) => !kind || goal.kind === kind);
+  const [channel, fund] = await Promise.all([api('/api/v1/channel-goals').catch(() => null), api('/api/v1/goal').catch(() => null)]);
+  if (!channel) return;
+  const all = fund?.goal && fund.currency ? [...channel.goals, fundAsGoal(fund.goal, fund.currency)] : channel.goals;
+  const goals = all.filter((goal) => !kind || goal.kind === kind);
   // Keep the old bars where they were, so the width slides to the new count instead of jumping.
   const old = new Map([...root.querySelectorAll('.go-goal')].map((box) => [box.dataset.kind, box]));
   const next = goals.map((goal) => {
@@ -72,7 +83,7 @@ function connect(delay = 1000) {
   const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
   let opened = false;
   socket.onopen = () => { opened = true; draw(); };
-  socket.onmessage = (event) => { if (JSON.parse(event.data).t === 'channel_goals_changed') draw(); };
+  socket.onmessage = (event) => { if (['channel_goals_changed', 'fund_goal_changed'].includes(JSON.parse(event.data).t)) draw(); };
   socket.onclose = () => setTimeout(() => connect(opened ? 1000 : Math.min(delay * 2, MAX_RECONNECT_MS)), opened ? 1000 : delay);
 }
 

@@ -11720,6 +11720,7 @@ async fn stickers_and_emoji_kept_for_subscribers_open_when_the_goal_is_reached()
 
     // A goal (В-746): only the owner sets it, in the site's currency.
     assert_eq!(viewer.get("/api/v1/goal").await.1["goal"], Value::Null);
+    let mut goal_socket = viewer.socket().await;
     let goal = json!({"title": "Новий мікрофон", "target": 300});
     assert_eq!(viewer.post("/api/v1/admin/goal", goal.clone()).await.0, 403);
     assert_eq!(
@@ -11739,6 +11740,8 @@ async fn stickers_and_emoji_kept_for_subscribers_open_when_the_goal_is_reached()
         (200, json!(0), json!(false)),
         "{started}"
     );
+    // Open pages, the stream-screen bar among them, hear that the goal moved.
+    expect(&mut goal_socket, |frame| frame["t"] == "fund_goal_changed").await;
     let public = viewer.get("/api/v1/goal").await.1;
     assert_eq!(public["goal"]["title"], "Новий мікрофон", "{public}");
     assert_eq!(public["currency"]["name_many"], "монет");
