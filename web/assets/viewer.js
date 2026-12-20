@@ -512,15 +512,22 @@ async function addSupportBoard(target) {
   panels.prepend(card);
 }
 
-/** The channel's fundraising goal (В-746): its progress, and that it opens the streamer's stickers and emoji. */
+/** The channel's fundraising goal (В-746): its progress, and that it opens the streamer's stickers
+ * and emoji; redrawn whenever the goal starts, ends or moves. */
 async function addFundGoal(target) {
-  const answer = await api('/api/v1/goal').catch(() => null);
-  if (!answer?.goal) return;
   const { goalBlock } = await import('./fund-goal.js');
-  const card = el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency));
-  let panels = target.querySelector('.panels');
-  if (!panels) { panels = el('div', { class: 'panels' }); target.append(panels); }
-  panels.append(card);
+  const draw = async () => {
+    const answer = await api('/api/v1/goal').catch(() => null);
+    const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency)) : null;
+    const old = target.querySelector('.fund-goal-card');
+    if (old) { if (card) old.replaceWith(card); else old.remove(); return; }
+    if (!card) return;
+    let panels = target.querySelector('.panels');
+    if (!panels) { panels = el('div', { class: 'panels' }); target.append(panels); }
+    panels.append(card);
+  };
+  document.addEventListener('fund-goal-changed', draw);
+  await draw();
 }
 
 /** Channel goals (В-571): followers and subscribers, redrawn whenever a count or a goal changes. */

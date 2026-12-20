@@ -14,6 +14,8 @@ import { CHANGED_EVENT, blockPerson, blockedPeople, personKey } from './blocked-
 import { NAME_HUES, nameIndex, readableColor, setBadgeTints, toneColor } from './name-colors.js';
 
 const MAX_RENDERED = 300;
+/** Pages read the fundraising goal again within this many milliseconds of it moving. */
+const FUND_GOAL_SPREAD_MS = 3000;
 const NEAR_BOTTOM_PX = 80;
 /** A scroll this soon after the viewer's wheel, touch or key is the viewer's own. */
 const USER_SCROLL_MS = 600;
@@ -678,6 +680,14 @@ export class Chat {
       }
     }
     else if (event.t === 'channel_goals_changed') document.dispatchEvent(new CustomEvent('channel-goals-changed'));
+    else if (event.t === 'fund_goal_changed') {
+      // A reached goal opens the streamer's emoji (В-746), so the list is read again too. Every
+      // open page hears this at once, so each waits a moment of its own before asking.
+      setTimeout(() => {
+        this.loadEmotes().catch(() => {});
+        document.dispatchEvent(new CustomEvent('fund-goal-changed'));
+      }, Math.random() * FUND_GOAL_SPREAD_MS);
+    }
     else if (event.t === 'friend_card') {
       const node = document.getElementById(`m-${event.message_id}`);
       if (node && !node.querySelector('.friend-card')) node.append(friendCard(event.card));
