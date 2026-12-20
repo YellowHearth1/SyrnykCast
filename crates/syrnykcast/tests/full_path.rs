@@ -4575,6 +4575,14 @@ async fn moderators_use_chat_commands_like_on_twitch() {
         !history.contains("/ban") && !history.contains("/mod"),
         "{history}"
     );
+
+    // The site's own chat: slow mode and clearing.
+    assert_eq!(command(&mut staff, "/slow 20".into()).await["t"], "notice");
+    let settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    assert_eq!(settings["slow_mode_seconds"], 20);
+    assert_eq!(command(&mut staff, "/slowoff".into()).await["t"], "notice");
+    assert_eq!(command(&mut viewer, "/clear".into()).await["t"], "error");
+    assert_eq!(command(&mut staff, "/clear".into()).await["t"], "notice");
 }
 
 /// The event stream of a program such as RustTheater: no cookies, no `Origin`, only the token.

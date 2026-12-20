@@ -1,5 +1,6 @@
 //! Moderation commands typed in the site's chat, as on Twitch: `/ban`, `/timeout`, `/unban`,
-//! `/untimeout`, `/mod`, `/unmod`, `/vip` and `/unvip` followed by a name.
+//! `/untimeout`, `/mod`, `/unmod`, `/vip` and `/unvip` followed by a name, and `/clear`, `/slow`
+//! and `/slowoff` for the site's chat itself.
 //!
 //! A command is never posted to the chat. The name is looked up among the people who wrote in the
 //! chat during the last week, on the site or on another platform; when it fits nobody or more than
@@ -38,7 +39,13 @@ enum Command {
     Unmod,
     Vip,
     Unvip,
+    Clear,
+    Slow,
+    SlowOff,
 }
+
+/// Slow mode without a length, as on Twitch: thirty seconds.
+const DEFAULT_SLOW_SECONDS: u32 = 30;
 
 impl Command {
     fn parse(word: &str) -> Option<Self> {
@@ -50,14 +57,18 @@ impl Command {
             "/unmod" => Self::Unmod,
             "/vip" => Self::Vip,
             "/unvip" => Self::Unvip,
+            "/clear" => Self::Clear,
+            "/slow" => Self::Slow,
+            "/slowoff" => Self::SlowOff,
             _ => return None,
         })
     }
 
     fn permission(self) -> Permission {
         match self {
-            Self::Ban => Permission::Ban,
+            Self::Ban | Self::Clear => Permission::Ban,
             Self::Timeout => Permission::Timeout,
+            Self::Slow | Self::SlowOff => Permission::ManageBot,
             Self::Unban => Permission::LiftSanctions,
             Self::Mod | Self::Unmod | Self::Vip | Self::Unvip => Permission::ManageRoles,
         }
@@ -72,6 +83,9 @@ impl Command {
             Self::Unmod => "/unmod ім'я",
             Self::Vip => "/vip ім'я",
             Self::Unvip => "/unvip ім'я",
+            Self::Clear => "/clear",
+            Self::Slow => "/slow [секунди]",
+            Self::SlowOff => "/slowoff",
         }
     }
 }
@@ -112,6 +126,50 @@ pub async fn run(app: &App, actor: &Viewer, text: &str) -> Result<Option<Answer>
             "Власник керує каналом звідси лише з дозволеним входом через інтернет і двофакторним входом.".into(),
         )));
     }
+    match command {
+        Command::Clear => {
+            moderation::clear_platform(app, Platform::SyrnykCast, &actor.display_name).await?;
+            app.audit(&actor.display_name, "clear_chat", "chat", "command")
+                .await?;
+            return Ok(Some(Answer::Done(
+                "Чат сайту очищено. Twitch і YouTube очищаються в Студії.".into(),
+            )));
+        }
+        Command::Slow | Command::SlowOff => {
+            let seconds = if command == Command::Slow {
+                match words.next() {
+                    None => DEFAULT_SLOW_SECONDS,
+                    Some(word) => match parse_length(word) {
+                        Some(seconds) => seconds,
+                        None => {
+                            return Ok(Some(Answer::Refused(format!(
+                                "Напишіть так: {}",
+                                command.usage()
+                            ))));
+                        }
+                    },
+                }
+            } else {
+                0
+            };
+            let mut settings = (*app.site()).clone();
+            settings.slow_mode_seconds = seconds;
+            settings.sanitize();
+            let applied = settings.slow_mode_seconds;
+            app.save_setting("site", &settings).await?;
+            *app.settings
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = std::sync::Arc::new(settings);
+            app.audit(&actor.display_name, "chat_modes", "chat", "command")
+                .await?;
+            return Ok(Some(Answer::Done(if applied == 0 {
+                "Повільний режим чату сайту вимкнено.".into()
+            } else {
+                format!("Повільний режим чату сайту: одне повідомлення на {applied} с.")
+            })));
+        }
+        _ => {}
+    }
     let Some(name) = words.next().map(|name| name.trim_start_matches('@')) else {
         return Ok(Some(Answer::Refused(format!(
             "Напишіть так: {}",
@@ -128,6 +186,10 @@ pub async fn run(app: &App, actor: &Viewer, text: &str) -> Result<Option<Answer>
         Command::Mod | Command::Vip => set_role(app, actor, command, name, &target, true).await?,
         Command::Unmod | Command::Unvip => {
             set_role(app, actor, command, name, &target, false).await?
+        }
+        // Answered above, before a name is read.
+        Command::Clear | Command::Slow | Command::SlowOff => {
+            Answer::Refused(command.usage().into())
         }
     };
     Ok(Some(answer))
