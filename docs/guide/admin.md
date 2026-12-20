@@ -79,7 +79,7 @@ Moderators can also type commands in the chat, as on Twitch: `/ban name [reason]
 1d] [reason]` (ten minutes without a length), `/unban name` (also lifts a timeout), and, for the owner, `/mod`, `/unmod`,
 `/vip` and `/unvip` with a name. Without a name: `/clear` clears the site's chat, `/slow [seconds]` turns on its slow
 mode (30 seconds without a length) and `/slowoff` turns it off; Twitch and YouTube keep their own, which the Studio
-changes. The name is looked up among those who wrote in the chat during the last week; when it
+changes. While a message starts with «/», a line under the box lists the commands you may use. The name is looked up among those who wrote in the chat during the last week; when it
 fits nobody or several people, nothing happens and the card is the way. Commands never reach the chat, and the owner and
 other moderators cannot be punished this way. Roles go only to people with an account on the site.
 
