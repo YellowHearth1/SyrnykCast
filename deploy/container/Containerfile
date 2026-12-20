@@ -28,7 +28,7 @@ COPY third_party/nudenet/320n.onnx third_party/nudenet/LICENSE third_party/nuden
 ENV SYRNYKCAST_IN_CONTAINER=1
 USER 10001:10001
 VOLUME /data
-EXPOSE 8080/tcp 8081/tcp 8189/udp
+EXPOSE 8080/tcp 8081/tcp 8189/udp 8189/tcp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["syrnykcast", "health"]
 ENTRYPOINT ["syrnykcast"]
 CMD ["serve", "--env"]

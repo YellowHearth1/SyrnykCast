@@ -37,9 +37,10 @@ The script does everything in turn and says at each step what it found:
 5. **First setup.** The script opens the first setup page in the browser with the code already filled in: all that is
    left is to type a name and a password.
 
-At the end the script says which ports to forward on the router: TCP 80, TCP 443 and UDP 8189 (or another UDP port if
-8189 was taken). On a VPS it reminds you about the firewall in the provider's panel instead, and for firewalld it shows
-the commands that open these ports. Port TCP 8189 is not needed. If you work on a VPS over SSH, the script shows an
+At the end the script says which ports to forward on the router: TCP 80, TCP 443, UDP 8189 (or another UDP port if
+8189 was taken) and TCP on the same number. On a VPS it reminds you about the firewall in the provider's panel instead,
+and for firewalld it shows the commands that open these ports. The video TCP port is for viewers whose network blocks
+UDP, such as some office and mobile networks: without it everyone else still gets the video. If you work on a VPS over SSH, the script shows an
 `ssh -L …` command with which the first setup page opens in your own browser.
 
 To update SyrnykCast, get the new version (for example, `git pull`) and run the same command again. The data stays in
@@ -90,7 +91,7 @@ A page on your computer opens in the browser. The wizard goes through four steps
 4. **Start.** A button starts the server, and the «Create the owner's account» button opens the first setup page with
    the code already filled in.
 
-The wizard does not set up the router. Forward TCP 80, TCP 443 and the chosen UDP port by hand. How to do that is
+The wizard does not set up the router. Forward TCP 80, TCP 443 and the chosen video port, UDP and TCP, by hand. How to do that is
 written on the `/help` page.
 
 ## The dinit service

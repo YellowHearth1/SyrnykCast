@@ -121,8 +121,10 @@ impl NetworkPlan {
         }
     }
 
+    /// The media port is open over TCP too: viewers whose network blocks UDP get the video that
+    /// way (ICE-TCP).
     fn tcp_ports(&self) -> Vec<u16> {
-        vec![ACME_HTTP_PORT, self.https_port]
+        vec![ACME_HTTP_PORT, self.https_port, self.media_port]
     }
 }
 
@@ -685,7 +687,7 @@ mod tests {
         );
         assert_eq!(
             commands[1].join(" "),
-            "insert rule inet filter input tcp dport { 80, 443 } accept comment \"syrnykcast\""
+            "insert rule inet filter input tcp dport { 80, 443, 3478 } accept comment \"syrnykcast\""
         );
         assert_eq!(
             commands[2].join(" "),

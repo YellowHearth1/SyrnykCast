@@ -19,6 +19,8 @@ services:
       SYRNYKCAST_TRUSTED_PROXIES: 172.16.0.0/12,10.0.0.0/8
     ports:
       - "${SYRNYKCAST_MEDIA_PORT:-8189}:${SYRNYKCAST_MEDIA_PORT:-8189}/udp"
+      # The same port over TCP, for viewers whose network blocks UDP.
+      - "${SYRNYKCAST_MEDIA_PORT:-8189}:${SYRNYKCAST_MEDIA_PORT:-8189}/tcp"
       # The owner's setup and admin pages. Never publish this on a public address.
       - "127.0.0.1:${SYRNYKCAST_LOCAL_PORT:-8081}:8081/tcp"
     volumes:

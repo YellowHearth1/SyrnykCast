@@ -13,6 +13,7 @@ pub mod record;
 pub mod relay;
 pub mod restream;
 pub mod rtmp;
+pub mod tcp;
 pub mod timeline;
 pub mod transcode;
 

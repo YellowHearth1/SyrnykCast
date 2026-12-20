@@ -64,6 +64,9 @@ Open `/check` from a phone without Wi-Fi.
 - **The chat does not work:** something between the browser and the server breaks the WebSocket, usually the proxy
   settings.
 - **The video does not work:** the router does not let the UDP port through. In Docker it is UDP 8189.
+- **The video works for most viewers but not on one network** (an office, a school, some mobile networks): that network
+  blocks UDP. Open the video port over TCP too, on the router and in the firewall: the site then sends the video over
+  TCP to such viewers by itself.
 
 If the address on the router's page differs from the one an outside service shows, the provider probably uses CGNAT. Ask
 for a separate public address or rent a VPS.

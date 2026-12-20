@@ -84,7 +84,7 @@ case $(host_firewall) in
   ufw)
     say "Брандмауер ufw увімкнено. Майстер налаштування на кроці «Застосування» сам відкриє в ньому потрібні порти."
     say "  Вручну це такі команди:"
-    printf '%s\n' 'sudo ufw allow 80/tcp' 'sudo ufw allow 443/tcp' "sudo ufw allow $media_port/udp" | commands
+    printf '%s\n' 'sudo ufw allow 80/tcp' 'sudo ufw allow 443/tcp' "sudo ufw allow $media_port/udp" "sudo ufw allow $media_port/tcp" | commands
     ;;
   firewalld)
     say "Брандмауер firewalld працює. Майстер налаштування на кроці «Застосування» сам відкриє в ньому потрібні порти."
@@ -95,10 +95,10 @@ case $(host_firewall) in
 esac
 
 if [[ -n $own ]]; then
-  say "Якщо в панелі провайдера VPS є брандмауер (Firewall, Security group), відкрийте в ньому TCP 80, TCP 443 і UDP $media_port:"
+  say "Якщо в панелі провайдера VPS є брандмауер (Firewall, Security group), відкрийте в ньому TCP 80, TCP 443, UDP $media_port і TCP $media_port:"
   say "  цей сервер його не бачить, тож перевірити звідси не може."
 else
-  say "Якщо сервер стоїть удома за роутером, перенаправте на нього TCP 80, TCP 443 і UDP $media_port."
+  say "Якщо сервер стоїть удома за роутером, перенаправте на нього TCP 80, TCP 443, UDP $media_port і TCP $media_port."
 fi
 
 if host_has_gpu; then

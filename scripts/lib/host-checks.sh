@@ -99,9 +99,10 @@ host_swap_commands() {
     "echo '/swapfile none swap defaults 0 0' | sudo tee -a /etc/fstab"
 }
 
-# The commands that open the site's ports in firewalld; $1 is the UDP port for video.
+# The commands that open the site's ports in firewalld; $1 is the video port, UDP and, for
+# viewers whose network blocks UDP, TCP.
 host_firewalld_commands() {
   printf '%s\n' \
-    "sudo firewall-cmd --permanent --add-port=80/tcp --add-port=443/tcp --add-port=$1/udp" \
+    "sudo firewall-cmd --permanent --add-port=80/tcp --add-port=443/tcp --add-port=$1/udp --add-port=$1/tcp" \
     'sudo firewall-cmd --reload'
 }

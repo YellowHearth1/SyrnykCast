@@ -788,9 +788,10 @@ fn server_checks(
             tr!(en, "У цього сервера власна публічна адреса, як на VPS. Брандмауер у панелі провайдера (Firewall, Security group) звідси не видно, а брандмауер самого сервера майстер налаштує на кроці «Застосування».", "This server has its own public address, as a VPS does. The firewall in the provider's panel (Firewall, Security group) cannot be seen from here; the wizard sets up the server's own firewall at the «Applying» step."),
             trf!(
                 en,
-                "Якщо в панелі провайдера є брандмауер, відкрийте в ньому TCP 80, TCP {} і UDP {}. Після запуску відкрийте {}/check з телефона через мобільний інтернет.",
-                "If the provider's panel has a firewall, open TCP 80, TCP {} and UDP {} in it. After the start, open {}/check on a phone over mobile internet.",
+                "Якщо в панелі провайдера є брандмауер, відкрийте в ньому TCP 80, TCP {}, UDP {} і TCP {} (TCP — для глядачів, чия мережа не пропускає UDP). Після запуску відкрийте {}/check з телефона через мобільний інтернет.",
+                "If the provider's panel has a firewall, open TCP 80, TCP {}, UDP {} and TCP {} in it (TCP is for viewers whose network blocks UDP). After the start, open {}/check on a phone over mobile internet.",
                 plan.https_port,
+                plan.media_port,
                 plan.media_port,
                 plan.base_url()
             ),
@@ -895,9 +896,10 @@ async fn network_checks(
             ),
             trf!(
                 en,
-                "Перенаправте TCP 80, TCP {}, UDP {} на адресу {}.",
-                "Forward TCP 80, TCP {}, UDP {} to the address {}.",
+                "Перенаправте TCP 80, TCP {}, UDP {} і TCP {} на адресу {}. TCP-порт відео — для глядачів, чия мережа не пропускає UDP.",
+                "Forward TCP 80, TCP {}, UDP {} and TCP {} to the address {}. The video TCP port is for viewers whose network blocks UDP.",
                 plan.https_port,
+                plan.media_port,
                 plan.media_port,
                 local.map(|ip| ip.to_string()).unwrap_or_default()
             ),

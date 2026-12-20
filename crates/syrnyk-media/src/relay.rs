@@ -6,6 +6,7 @@
 //! (<https://github.com/algesten/str0m>, MIT).
 
 use crate::restream::{RestreamFrame, RestreamLink, SourceFrame};
+use crate::tcp::TcpDoor;
 use crate::transcode::{SERVER_RIDS, TapFrame, TranscodeLink};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -19,7 +20,7 @@ use str0m::change::SdpOffer;
 use str0m::format::Codec;
 use str0m::format::{CodecSpec, PayloadParams};
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid, Rid};
-use str0m::net::{Protocol, Receive};
+use str0m::net::{Protocol, Receive, TcpType};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use thiserror::Error;
 use tokio::sync::{oneshot, watch};
@@ -28,6 +29,8 @@ use tokio::sync::{oneshot, watch};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Upper bound for how long the loop sleeps without looking at commands.
 const MAX_IDLE: Duration = Duration::from_millis(50);
+/// How often the relay looks at its TCP connections while a viewer uses one.
+const TCP_POLL: Duration = Duration::from_millis(2);
 /// A forwarder's layer silent this long, while others come, counts as gone.
 const LAYER_GONE: Duration = Duration::from_secs(3);
 /// Keyframe requests sent to OBS at most this often per layer.
@@ -299,11 +302,25 @@ impl MediaRelay {
                 buffers.receive * 8 * 4 / 1_000_000
             );
         }
+        // The same port over TCP, for viewers whose network blocks UDP. Without it the site still
+        // works for everyone else, so a refusal is only reported.
+        let udp_address = socket.local_addr()?;
+        let tcp = match TcpDoor::bind(udp_address) {
+            Ok(door) => Some(door),
+            Err(error) => {
+                tracing::warn!(%error, port = udp_address.port(), "the media port cannot be opened over TCP; viewers whose network blocks UDP will not get the video");
+                None
+            }
+        };
         let (commands, inbox) = mpsc::channel();
         let (status_tx, status) = watch::channel(RelayStatus::default());
         thread::Builder::new()
             .name("media-relay".into())
-            .spawn(move || Relay::new(socket, config, inbox, status_tx).run())?;
+            .spawn(move || {
+                let mut relay = Relay::new(socket, config, inbox, status_tx);
+                relay.tcp = tcp;
+                relay.run();
+            })?;
         Ok(Self {
             commands,
             status,
@@ -670,7 +687,12 @@ impl Session {
     }
 }
 
-fn drive(session: &mut Session, socket: &UdpSocket, actions: &mut VecDeque<Action>) -> Instant {
+fn drive(
+    session: &mut Session,
+    socket: &UdpSocket,
+    mut tcp: Option<&mut TcpDoor>,
+    actions: &mut VecDeque<Action>,
+) -> Instant {
     loop {
         if !session.rtc.is_alive() {
             return Instant::now();
@@ -678,8 +700,14 @@ fn drive(session: &mut Session, socket: &UdpSocket, actions: &mut VecDeque<Actio
         match session.rtc.poll_output() {
             Ok(Output::Timeout(at)) => return at,
             Ok(Output::Transmit(packet)) => {
-                // UDP loss is normal; WebRTC recovers from it.
-                let _ = socket.send_to(&packet.contents, packet.destination);
+                // Loss is normal on both ways; WebRTC recovers from it.
+                if packet.proto == Protocol::Tcp {
+                    if let Some(door) = tcp.as_deref_mut() {
+                        door.send(packet.destination, &packet.contents);
+                    }
+                } else {
+                    let _ = socket.send_to(&packet.contents, packet.destination);
+                }
             }
             Ok(Output::Event(event)) => session.on_event(event, actions),
             Err(error) => {
@@ -745,6 +773,8 @@ impl LayerState {
 
 struct Relay {
     socket: UdpSocket,
+    /// The media port over TCP (ICE-TCP), when it could be opened.
+    tcp: Option<TcpDoor>,
     config: RelayConfig,
     inbox: Receiver<Command>,
     status: watch::Sender<RelayStatus>,
@@ -841,6 +871,7 @@ impl Relay {
     ) -> Self {
         Self {
             socket,
+            tcp: None,
             config,
             inbox,
             status,
@@ -878,19 +909,25 @@ impl Relay {
             self.flush_actions();
             self.pace_replays();
             self.housekeeping();
+            let longest = if self.tcp.as_ref().is_some_and(TcpDoor::busy) {
+                TCP_POLL
+            } else {
+                MAX_IDLE
+            };
             let wait = self
                 .next_deadline
                 .saturating_duration_since(Instant::now())
-                .clamp(Duration::from_millis(1), MAX_IDLE);
+                .clamp(Duration::from_millis(1), longest);
             if self.socket.set_read_timeout(Some(wait)).is_err() {
                 return;
             }
             match self.socket.recv_from(&mut buffer) {
-                Ok((length, source)) => self.on_datagram(&buffer[..length], source),
+                Ok((length, source)) => self.on_packet(&buffer[..length], source, Protocol::Udp),
                 Err(error)
                     if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                 Err(error) => tracing::warn!(%error, "media socket read failed"),
             }
+            self.poll_tcp();
         }
     }
 
@@ -977,6 +1014,18 @@ impl Relay {
             let candidate = Candidate::host(local, "udp").map_err(|_| RelayError::Negotiation)?;
             rtc.add_local_candidate(candidate);
         }
+        // The same addresses over TCP, which browsers try only when UDP gets nowhere.
+        if self.tcp.is_some() {
+            for address in std::iter::once(self.config.announce).chain(self.config.announce_local) {
+                let candidate = Candidate::builder()
+                    .tcp()
+                    .host(address)
+                    .tcptype(TcpType::Passive)
+                    .build()
+                    .map_err(|_| RelayError::Negotiation)?;
+                rtc.add_local_candidate(candidate);
+            }
+        }
         let answer = rtc
             .sdp_api()
             .accept_offer(offer)
@@ -1005,7 +1054,20 @@ impl Relay {
         })
     }
 
-    fn on_datagram(&mut self, datagram: &[u8], source: SocketAddr) {
+    /// Packets that arrived over TCP, handled like datagrams.
+    fn poll_tcp(&mut self) {
+        let Some(mut door) = self.tcp.take() else {
+            return;
+        };
+        let mut packets = Vec::new();
+        door.poll(|packet, source| packets.push((packet.to_vec(), source)));
+        self.tcp = Some(door);
+        for (packet, source) in packets {
+            self.on_packet(&packet, source, Protocol::Tcp);
+        }
+    }
+
+    fn on_packet(&mut self, datagram: &[u8], source: SocketAddr, proto: Protocol) {
         let Ok(contents) = datagram.try_into() else {
             return;
         };
@@ -1019,7 +1081,7 @@ impl Relay {
         let input = Input::Receive(
             Instant::now(),
             Receive {
-                proto: Protocol::Udp,
+                proto,
                 source,
                 destination,
                 contents,
@@ -1038,7 +1100,7 @@ impl Relay {
         if session.rtc.handle_input(input).is_err() {
             session.rtc.disconnect();
         }
-        let deadline = drive(session, &self.socket, &mut self.actions);
+        let deadline = drive(session, &self.socket, self.tcp.as_mut(), &mut self.actions);
         self.next_deadline = self.next_deadline.min(deadline);
     }
 
@@ -1048,7 +1110,12 @@ impl Relay {
             if session.rtc.is_alive() && session.rtc.handle_input(Input::Timeout(now)).is_err() {
                 session.rtc.disconnect();
             }
-            next = next.min(drive(session, &self.socket, &mut self.actions));
+            next = next.min(drive(
+                session,
+                &self.socket,
+                self.tcp.as_mut(),
+                &mut self.actions,
+            ));
         }
         self.next_deadline = next;
     }
