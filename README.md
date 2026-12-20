@@ -37,6 +37,12 @@
 
 </div>
 
+> [!CAUTION]
+> **SyrnykCast is still in development and is not ready for use.** Not all of its features are
+> implemented yet, so proper testing has not started and many real-world situations are not
+> covered. Please do not run it for a real audience or rely on it for anything important. Sites
+> that run it today are not official and may lose data, break or be insecure.
+
 > [!WARNING]
 > **This software was written entirely by artificial intelligence.**
 > All of its code and documentation were written by [Claude](https://claude.com/product/claude-code),
