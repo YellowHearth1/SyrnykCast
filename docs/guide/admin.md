@@ -28,6 +28,10 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
   relaying keys for Twitch and YouTube last changed. The password is due after a year, the stream key after half a
   year, the relaying keys after a year; then a reminder appears at the top of the panel with where to change each one.
   The dates come from the change log; the secrets themselves are never shown.
+- **«Щоденна робота без прав власника» (Day-to-day work without the owner's powers):** for streams and the chat you do
+  not need to sign in as the owner. Sign in with another account, for example through Twitch or Google, and give it the
+  «Редактор» (Editor) or «Модератор» (Moderator) role in «Люди й ролі» (People and roles). A stolen account of that kind
+  cannot change the password, the site settings, the keys or the roles.
 - **GitHub token reminder:** the program checks the token once and remembers only the account and the expiry date. The
   token itself is not kept.
 

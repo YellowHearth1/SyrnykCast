@@ -252,6 +252,14 @@ async function keyReviewCard() {
     el('p', { class: 'note', text: 'Дати сайт бере з журналу змін. Самі паролі й ключі тут не показуються.' }));
 }
 
+/** Day-to-day work without the owner's powers (Етап 9б): a second account with a role. */
+function dailyAccountCard() {
+  return card('Щоденна робота без прав власника',
+    el('p', { text: 'Для етерів і чату не обов\'язково входити як власник. Увійдіть на сайт іншим акаунтом, наприклад через Twitch чи Google, і дайте йому роль «Редактор» (етер, ігри, емоджі, нагороди, таймаути) або «Модератор» (чат і бани) у розділі ' },
+      el('a', { href: '#people', text: '«Люди й ролі»' }), '.'),
+    el('p', { class: 'note', text: 'Якщо такий акаунт украдуть, він не змінить пароль, налаштування сайту, ключі чи ролі: це може лише власник. Пароль власника тоді потрібен рідше, і його легше берегти.' }));
+}
+
 /** Addresses the owner may sign in from through the public address (Етап 9б). Changes only on the server itself. */
 function networksCard() {
   const networks = security.networks || [];
@@ -342,7 +350,7 @@ async function allowlistCard() {
 async function securityPanel() {
   const cards = [securityIntro(), security.enabled ? enabledCard() : enrollCard(), passwordCard(), remoteAccessCard()];
   if (security.remote_access || security.local) cards.push(networksCard());
-  if (!security.must_enroll) cards.push(await sessionsCard(), await keyReviewCard(), card(null, githubCard()), await allowlistCard());
+  if (!security.must_enroll) cards.push(await sessionsCard(), await keyReviewCard(), dailyAccountCard(), card(null, githubCard()), await allowlistCard());
   return cards;
 }
 
