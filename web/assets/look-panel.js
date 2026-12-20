@@ -17,6 +17,10 @@ const STRINGS = {
     compactPage: 'Компактно: без рядка каналу й опису під відео', hideGame: 'Сховати плашку гри', theatreToggle: 'Режим кінотеатру',
     allColours: 'Усі кольори', autoColour: 'Автоматично', colourLine: 'Рамки', colourLive: 'Позначка «наживо»', designSection: 'Мій дизайн',
     designNote: 'Збережіть свій вигляд як код, файл або посилання й поділіться ним. Він працює на будь-якому сайті SyrnykCast.',
+    offerDesign: 'Запропонувати стримеру', offerQueued: 'Надіслано: стример побачить дизайн і вирішить, чи додати його в галерею.',
+    offerAlready: 'Цей дизайн уже є в галереї або чекає на стримера.', offerTooMany: 'У вас уже три дизайни чекають на стримера. Дочекайтеся його рішення.',
+    offerFull: 'Стример ще не переглянув попередні пропозиції. Спробуйте пізніше.', offerNeedsName: 'Дайте дизайну назву, щоб запропонувати його.',
+    offerSignIn: 'Щоб запропонувати дизайн стримеру, увійдіть на сайт.',
     galleryTitle: 'Дизайни від стримера', galleryNote: 'Стример зібрав для глядачів готові дизайни. Натисніть назву, щоб застосувати; свій вигляд перед тим можна зберегти кодом.', galleryHasCss: 'з власним CSS',
     designName: 'Назва дизайну', unnamedDesign: 'без назви', copyCode: 'Скопіювати код', copyLink: 'Скопіювати посилання',
     downloadFile: 'Зберегти файлом', pasteHere: 'Вставте код, посилання або тему стримера', applyPasted: 'Застосувати вставлене',
@@ -59,6 +63,10 @@ const STRINGS = {
     compactPage: 'Compact: no channel row or description under the video', hideGame: 'Hide the game strip', theatreToggle: 'Theatre mode',
     allColours: 'All colours', autoColour: 'Automatic', colourLine: 'Borders', colourLive: 'Live mark', designSection: 'My design',
     designNote: 'Save your look as a code, a file or a link and share it. It works on every SyrnykCast site.', designName: 'Design name',
+    offerDesign: 'Offer to the streamer', offerQueued: 'Sent: the streamer will see the design and decide whether to add it to the gallery.',
+    offerAlready: 'This design is already in the gallery or waiting for the streamer.', offerTooMany: 'Three of your designs already wait for the streamer. Wait for their decision.',
+    offerFull: 'The streamer has not looked at earlier offers yet. Try later.', offerNeedsName: 'Give the design a name to offer it.',
+    offerSignIn: 'Sign in to the site to offer a design to the streamer.',
     galleryTitle: 'Designs from the streamer', galleryNote: 'The streamer picked ready designs for viewers. Press a name to apply it; you can save your own look as a code first.', galleryHasCss: 'with custom CSS',
     unnamedDesign: 'unnamed', copyCode: 'Copy code', copyLink: 'Copy link', downloadFile: 'Save as a file',
     pasteHere: 'Paste a code, a link or a streamer theme', applyPasted: 'Apply pasted', openFile: 'Open a file',
@@ -322,6 +330,20 @@ export async function openLookDialog(dialog) {
       copyWithNote(link, url, url.length > LONG_LINK ? t('linkTooLong') : t('copied'));
     } });
     const code = el('button', { type: 'button', text: t('copyCode'), onclick: () => copyWithNote(code, JSON.stringify(design())) });
+    const answers = { queued: 'offerQueued', already_there: 'offerAlready', too_many: 'offerTooMany', queue_full: 'offerFull', unusable: 'designBad' };
+    const offer = el('button', { type: 'button', text: t('offerDesign'), onclick: async () => {
+      if (!prefs.name?.trim()) { message.textContent = t('offerNeedsName'); message.className = 'err'; return; }
+      offer.disabled = true;
+      try {
+        const result = await api('/api/v1/me/design-suggestions', { method: 'POST', body: { name: prefs.name, code: look.encodeLink(design()) } });
+        message.textContent = t(answers[result.outcome] || 'designBad');
+        message.className = result.outcome === 'queued' ? 'note' : 'err';
+      } catch (error) {
+        // A signed-out viewer gets the server's «Спершу увійдіть.»; this window says it in the page's language.
+        message.textContent = !error.data || error.data.error === 'Спершу увійдіть.' ? t('offerSignIn') : error.data.error;
+        message.className = 'err';
+      } finally { offer.disabled = false; }
+    } });
     const offered = (data.designs || []).map((entry) => {
       let incoming = null;
       try { incoming = look.readDesign(`#design=${entry.code}`); } catch { return null; }
@@ -333,7 +355,7 @@ export async function openLookDialog(dialog) {
     return el('section', { class: 'stack' }, el('h3', { text: t('designSection') }), gallery, el('p', { class: 'note', text: t('designNote') }),
       el('label', { class: 'field' }, t('designName'), name),
       el('div', { class: 'row' }, code, link,
-        el('button', { type: 'button', text: t('downloadFile'), onclick: () => download(fileName(prefs.name), JSON.stringify(design(), null, 2)) })),
+        el('button', { type: 'button', text: t('downloadFile'), onclick: () => download(fileName(prefs.name), JSON.stringify(design(), null, 2)) }), offer),
       pasted, el('div', { class: 'row' },
         el('button', { type: 'button', class: 'primary', text: t('applyPasted'), onclick: () => take(pasted.value) }),
         el('button', { type: 'button', text: t('openFile'), onclick: () => file.click() }), file),

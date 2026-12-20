@@ -418,31 +418,35 @@ pub struct GalleryDesign {
 /// is cut down to its code.
 fn clean_gallery(designs: &[GalleryDesign]) -> Vec<GalleryDesign> {
     let mut kept: Vec<GalleryDesign> = Vec::new();
-    for design in designs {
-        let code = design
+    for design in designs.iter().filter_map(GalleryDesign::cleaned) {
+        if !kept.iter().any(|other| other.code == design.code) && kept.len() < MAX_GALLERY_DESIGNS {
+            kept.push(design);
+        }
+    }
+    kept
+}
+
+impl GalleryDesign {
+    /// The design with a trimmed name and a bare code, or `None` when either is unusable.
+    #[must_use]
+    pub fn cleaned(&self) -> Option<Self> {
+        let code = self
             .code
             .trim()
             .rsplit_once("#design=")
-            .map_or(design.code.trim(), |(_, code)| code)
+            .map_or(self.code.trim(), |(_, code)| code)
             .trim_end_matches('=');
         let usable = !code.is_empty()
             && code.len() <= MAX_DESIGN_CODE
             && code
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-        let name = short(&design.name, 60, "");
-        if usable
-            && !name.is_empty()
-            && !kept.iter().any(|other| other.code == code)
-            && kept.len() < MAX_GALLERY_DESIGNS
-        {
-            kept.push(GalleryDesign {
-                name,
-                code: code.to_owned(),
-            });
-        }
+        let name = short(&self.name, 60, "");
+        (usable && !name.is_empty()).then(|| Self {
+            name,
+            code: code.to_owned(),
+        })
     }
-    kept
 }
 
 /// True for a lowercase SHA-256 in hexadecimal.

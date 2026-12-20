@@ -22,6 +22,7 @@ pub mod config;
 pub mod crypto;
 pub mod dashboard;
 pub mod db;
+pub mod design_suggestions;
 pub mod directory;
 pub mod disk;
 pub mod donatello;

@@ -1459,6 +1459,27 @@ async function lookPanel() {
     el('input', { class: 'grow', value: entry.code, spellcheck: false, placeholder: 'Посилання з #design= або код', 'aria-label': 'Посилання на дизайн', oninput: (event) => { entry.code = event.target.value; } }),
     el('button', { type: 'button', text: 'Прибрати', onclick: () => { designs.splice(index, 1); drawDesigns(); } }))));
   const addDesign = el('button', { type: 'button', text: 'Додати дизайн', onclick: () => { designs.push({ name: '', code: '' }); drawDesigns(); } });
+  // Designs viewers offered (В-173): nothing reaches the gallery before a choice here.
+  const offered = el('div', { class: 'stack' });
+  const loadOffered = async () => {
+    const state = await api('/api/v1/admin/design-suggestions');
+    const decide = (entry, add) => async () => {
+      const result = await run(() => api(`/api/v1/admin/design-suggestions/${entry.id}`, { method: 'POST', body: { add } }), add ? 'Дизайн додано в галерею.' : 'Пропозицію відхилено.');
+      if (!result) return;
+      designs.splice(0, designs.length, ...result.gallery.map((design) => ({ ...design })));
+      data.settings.design_gallery = result.gallery;
+      drawDesigns();
+      loadOffered();
+    };
+    offered.replaceChildren(el('h3', { text: 'Пропозиції глядачів' }),
+      ...(state.waiting.length ? state.waiting.map((entry) => el('div', { class: 'row' },
+        el('span', { class: 'grow', text: `«${entry.name}» від ${entry.from}, ${formatTime(entry.created_at)}` }),
+        el('a', { href: `/#design=${entry.code}`, target: '_blank', rel: 'noopener', text: 'Подивитися' }),
+        el('button', { type: 'button', text: 'Додати', disabled: state.gallery_full, onclick: decide(entry, true) }),
+        el('button', { type: 'button', text: 'Відхилити', onclick: decide(entry, false) })))
+        : [el('p', { class: 'note', text: 'Поки що ніхто нічого не запропонував. Глядачі надсилають свої дизайни кнопкою «Запропонувати стримеру» у вікні «Aa».' })]));
+  };
+  loadOffered().catch((error) => offered.replaceChildren(el('p', { class: 'err', text: error.message })));
   const save = () => saveSettings((next) => Object.assign(next, {
     theme: state.theme, palette: state.palette, layout: state.layout, own_look: state.own,
     custom_css: css.value, custom_header_html: header.value, custom_footer_html: footer.value,
@@ -1474,7 +1495,7 @@ async function lookPanel() {
     card('Дизайни для глядачів',
       el('p', { class: 'note', text: 'Глядачі бачать ці дизайни у вікні «Aa» і застосовують одним натисканням. Щоб додати свій, налаштуйте вигляд на сторінці каналу, у вікні «Aa» натисніть «Скопіювати посилання» й вставте його сюди. Дизайн із власним CSS глядач бачить із позначкою.' }),
       designList, addDesign,
-      el('p', { class: 'note', text: 'До 24 дизайнів. Зміни діють після «Зберегти вигляд» унизу.' })),
+      el('p', { class: 'note', text: 'До 24 дизайнів. Зміни діють після «Зберегти вигляд» унизу.' }), offered),
     card('Шрифт і розміри',
       select('font', 'Шрифт', FONT_NAMES), el('p', { class: 'note', text: 'Ubuntu Sans і Fixel вбудовано в сайт. Інші шрифти беруться з пристрою глядача: сайт нічого не завантажує зі сторонніх серверів.' }),
       number('text_scale', 'Розмір інтерфейсу', [80, 160, 5], ' %'), number('chat_scale', 'Розмір тексту чату', [80, 220, 5], ' %'),

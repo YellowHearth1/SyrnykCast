@@ -131,7 +131,11 @@ also the artist's drawings; VIP and «verified channel» have simple badges for 
 
 **«Дизайни для глядачів» (Designs for viewers):** ready designs viewers apply with one press in their «Aa» window. Set up
 a look on the channel page, press «Скопіювати посилання» (Copy link) in the «Aa» window and paste the link here with a
-name. Up to 24 designs; a design with its own CSS is marked for viewers.
+name. Up to 24 designs; a design with its own CSS is marked for viewers. Signed-in viewers can offer their own designs
+with «Запропонувати стримеру» (Offer to the streamer) in the «Aa» window; the offers wait under «Пропозиції глядачів»
+(Viewers' offers) on this card, where «Подивитися» (Look) opens one, «Додати» (Add) puts it into the gallery and
+«Відхилити» (Turn down) removes it. Nothing reaches other viewers before your choice; each viewer can have three offers
+waiting.
 
 ## «Сайт» (Site)
 

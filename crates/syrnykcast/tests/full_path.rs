@@ -4432,6 +4432,84 @@ async fn the_streamer_offers_viewer_designs_on_the_site() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn viewers_offer_designs_and_the_streamer_decides() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (olena, _) = signed_in_viewer(&h, "olena").await;
+    let (viewer, _) = signed_in_viewer(&h, "taras").await;
+    let offer = |name: &str, code: &str| json!({"name": name, "code": code});
+
+    let url = "/api/v1/me/design-suggestions";
+    assert_eq!(
+        Browser::new(&h.base)
+            .post(url, offer("Ніч", "eyJhIjoxfQ"))
+            .await
+            .0,
+        401
+    );
+    let outcome = |answer: (u16, Value)| answer.1["outcome"].as_str().unwrap().to_owned();
+    assert_eq!(
+        outcome(olena.post(url, offer("Ніч", "eyJhIjoxfQ")).await),
+        "queued"
+    );
+    assert_eq!(
+        outcome(viewer.post(url, offer("Копія", "eyJhIjoxfQ")).await),
+        "already_there"
+    );
+    assert_eq!(
+        outcome(olena.post(url, offer("Скрипт", "<b>")).await),
+        "unusable"
+    );
+    for code in ["eyJiIjoyfQ", "eyJjIjozfQ"] {
+        assert_eq!(outcome(olena.post(url, offer("Ще", code)).await), "queued");
+    }
+    assert_eq!(
+        outcome(olena.post(url, offer("Забагато", "eyJkIjo0fQ")).await),
+        "too_many"
+    );
+
+    // Viewers do not see the queue, and nothing reaches the gallery before the streamer's choice.
+    assert_eq!(viewer.get("/api/v1/admin/design-suggestions").await.0, 403);
+    assert_eq!(
+        Browser::new(&h.base).get("/api/v1/look").await.1["designs"],
+        json!([])
+    );
+    let queue = owner.get("/api/v1/admin/design-suggestions").await.1;
+    let waiting = queue["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 3, "{queue}");
+    assert_eq!(waiting[0]["name"], "Ніч");
+    let first = waiting[0]["id"].as_i64().unwrap();
+    let second = waiting[1]["id"].as_i64().unwrap();
+    let decide = |id: i64| format!("/api/v1/admin/design-suggestions/{id}");
+    let (status, added) = owner.post(&decide(first), json!({"add": true})).await;
+    assert_eq!(status, 200, "{added}");
+    assert_eq!(
+        added["gallery"],
+        json!([{"name": "Ніч", "code": "eyJhIjoxfQ"}])
+    );
+    assert_eq!(
+        owner.post(&decide(second), json!({"add": false})).await.0,
+        200
+    );
+    assert_eq!(
+        owner.post(&decide(second), json!({"add": false})).await.0,
+        404
+    );
+    assert_eq!(
+        Browser::new(&h.base).get("/api/v1/look").await.1["designs"],
+        json!([{"name": "Ніч", "code": "eyJhIjoxfQ"}])
+    );
+    assert_eq!(
+        owner.get("/api/v1/admin/design-suggestions").await.1["waiting"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 /// The event stream of a program such as RustTheater: no cookies, no `Origin`, only the token.
 async fn app_socket(base: &str, secret: &str) -> Socket {
     let url = format!("{}/api/v1/app/events", base.replacen("http", "ws", 1));
