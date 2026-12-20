@@ -235,6 +235,59 @@ mod tests {
         assert_eq!(fresh, [0, 2, b'a', b'b']);
     }
 
+    /// Random streams cut at random places: whatever arrives, the parser never panics, never
+    /// returns a packet longer than allowed, and gives the same packets however the bytes come.
+    #[test]
+    fn any_stream_cut_anywhere_gives_the_same_packets() {
+        let mut seed: u64 = 0x5eed_cafe;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            seed >> 33
+        };
+        for _ in 0..2_000 {
+            let mut stream = Vec::new();
+            let mut expected = Vec::new();
+            for _ in 0..(next() % 6) {
+                let length = usize::try_from(next() % 40).unwrap() + 1;
+                let packet: Vec<u8> = (0..length).map(|_| (next() & 0xff) as u8).collect();
+                stream.extend_from_slice(&u16::try_from(length).unwrap().to_be_bytes());
+                stream.extend_from_slice(&packet);
+                expected.push(packet);
+            }
+            if next() % 4 == 0 {
+                // Garbage at the end: either a bad length, which closes the stream, or a part.
+                stream.extend((0..next() % 5).map(|_| (next() & 0xff) as u8));
+            }
+            let mut buffer = Vec::new();
+            let mut frames = Vec::new();
+            let mut open = true;
+            let mut rest = stream.as_slice();
+            while !rest.is_empty() && open {
+                let cut = usize::try_from(next()).unwrap() % rest.len() + 1;
+                buffer.extend_from_slice(&rest[..cut]);
+                rest = &rest[cut..];
+                open = take_frames(&mut buffer, &mut frames);
+            }
+            assert!(
+                frames
+                    .iter()
+                    .all(|frame| !frame.is_empty() && frame.len() <= MAX_FRAME)
+            );
+            assert_eq!(
+                frames[..expected.len().min(frames.len())],
+                expected[..expected.len().min(frames.len())]
+            );
+            if open {
+                assert!(
+                    frames.len() >= expected.len(),
+                    "every whole packet came out"
+                );
+            }
+        }
+    }
+
     #[test]
     fn one_address_cannot_take_every_place() {
         let mut door = TcpDoor::bind("127.0.0.1:0".parse().unwrap()).unwrap();
