@@ -13760,6 +13760,7 @@ async fn chat_reaches_many_viewers_quickly() {
         })
         .collect();
 
+    let (cpu_before, _) = process_use();
     let mut sent = Vec::with_capacity(MESSAGES);
     for number in 0..MESSAGES {
         sent.push(started.elapsed());
@@ -13775,6 +13776,7 @@ async fn chat_reaches_many_viewers_quickly() {
                 .map(|(got, at)| got.saturating_sub(*at)),
         );
     }
+    let (cpu_after, memory_kib) = process_use();
     delays.sort();
     let at = |share: f64| {
         let index = ((delays.len() - 1) as f64 * share).round() as usize;
@@ -13788,9 +13790,39 @@ async fn chat_reaches_many_viewers_quickly() {
         at(0.99),
         at(1.0)
     );
+    // Server and test clients share this process, so both numbers are an upper bound for the
+    // server (В-689).
+    eprintln!(
+        "process while messages went out: {:.1} s of processor time over {:.1} s, {} MiB of memory",
+        cpu_after - cpu_before,
+        (MESSAGES as f64) * 1.1,
+        memory_kib / 1024
+    );
     assert_eq!(delays.len(), listeners * MESSAGES);
     assert!(
         at(0.95) < 1000,
         "95% of deliveries should take under a second"
     );
+}
+
+/// Processor seconds this process used so far and its resident memory in KiB, from `/proc`.
+fn process_use() -> (f64, u64) {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let fields: Vec<&str> = stat
+        .rsplit_once(')')
+        .map(|(_, rest)| rest.split_whitespace().collect())
+        .unwrap_or_default();
+    // utime and stime are fields 14 and 15; after the name they are the 12th and 13th.
+    let ticks: f64 = [11, 12]
+        .iter()
+        .filter_map(|index| fields.get(*index)?.parse::<f64>().ok())
+        .sum();
+    let memory = std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|value| value.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    // Linux counts in clock ticks of 1/100 s on every common configuration.
+    (ticks / 100.0, memory)
 }
