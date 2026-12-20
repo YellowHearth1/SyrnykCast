@@ -75,6 +75,12 @@ A ban hides the person's messages from the last hour; the box «Під час б
 лише за останню годину» (With a ban, delete all of their messages, not only the last hour) under the reason hides all of
 them from the site's chat and its history.
 
+Moderators can also type commands in the chat, as on Twitch: `/ban name [reason]`, `/timeout name [seconds or 10m, 1h,
+1d] [reason]` (ten minutes without a length), `/unban name` (also lifts a timeout), and, for the owner, `/mod`, `/unmod`,
+`/vip` and `/unvip` with a name. The name is looked up among those who wrote in the chat during the last week; when it
+fits nobody or several people, nothing happens and the card is the way. Commands never reach the chat, and the owner and
+other moderators cannot be punished this way. Roles go only to people with an account on the site.
+
 The owner also sees the **«Увімкнути режим фільму»** (Turn on film mode) button in the Studio: the film goes only to your
 site, and Twitch and YouTube get a blurred picture through RustTheater ([details](cinema.md#film-mode)).
 

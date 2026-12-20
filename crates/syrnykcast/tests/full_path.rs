@@ -4510,6 +4510,73 @@ async fn viewers_offer_designs_and_the_streamer_decides() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn moderators_use_chat_commands_like_on_twitch() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (olena, _) = signed_in_viewer(&h, "olena").await;
+    let (taras, _) = signed_in_viewer(&h, "taras").await;
+    let name = olena.get("/api/v1/me").await.1["viewer"]["display_name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut staff = owner.socket().await;
+    async fn command(socket: &mut Socket, text: String) -> Value {
+        let frame = json!({"t": "send", "text": text}).to_string();
+        socket.send(Message::Text(frame.into())).await.unwrap();
+        expect(socket, |frame| {
+            frame["t"] == "notice" || frame["t"] == "error"
+        })
+        .await
+    }
+
+    // Nobody of that name wrote yet: nothing happens, and the command never reaches the chat.
+    let answer = command(&mut staff, format!("/ban {name}")).await;
+    assert_eq!(answer["t"], "error", "{answer}");
+    assert_eq!(try_to_write(&olena, "привіт").await, "");
+
+    let answer = command(&mut staff, format!("/timeout @{name} 10m флуд")).await;
+    assert_eq!(answer["t"], "notice", "{answer}");
+    assert!(
+        !try_to_write(&olena, "ще раз").await.is_empty(),
+        "a timeout keeps her quiet"
+    );
+    let sanctions = owner.get("/api/v1/mod/sanctions").await.1.to_string();
+    assert!(
+        sanctions.contains("флуд") && sanctions.contains("timeout"),
+        "{sanctions}"
+    );
+    assert_eq!(
+        command(&mut staff, format!("/unban {name}")).await["t"],
+        "notice"
+    );
+    assert_eq!(try_to_write(&olena, "дякую").await, "");
+
+    // Roles: the owner makes her a moderator; a viewer without the right gets a refusal.
+    assert_eq!(
+        command(&mut staff, format!("/mod {name}")).await["t"],
+        "notice"
+    );
+    let me = olena.get("/api/v1/me").await.1;
+    assert!(
+        me["viewer"]["roles"].to_string().contains("moderator"),
+        "{me}"
+    );
+    let mut viewer = taras.socket().await;
+    let refused = command(&mut viewer, format!("/ban {name}")).await;
+    assert_eq!(refused["t"], "error", "{refused}");
+    assert_eq!(
+        command(&mut staff, format!("/unmod {name}")).await["t"],
+        "notice"
+    );
+    let history = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert!(
+        !history.contains("/ban") && !history.contains("/mod"),
+        "{history}"
+    );
+}
+
 /// The event stream of a program such as RustTheater: no cookies, no `Origin`, only the token.
 async fn app_socket(base: &str, secret: &str) -> Socket {
     let url = format!("{}/api/v1/app/events", base.replacen("http", "ws", 1));

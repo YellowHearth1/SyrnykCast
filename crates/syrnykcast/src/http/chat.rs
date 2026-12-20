@@ -222,25 +222,53 @@ impl Drop for Watching<'_> {
     }
 }
 
-async fn handle_frame(app: &App, viewer: Option<&Viewer>, text: &str) -> Option<String> {
+/// What the server tells the one person whose frame it handled.
+enum Reply {
+    /// Something did not work.
+    Error(String),
+    /// Good news, such as a chat command that worked.
+    Notice(String),
+}
+
+/// A chat command such as `/ban` from a moderator, or `None` when the text is an ordinary message.
+async fn chat_command(app: &App, viewer: &Viewer, text: &str) -> Option<Reply> {
+    if !text.starts_with('/') {
+        return None;
+    }
+    match crate::slash_commands::run(app, viewer, text).await {
+        Ok(Some(crate::slash_commands::Answer::Done(done))) => Some(Reply::Notice(done)),
+        Ok(Some(crate::slash_commands::Answer::Refused(why))) => Some(Reply::Error(why)),
+        Ok(None) => None,
+        Err(error) => {
+            tracing::error!(%error, "chat command failed");
+            Some(Reply::Error("Не вдалося виконати команду.".into()))
+        }
+    }
+}
+
+async fn handle_frame(app: &App, viewer: Option<&Viewer>, text: &str) -> Option<Reply> {
+    let refuse = |text: &str| Some(Reply::Error(text.to_owned()));
     let Ok(ClientFrame::Send { text, reply_to }) = serde_json::from_str(text) else {
-        return Some("Некоректне повідомлення.".into());
+        return refuse("Некоректне повідомлення.");
     };
     let Some(viewer) = viewer else {
-        return Some("Щоб писати в чат, увійдіть.".into());
+        return refuse("Щоб писати в чат, увійдіть.");
     };
     // Roles may change during a long connection, so they are read again for each message.
     let current = match crate::people::viewer_by_id(app, viewer.id.clone()).await {
         Ok(Some(current)) => current,
-        _ => return Some("Сеанс більше не дійсний.".into()),
+        _ => return refuse("Сеанс більше не дійсний."),
     };
+    if let Some(reply) = chat_command(app, &current, &text).await {
+        return Some(reply);
+    }
     match chat::post_local(app, &current, &text, reply_to).await {
         Ok(()) => None,
         Err(ChatRefusal::Internal(error)) => {
             tracing::error!(%error, "chat message failed");
-            Some("Не вдалося надіслати повідомлення.".into())
+            refuse("Не вдалося надіслати повідомлення.")
         }
-        Err(refusal) => Some(refusal.to_string()),
+        Err(refusal) => Some(Reply::Error(refusal.to_string())),
     }
 }
 
@@ -264,9 +292,9 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
             incoming = receiver.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     let now = u64::try_from(syrnyk_bridge::now_ms()).unwrap_or(0);
-                    let error = match gate.admit(now) {
+                    let reply = match gate.admit(now) {
                         Admission::Handle => handle_frame(&app, viewer.as_ref(), text.as_str()).await,
-                        Admission::Warn => Some(ChatRefusal::TooFast.to_string()),
+                        Admission::Warn => Some(Reply::Error(ChatRefusal::TooFast.to_string())),
                         Admission::Drop => None,
                         Admission::Close => {
                             tracing::info!("chat connection closed for flooding");
@@ -275,8 +303,12 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                             return;
                         }
                     };
-                    if let Some(error) = error {
-                        let frame = json!({ "t": "error", "message": error }).to_string();
+                    if let Some(reply) = reply {
+                        let frame = match reply {
+                            Reply::Error(message) => json!({ "t": "error", "message": message }),
+                            Reply::Notice(message) => json!({ "t": "notice", "message": message }),
+                        }
+                        .to_string();
                         if sender.send(Message::Text(frame.into())).await.is_err() {
                             return;
                         }

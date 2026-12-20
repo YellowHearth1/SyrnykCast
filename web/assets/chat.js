@@ -647,6 +647,7 @@ export class Chat {
     else if (event.t === 'status') this.onStatus?.(event.status);
     else if (event.t === 'connection') this.onConnection?.(event);
     else if (event.t === 'error') this.showError(event.message);
+    else if (event.t === 'notice') this.showNotice(event.message);
     else if (event.t === 'redemption') this.addRedemption(event.redemption);
     else if (event.t === 'achievements_changed') { catalogPromise = null; achievementCatalog(); }
     else if (event.t === 'achievement_earned' && event.person_id === this.viewer?.id) this.celebrate(event.achievement_id);

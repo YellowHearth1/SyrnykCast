@@ -78,6 +78,7 @@ pub mod server;
 pub mod set_marks;
 pub mod settings;
 pub mod site_language;
+pub mod slash_commands;
 pub mod sound_clean;
 pub mod stats;
 pub mod sticker_access;
