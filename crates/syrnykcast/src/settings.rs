@@ -219,6 +219,10 @@ pub struct SiteSettings {
     pub own_look: OwnLook,
     /// Owner's CSS added after the theme.
     pub custom_css: String,
+    /// Viewer designs the streamer offers on the site (В-173): a name and the code from a
+    /// «#design=» link. Viewers see them in their «Вигляд» window and apply one after a look.
+    #[serde(default)]
+    pub design_gallery: Vec<GalleryDesign>,
     /// Sanitised HTML above the player.
     pub custom_header_html: String,
     /// Sanitised HTML at the end of the page.
@@ -263,6 +267,7 @@ impl Default for SiteSettings {
             layout: Layout::default(),
             own_look: OwnLook::default(),
             custom_css: String::new(),
+            design_gallery: Vec::new(),
             custom_header_html: String::new(),
             custom_footer_html: String::new(),
         }
@@ -387,9 +392,55 @@ impl SiteSettings {
         self.look_defaults = LOOK_DEFAULTS;
         self.layout.clamp();
         self.custom_css = limited(&self.custom_css);
+        self.design_gallery = clean_gallery(&self.design_gallery);
         self.custom_header_html = ammonia::clean(&limited(&self.custom_header_html));
         self.custom_footer_html = ammonia::clean(&limited(&self.custom_footer_html));
     }
+}
+
+/// Most designs in the streamer's gallery.
+pub const MAX_GALLERY_DESIGNS: usize = 24;
+/// Longest design code; a longer link is cut by messengers anyway.
+pub const MAX_DESIGN_CODE: usize = 12_000;
+
+/// One design in the streamer's gallery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryDesign {
+    /// What viewers see on the button.
+    pub name: String,
+    /// The base64url code after «#design=»; the page reads and checks it as it does a link.
+    pub code: String,
+}
+
+/// Keeps named designs whose code looks like a design link, without repeats. A whole pasted link
+/// is cut down to its code.
+fn clean_gallery(designs: &[GalleryDesign]) -> Vec<GalleryDesign> {
+    let mut kept: Vec<GalleryDesign> = Vec::new();
+    for design in designs {
+        let code = design
+            .code
+            .trim()
+            .rsplit_once("#design=")
+            .map_or(design.code.trim(), |(_, code)| code)
+            .trim_end_matches('=');
+        let usable = !code.is_empty()
+            && code.len() <= MAX_DESIGN_CODE
+            && code
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+        let name = short(&design.name, 60, "");
+        if usable
+            && !name.is_empty()
+            && !kept.iter().any(|other| other.code == code)
+            && kept.len() < MAX_GALLERY_DESIGNS
+        {
+            kept.push(GalleryDesign {
+                name,
+                code: code.to_owned(),
+            });
+        }
+    }
+    kept
 }
 
 /// True for a lowercase SHA-256 in hexadecimal.
@@ -453,6 +504,24 @@ pub fn safe_link(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_design_gallery_keeps_only_named_design_codes() {
+        let design = |name: &str, code: &str| GalleryDesign {
+            name: name.into(),
+            code: code.into(),
+        };
+        let kept = clean_gallery(&[
+            design(" Нічна ", "https://stream.example.ua/#design=eyJhIjoxfQ"),
+            design("Повтор", "eyJhIjoxfQ=="),
+            design("", "eyJiIjoyfQ"),
+            design("Скрипт", "<script>"),
+            design("Порожній", " "),
+        ]);
+        assert_eq!(kept, [design("Нічна", "eyJhIjoxfQ")]);
+        let many: Vec<_> = (0..40).map(|n| design("Д", &format!("code{n}"))).collect();
+        assert_eq!(clean_gallery(&many).len(), MAX_GALLERY_DESIGNS);
+    }
 
     #[test]
     fn scripts_are_removed_from_custom_html() {

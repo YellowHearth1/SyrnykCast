@@ -115,7 +115,8 @@ ones do not change.
   "presets": [{ "id": "syrnyk", "name_uk": "Сирник", "name_en": "Syrnyk", "high_contrast": false, "palette": { "...": "..." } }],
   "auto": { "dark": "chornytsia", "light": "smetana" },
   "fonts": [{ "id": "system", "stack": "system-ui, …" }],
-  "minimum_contrast": 4.5
+  "minimum_contrast": 4.5,
+  "designs": [{ "name": "Нічний", "code": "eyJzeXJueWtjYXN0X2Rlc2lnbiI6MX0" }]
 }
 ```
 
@@ -131,3 +132,5 @@ Rules for an app (В-162, В-163, В-164):
 5. The streamer's own CSS and HTML do not reach the app: a native interface does not run them.
 6. The own look of a signed-in person the app takes from `/api/v1/me/appearance` by the same rules as the site, and saves
    its changes there (В-164). Fields the app cannot show (for example, `css`) it leaves as they are.
+7. `designs` are viewer designs the streamer offers (В-173): `code` is the same text as after `#design=` in a design
+   link. The «Appearance» window lists them, and a press applies one like a pasted link.

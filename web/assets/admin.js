@@ -1444,17 +1444,29 @@ async function lookPanel() {
   const css = el('textarea', { value: s.custom_css, spellcheck: false });
   const header = el('textarea', { value: s.custom_header_html, spellcheck: false });
   const footer = el('textarea', { value: s.custom_footer_html, spellcheck: false });
+  const designs = (s.design_gallery || []).map((entry) => ({ ...entry }));
+  const designList = el('div', { class: 'stack' });
+  const drawDesigns = () => designList.replaceChildren(...designs.map((entry, index) => el('div', { class: 'row' },
+    el('input', { class: 'grow', value: entry.name, maxLength: 60, placeholder: 'Назва, наприклад «Нічний»', 'aria-label': 'Назва дизайну', oninput: (event) => { entry.name = event.target.value; } }),
+    el('input', { class: 'grow', value: entry.code, spellcheck: false, placeholder: 'Посилання з #design= або код', 'aria-label': 'Посилання на дизайн', oninput: (event) => { entry.code = event.target.value; } }),
+    el('button', { type: 'button', text: 'Прибрати', onclick: () => { designs.splice(index, 1); drawDesigns(); } }))));
+  const addDesign = el('button', { type: 'button', text: 'Додати дизайн', onclick: () => { designs.push({ name: '', code: '' }); drawDesigns(); } });
   const save = () => saveSettings((next) => Object.assign(next, {
     theme: state.theme, palette: state.palette, layout: state.layout, own_look: state.own,
     custom_css: css.value, custom_header_html: header.value, custom_footer_html: footer.value,
+    design_gallery: designs.filter((entry) => entry.name.trim() && entry.code.trim()),
   }));
 
-  drawGallery(); drawColours(); refresh();
+  drawGallery(); drawColours(); refresh(); drawDesigns();
   return [
     card('Тема сайту',
       el('p', { class: 'note', text: 'Так сайт бачать усі, хто не змінив вигляд для себе. Кожен глядач може вибрати іншу тему, розмір тексту чи шрифт кнопкою «Aa» вгорі сторінки або вимкнути ваше оформлення.' }),
       gallery, custom, colourBox, problems),
     card('Попередній перегляд', preview, el('p', { class: 'note', text: 'Розмір інтерфейсу видно після збереження на самих сторінках.' })),
+    card('Дизайни для глядачів',
+      el('p', { class: 'note', text: 'Глядачі бачать ці дизайни у вікні «Aa» і застосовують одним натисканням. Щоб додати свій, налаштуйте вигляд на сторінці каналу, у вікні «Aa» натисніть «Скопіювати посилання» й вставте його сюди. Дизайн із власним CSS глядач бачить із позначкою.' }),
+      designList, addDesign,
+      el('p', { class: 'note', text: 'До 24 дизайнів. Зміни діють після «Зберегти вигляд» унизу.' })),
     card('Шрифт і розміри',
       select('font', 'Шрифт', FONT_NAMES), el('p', { class: 'note', text: 'Ubuntu Sans і Fixel вбудовано в сайт. Інші шрифти беруться з пристрою глядача: сайт нічого не завантажує зі сторонніх серверів.' }),
       number('text_scale', 'Розмір інтерфейсу', [80, 160, 5], ' %'), number('chat_scale', 'Розмір тексту чату', [80, 220, 5], ' %'),

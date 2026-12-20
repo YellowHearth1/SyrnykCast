@@ -125,6 +125,10 @@ device with a light theme. To change the theme, choose another one in the galler
 updates do not change the theme you chose. The role badges in the chat (owner, moderator, subscriber, follower, bot) are
 also the artist's drawings; VIP and «verified channel» have simple badges for now.
 
+**«Дизайни для глядачів» (Designs for viewers):** ready designs viewers apply with one press in their «Aa» window. Set up
+a look on the channel page, press «Скопіювати посилання» (Copy link) in the «Aa» window and paste the link here with a
+name. Up to 24 designs; a design with its own CSS is marked for viewers.
+
 ## «Сайт» (Site)
 
 - **The shared SyrnykCast feed:** the apps show all SyrnykCast streamers and, separately, newcomers. The site itself

@@ -456,6 +456,7 @@ async fn channel_look(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
         "auto": { "dark": look::DEFAULT_PRESET, "light": look::AUTO_LIGHT_PRESET },
         "fonts": fonts,
         "minimum_contrast": look::MIN_TEXT_CONTRAST,
+        "designs": site.design_gallery,
     }))
 }
 

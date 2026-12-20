@@ -4414,6 +4414,24 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_streamer_offers_viewer_designs_on_the_site() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["design_gallery"] = json!([
+        {"name": "Нічний", "code": "https://stream.example.ua/#design=eyJzeXJueWtjYXN0X2Rlc2lnbiI6MX0"},
+        {"name": "Зламаний", "code": "<img src=x>"},
+        {"name": "", "code": "eyJhIjoxfQ"}
+    ]);
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    let look = Browser::new(&h.base).get("/api/v1/look").await.1;
+    assert_eq!(
+        look["designs"],
+        json!([{"name": "Нічний", "code": "eyJzeXJueWtjYXN0X2Rlc2lnbiI6MX0"}])
+    );
+}
+
 /// The event stream of a program such as RustTheater: no cookies, no `Origin`, only the token.
 async fn app_socket(base: &str, secret: &str) -> Socket {
     let url = format!("{}/api/v1/app/events", base.replacen("http", "ws", 1));
