@@ -137,6 +137,38 @@ function buySection(offer, mine, reload) {
     problem);
 }
 
+/**
+ * The subscribers' Fluxer community (В-632): a one-time invite, and «I joined», which asks the
+ * server to give the role now. Shown only when the streamer connected a community.
+ */
+function fluxerSection() {
+  const box = el('section', { class: 'stack-tight fluxer-community', hidden: true });
+  const status = el('p', { class: 'note', role: 'status' });
+  const joined = el('button', { type: 'button', text: t('fluxerJoined'), hidden: true, onclick: async () => {
+    await api('/api/v1/me/fluxer-role', { method: 'POST', body: {} }).catch(() => null);
+    status.className = 'note';
+    status.textContent = t('fluxerJoinedDone');
+  } });
+  const get = el('button', { type: 'button', class: 'primary', text: t('fluxerInvite'), onclick: async () => {
+    get.disabled = true;
+    try {
+      const invite = await api('/api/v1/me/fluxer-invite', { method: 'POST', body: {} });
+      status.className = 'note';
+      status.replaceChildren(el('a', { href: invite.url, target: '_blank', rel: 'noopener', text: t('fluxerOpen') }), ' ',
+        invite.linked ? t('fluxerReady') : t('fluxerNotLinked'));
+      joined.hidden = !invite.linked;
+    } catch (error) {
+      status.className = 'err';
+      status.textContent = error.message;
+    } finally {
+      get.disabled = false;
+    }
+  } });
+  box.append(el('h3', { text: t('fluxerTitle') }), el('p', { class: 'note', text: t('fluxerNote') }), el('div', { class: 'row' }, get, joined), status);
+  api('/api/v1/fluxer-community').then((answer) => { box.hidden = !answer.offered; }).catch(() => null);
+  return box;
+}
+
 /** Opens the window. `mine` is the viewer's code, wallet and subscription. */
 export function openSubscribe(offer, mine) {
   const dialog = dialogFor();
@@ -148,6 +180,7 @@ export function openSubscribe(offer, mine) {
       el('div', { class: 'row' }, el('h2', { class: 'grow', text: t('subscribeTitle') }), el('button', { type: 'button', text: t('close'), onclick: () => dialog.close() })),
       done ? el('p', { class: 'good', role: 'status', text: done }) : null,
       status ? el('p', { class: 'good', text: (status.trial ? t('trialUntil') : t('subscribedUntil')).replace('{tier}', status.tier_name).replace('{date}', until).replace('{months}', String(status.months)) }) : null,
+      status ? fluxerSection() : null,
       walletSection(offer, data, () => reload()),
       buySection(offer, data, reload)));
   };

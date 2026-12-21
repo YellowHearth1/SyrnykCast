@@ -474,6 +474,14 @@ export default {
   tierMine: 'Ваш рівень',
   // {tier} is the tier name; {date} is the last day of the subscription; {months} is months in total.
   subscribedUntil: 'У вас «{tier}» до {date}, місяців разом: {months}.',
+  fluxerTitle: 'Спільнота Fluxer',
+  fluxerNote: 'Для передплатників є спільнота у Fluxer. Запрошення одноразове й діє добу.',
+  fluxerInvite: 'Отримати запрошення',
+  fluxerOpen: 'Відкрити запрошення',
+  fluxerReady: 'Після вступу ви отримаєте роль передплатника за кілька хвилин.',
+  fluxerNotLinked: 'Щоб отримати роль передплатника, увійдіть на сайт через Fluxer: інакше сайт не знає, хто ви у Fluxer.',
+  fluxerJoined: 'Я вже у спільноті',
+  fluxerJoinedDone: "Перевіряємо. Роль з'явиться за хвилину.",
   // {tier} is the tier name; {date} is the last day of the trial.
   trialUntil: 'У вас пробна підписка «{tier}» до {date} включно: стример подарував її, і вона закінчиться сама.',
   chooseTier: 'Рівень підписки',

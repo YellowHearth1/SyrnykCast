@@ -35,6 +35,7 @@ pub(crate) use admin::{nudity_doubt, store_unchecked};
 mod chat_link;
 mod design_suggestions;
 mod emoji_favourites;
+mod fluxer_community;
 mod my_data;
 pub(crate) mod pages;
 mod push;
@@ -614,6 +615,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(design_suggestions::routes())
         .merge(chat_link::routes())
         .merge(my_data::routes())
+        .merge(fluxer_community::routes())
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())

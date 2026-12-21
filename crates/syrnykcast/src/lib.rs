@@ -34,6 +34,7 @@ pub mod emoji_import;
 pub mod feeds;
 pub mod filter_queue;
 pub mod first_steps;
+pub mod fluxer_community;
 pub mod follow_thanks;
 pub mod follows;
 pub mod fund_goal;

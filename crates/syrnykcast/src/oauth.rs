@@ -76,6 +76,12 @@ pub struct Endpoints {
     pub monobank_poll: std::time::Duration,
     /// Ask monobank to push movements even to a site without HTTPS. Only tests set this.
     pub monobank_hook_anywhere: bool,
+    /// Fluxer's API for the subscribers' community bot, without `/v1`.
+    pub fluxer_api: String,
+    /// Where Fluxer's invites open, followed by the invite's code.
+    pub fluxer_invite: String,
+    /// How often the subscribers' Fluxer roles are checked; tests shorten it.
+    pub fluxer_sync: std::time::Duration,
     /// The NudeNet model file of the nudity filter.
     pub nudenet_model: String,
     /// Where Twitch keeps badge pictures; the server downloads them from nowhere else
@@ -119,6 +125,9 @@ impl Default for Endpoints {
             monobank_api: "https://api.monobank.ua".into(),
             monobank_poll: std::time::Duration::from_secs(61),
             monobank_hook_anywhere: false,
+            fluxer_api: "https://api.fluxer.app".into(),
+            fluxer_invite: "https://fluxer.gg".into(),
+            fluxer_sync: std::time::Duration::from_secs(300),
             nudenet_model: crate::nudity::MODEL_URL.into(),
             twitch_badges: "https://static-cdn.jtvnw.net/badges/v1/".into(),
             extra_safe_hosts: Vec::new(),

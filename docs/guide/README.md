@@ -39,6 +39,7 @@ English gloss.
 29. [Router security](router-security.md): which ports to forward, which never, and what to check in the router itself.
 30. [Statistics and ratings](stats.md): what the streamer sees in «Статистика» (Statistics), the CSV file of streams, the ratings for viewers and how to stay out of them.
 31. [A monobank jar](monobank.md): top-ups of your jar in the chat, viewers' wallets and the fundraising goal; a read-only personal token.
+32. [A Fluxer community for subscribers](fluxer-community.md): a one-time invite and the subscriber role while the subscription lasts.
 
 ## Sign-in and platforms
 

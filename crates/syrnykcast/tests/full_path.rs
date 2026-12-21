@@ -42,6 +42,12 @@ struct Mock {
     mono_info_calls: u32,
     /// The address monobank was asked to push movements to.
     mono_hook: Option<String>,
+    /// Fluxer users in the streamer's community.
+    fluxer_members: Vec<String>,
+    /// Fluxer users who have the subscribers' role.
+    fluxer_with_role: Vec<String>,
+    /// Bodies of the invites the bot made.
+    fluxer_invites: Vec<Value>,
     twitch_bans: Vec<Value>,
     twitch_unbans: Vec<String>,
     webhook_bodies: Vec<(HeaderMap, String)>,
@@ -146,6 +152,82 @@ async fn mono_statement(
         .collect();
     items.reverse();
     Json(Value::Array(items)).into_response()
+}
+
+/// The bot token the imitated Fluxer accepts, and its community, channel and roles.
+const FLUXER_TOKEN: &str = "fluxer.bot-token_1";
+const FLUXER_GUILD: &str = "100";
+
+fn fluxer_bot(headers: &HeaderMap) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        == Some(&format!("Bot {FLUXER_TOKEN}"))
+}
+
+/// The bot as a member of the community: Fluxer's `GET /guilds/{g}/members/@me`.
+async fn fluxer_me(headers: HeaderMap, Path(guild): Path<String>) -> axum::response::Response {
+    if !fluxer_bot(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if guild != FLUXER_GUILD {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"code": "UNKNOWN_GUILD"})),
+        )
+            .into_response();
+    }
+    Json(json!({"user": {"id": "1"}, "roles": ["11"]})).into_response()
+}
+
+/// The community's roles: everyone, «Передплатник» (12) and the bot's role (11) above it.
+async fn fluxer_roles(headers: HeaderMap) -> axum::response::Response {
+    if !fluxer_bot(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(json!([
+        {"id": "11", "position": 2, "permissions": "268435457"},
+        {"id": "12", "position": 1, "permissions": "0"},
+        {"id": FLUXER_GUILD, "position": 0, "permissions": "1024"}
+    ]))
+    .into_response()
+}
+
+async fn fluxer_invite(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    if !fluxer_bot(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    mock.lock().unwrap().fluxer_invites.push(body);
+    Json(json!({"code": "aBc123", "type": 0})).into_response()
+}
+
+/// Gives or takes the role; a person outside the community is an unknown member.
+async fn fluxer_member_role(
+    State(mock): State<Shared>,
+    method: axum::http::Method,
+    headers: HeaderMap,
+    Path((_guild, user, _role)): Path<(String, String, String)>,
+) -> axum::response::Response {
+    if !fluxer_bot(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let mut mock = mock.lock().unwrap();
+    if !mock.fluxer_members.contains(&user) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"code": "UNKNOWN_MEMBER"})),
+        )
+            .into_response();
+    }
+    mock.fluxer_with_role.retain(|given| *given != user);
+    if method == axum::http::Method::PUT {
+        mock.fluxer_with_role.push(user);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// The channel's follower list, as `GET /helix/channels/followers` answers it.
@@ -870,6 +952,13 @@ async fn harness_blocking(
         .route("/helix/clips", any(helix_call))
         .route("/helix/channels/followers", get(twitch_followers))
         .route("/monobank/personal/client-info", get(mono_client_info))
+        .route("/fluxer/v1/guilds/{guild}/members/@me", get(fluxer_me))
+        .route("/fluxer/v1/guilds/{guild}/roles", get(fluxer_roles))
+        .route("/fluxer/v1/channels/{channel}/invites", post(fluxer_invite))
+        .route(
+            "/fluxer/v1/guilds/{guild}/members/{user}/roles/{role}",
+            any(fluxer_member_role),
+        )
         .route("/monobank/personal/webhook", post(mono_set_hook))
         .route(
             "/monobank/personal/statement/{account}/{from}",
@@ -946,6 +1035,9 @@ async fn harness_blocking(
         monobank_api: format!("{mock_base}/monobank"),
         monobank_poll: Duration::from_millis(200),
         monobank_hook_anywhere: true,
+        fluxer_api: format!("{mock_base}/fluxer"),
+        fluxer_invite: "https://fluxer.example".to_owned(),
+        fluxer_sync: Duration::from_millis(200),
         youtube_oembed: format!("{mock_base}/youtube/oembed"),
         wikidata_api: format!("{mock_base}/wikidata/api"),
         kitsu_api: format!("{mock_base}/kitsu"),
@@ -3188,6 +3280,160 @@ async fn the_owners_new_tools_refuse_other_sites_and_viewers() {
         .post("/api/v1/admin/film-mode", json!({"on": true}))
         .await;
     assert_eq!(status, 200, "{set}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subscribers_get_a_fluxer_invite_and_the_role_while_they_pay() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "twitch").await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/twitch", "twitch", "viewer").await;
+    let person = viewer.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        viewer.get("/api/v1/fluxer-community").await.1["offered"],
+        false
+    );
+
+    // The owner's setup: a wrong token and a community without the bot are refused; a role
+    // above the bot's is saved with an explanation.
+    let setup = |token: &str, guild: &str, role: &str| json!({"token": token, "guild_id": guild, "channel_id": "200", "role_id": role});
+    let (status, body) = owner
+        .put(
+            "/api/v1/admin/fluxer-community",
+            setup("wrong", FLUXER_GUILD, "12"),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = owner
+        .put(
+            "/api/v1/admin/fluxer-community",
+            setup(FLUXER_TOKEN, "999", "12"),
+        )
+        .await;
+    assert!(
+        status == 400 && body.to_string().contains("Бота немає"),
+        "{body}"
+    );
+    let (status, body) = owner
+        .put(
+            "/api/v1/admin/fluxer-community",
+            setup(FLUXER_TOKEN, FLUXER_GUILD, "11"),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["problems"].as_array().map(Vec::len), Some(1), "{body}");
+    // An empty token keeps the saved one.
+    let (status, body) = owner
+        .put(
+            "/api/v1/admin/fluxer-community",
+            setup("", FLUXER_GUILD, "12"),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["problems"], json!([]), "{body}");
+    assert!(!body.to_string().contains(FLUXER_TOKEN), "{body}");
+    assert_eq!(viewer.get("/api/v1/admin/fluxer-community").await.0, 403);
+    assert_eq!(
+        viewer.get("/api/v1/fluxer-community").await.1["offered"],
+        true
+    );
+
+    // Only subscribers get an invite.
+    let (status, body) = viewer.post("/api/v1/me/fluxer-invite", json!({})).await;
+    assert!(
+        status == 400 && body.to_string().contains("передплатники"),
+        "{body}"
+    );
+    let mut tiers = owner.get("/api/v1/admin/subscriptions").await.1["settings"].clone();
+    tiers["enabled"] = json!(true);
+    assert_eq!(owner.put("/api/v1/admin/subscriptions", tiers).await.0, 200);
+    let grant = json!({"person_id": person, "tier": 1, "months": 1});
+    assert_eq!(
+        owner
+            .post("/api/v1/admin/subscriptions/grant", grant)
+            .await
+            .0,
+        200
+    );
+    let (status, invite) = viewer.post("/api/v1/me/fluxer-invite", json!({})).await;
+    assert_eq!(status, 200, "{invite}");
+    assert_eq!(invite["url"], "https://fluxer.example/aBc123");
+    assert_eq!(invite["linked"], false, "no Fluxer sign-in yet");
+    assert_eq!(
+        h.mock.lock().unwrap().fluxer_invites.last().unwrap()["max_uses"],
+        1
+    );
+
+    // Signed in with Fluxer: the role comes once they are in the community.
+    let subject = "127.0.0.1:777";
+    let owner_of = person.clone();
+    h.app
+        .db
+        .run(move |db| {
+            db.execute(
+                "INSERT INTO identities (provider, subject, person_id, handle, created_at) VALUES ('fluxer', ?1, ?2, 'olena', 1)",
+                rusqlite::params![subject, owner_of],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        viewer.post("/api/v1/me/fluxer-invite", json!({})).await.1["linked"],
+        true
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(h.mock.lock().unwrap().fluxer_with_role.is_empty());
+    h.mock.lock().unwrap().fluxer_members.push("777".into());
+    assert_eq!(
+        viewer.post("/api/v1/me/fluxer-role", json!({})).await.0,
+        200
+    );
+    eventually("the role", || {
+        h.mock.lock().unwrap().fluxer_with_role == ["777"]
+    })
+    .await;
+    eventually("the panel's count", || {
+        syrnykcast::fluxer_community::status(&h.app).is_some_and(|status| status.with_role == 1)
+    })
+    .await;
+
+    // The subscription ends: the role goes, the person stays in the community.
+    let ended = person.clone();
+    h.app
+        .db
+        .run(move |db| {
+            db.execute(
+                "UPDATE subscriptions SET expires_at = 1 WHERE person_id = ?1",
+                [ended],
+            )
+        })
+        .await
+        .unwrap();
+    eventually("the role taken back", || {
+        h.mock.lock().unwrap().fluxer_with_role.is_empty()
+    })
+    .await;
+    assert_eq!(h.mock.lock().unwrap().fluxer_members, ["777"]);
+
+    assert_eq!(
+        owner
+            .json(
+                reqwest::Method::DELETE,
+                "/api/v1/admin/fluxer-community",
+                None
+            )
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        viewer.get("/api/v1/fluxer-community").await.1["offered"],
+        false
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

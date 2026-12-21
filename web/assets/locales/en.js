@@ -474,6 +474,14 @@ export default {
   tierMine: 'Your tier',
   // {tier} is the tier name; {date} is the last day of the subscription; {months} is months in total.
   subscribedUntil: 'You have «{tier}» until {date}, months in all: {months}.',
+  fluxerTitle: 'Fluxer community',
+  fluxerNote: 'Subscribers have a community on Fluxer. The invite works once and for a day.',
+  fluxerInvite: 'Get an invite',
+  fluxerOpen: 'Open the invite',
+  fluxerReady: 'Once you join, you get the subscriber role within a few minutes.',
+  fluxerNotLinked: "To get the subscriber role, sign in to the site with Fluxer: otherwise the site does not know who you are on Fluxer.",
+  fluxerJoined: "I'm in the community",
+  fluxerJoinedDone: 'Checking. The role appears within a minute.',
   // {tier} is the tier name; {date} is the last day of the trial.
   trialUntil: 'You have a trial of «{tier}» through {date}: a gift from the streamer that ends by itself.',
   chooseTier: 'Subscription tier',

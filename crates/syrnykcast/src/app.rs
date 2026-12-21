@@ -325,6 +325,8 @@ pub struct App {
     pub donatello: crate::donatello::DonatelloState,
     /// Reading the streamer's monobank jar (`monobank`).
     pub monobank: crate::monobank::MonobankState,
+    /// The subscribers' Fluxer community (`fluxer_community`).
+    pub fluxer: crate::fluxer_community::FluxerState,
     /// The nudity filter's model, once loaded (`nudity`).
     pub nudity: crate::nudity::NudityState,
     /// Server-made quality layers, when the server makes them (`transcoding`).
