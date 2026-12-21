@@ -36,6 +36,7 @@ English gloss.
 26. [«Вручну» (Manually) and «Скопіювати опис для ШІ» (Copy a description for AI)](manual-and-ai.md): the «Ручне налаштування» (Manual setup) panel next to each step shows what the wizard did and lets you change it by hand; a description of the problem for a chat assistant, without secrets or addresses.
 27. [Donations from Ko-fi](kofi.md): donations and membership payments from Ko-fi in the chat the same second, by the Ko-fi token.
 28. [Donations from Buy Me a Coffee](buy-me-a-coffee.md): donations and memberships from Buy Me a Coffee in the chat the same second, only with the service's signature.
+29. [Router security](router-security.md): which ports to forward, which never, and what to check in the router itself.
 
 ## Sign-in and platforms
 
