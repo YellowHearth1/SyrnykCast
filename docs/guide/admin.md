@@ -238,6 +238,12 @@ milestones) and tokens for programs, for example RustTheater in OBS. A token is 
 rewards, the queue and channel events (donations, subscriptions, raids, Super Chat), so that the program can play videos
 on them in OBS.
 
+## «Статистика» (Statistics)
+
+Streams, chat, rewards and new people for a week, 30 days or all the time. The **«завантажити»** (download) link above the
+cards gives the same streams as a CSV file (В-57): start and end in UTC, minutes, title, game, the most viewers at once and
+chat messages. The file has no viewer's names, so it can go on your own site or into a spreadsheet.
+
 ## «Вебхуки» (Webhooks)
 
 Notifications to Fluxer and compatible services about a stream starting and ending, messages, moderation. There is a test

@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/v1/admin/stats", get(channel))
+        .route("/api/v1/admin/stats/streams.csv", get(streams_csv))
         .route("/api/v1/admin/ratings", put(show_ratings))
         .route("/api/v1/ratings", get(ratings))
         .route("/api/v1/me/ratings", get(my_choice).put(hide_me))
@@ -36,6 +37,29 @@ async fn channel(
         serde_json::to_value(stats::channel(&app, Period::parse(&query.period)).await?)?;
     answer["ratings_shown"] = json!(stats::shown(&app).await?);
     Ok(Json(answer))
+}
+
+/// The period's streams as a CSV file (В-57); the owner only.
+async fn streams_csv(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<PeriodQuery>,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    require_owner(&app, &headers).await?;
+    let csv = stats::streams_csv(&app, Period::parse(&query.period)).await?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"syrnykcast-streams.csv\"",
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        csv,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]

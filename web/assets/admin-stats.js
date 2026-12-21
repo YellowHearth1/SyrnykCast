@@ -39,6 +39,9 @@ export async function statsPanel(period = 'month') {
     shown.box.checked ? 'Рейтинги видно глядачам.' : 'Рейтинги сховано.'));
   holder.append(
     choose,
+    el('p', { class: 'note' }, 'Етери за цей час одним файлом CSV для таблиці чи власного сайту: ',
+      el('a', { href: `/api/v1/admin/stats/streams.csv?period=${period}`, download: 'syrnykcast-streams.csv', text: 'завантажити' }),
+      '. Лише числа про канал, без імен глядачів; час — UTC.'),
     card('Етери',
       el('div', { class: 'stat-figures' },
         figure(streams.count, 'етерів'), figure(streams.per_week.toLocaleString('uk-UA'), 'на тиждень у середньому'), figure(hoursText(streams.minutes), 'усього в етері'),

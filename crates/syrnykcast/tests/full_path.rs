@@ -11168,6 +11168,40 @@ async fn statistics_and_ratings_count_people_fairly() {
     assert_eq!(stats["ratings_shown"], true);
     let (status, _) = olena.get("/api/v1/admin/stats").await;
     assert_ne!(status, 200);
+    // The same streams as a CSV file (В-57), with no viewer's name in it.
+    let file = owner
+        .raw(
+            reqwest::Method::GET,
+            "/api/v1/admin/stats/streams.csv?period=week",
+            None,
+        )
+        .await;
+    assert_eq!(file.status(), 200);
+    assert!(
+        file.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/csv")
+    );
+    let csv = file.text().await.unwrap();
+    assert!(
+        csv.starts_with(
+            "\u{feff}started_utc,ended_utc,minutes,title,game,peak_viewers,chat_messages\r\n"
+        ),
+        "{csv}"
+    );
+    assert!(!csv.contains("Олена"), "{csv}");
+    assert_ne!(
+        olena
+            .raw(
+                reqwest::Method::GET,
+                "/api/v1/admin/stats/streams.csv",
+                None
+            )
+            .await
+            .status(),
+        200
+    );
 
     // Viewers see the site's people, the owner never.
     let stranger = Browser::new(&h.base);

@@ -458,9 +458,86 @@ pub async fn person_hidden(app: &App, person_id: String) -> Result<bool, AppErro
         .await?)
 }
 
+/// The streams of the period as CSV for the streamer's own site or a spreadsheet (В-57): one
+/// line a stream, newest first, times in UTC. Only numbers about the channel, no viewer's name.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn streams_csv(app: &App, period: Period) -> Result<String, AppError> {
+    let now = now_ms();
+    let since = period.since(now);
+    let rows: Vec<[String; 7]> = app
+        .db
+        .run(move |db| {
+            let mut statement = db.prepare(&format!(
+                "SELECT datetime(s.started_at / 1000, 'unixepoch'),
+                        COALESCE(datetime(s.ended_at / 1000, 'unixepoch'), ''),
+                        (COALESCE(s.ended_at, ?2) - s.started_at) / 60000,
+                        s.title, s.game, s.peak_viewers,
+                        (SELECT COUNT(*) FROM messages WHERE {PEOPLE_MESSAGES}
+                           AND sent_at >= s.started_at AND sent_at <= COALESCE(s.ended_at, ?2))
+                 FROM streams s WHERE s.started_at >= ?1 ORDER BY s.started_at DESC"
+            ))?;
+            let rows = statement
+                .query_map(params![since, now], |row| {
+                    Ok([
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?.to_string(),
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, i64>(5)?.to_string(),
+                        row.get::<_, i64>(6)?.to_string(),
+                    ])
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        })
+        .await?;
+    // The byte order mark lets spreadsheets read the Ukrainian titles as UTF-8.
+    let mut csv = String::from(
+        "\u{feff}started_utc,ended_utc,minutes,title,game,peak_viewers,chat_messages\r\n",
+    );
+    for row in rows {
+        let line: Vec<String> = row.iter().map(|cell| csv_cell(cell)).collect();
+        csv.push_str(&line.join(","));
+        csv.push_str("\r\n");
+    }
+    Ok(csv)
+}
+
+/// One CSV cell (RFC 4180). A cell that a spreadsheet would read as a formula (`=`, `+`, `-`,
+/// `@`, a tab or a carriage return first) gets an apostrophe before it, since a stream title is
+/// the streamer's free text and the file is opened in spreadsheets.
+fn csv_cell(text: &str) -> String {
+    let guarded = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{text}")
+    } else {
+        text.to_owned()
+    };
+    if guarded.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", guarded.replace('"', "\"\""))
+    } else {
+        guarded
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_cells_are_quoted_and_never_read_as_formulas() {
+        assert_eq!(csv_cell("Тихий вечір"), "Тихий вечір");
+        assert_eq!(csv_cell("Hitman, частина 2"), "\"Hitman, частина 2\"");
+        assert_eq!(
+            csv_cell("Він сказав \"привіт\""),
+            "\"Він сказав \"\"привіт\"\"\""
+        );
+        assert_eq!(csv_cell("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
+        assert_eq!(csv_cell("-5"), "'-5");
+        assert_eq!(csv_cell("два\nрядки"), "\"два\nрядки\"");
+    }
 
     fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();
