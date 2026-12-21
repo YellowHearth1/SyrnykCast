@@ -64,6 +64,8 @@ button:disabled { opacity: .6; }
 .badge.platform { background: rgba(0, 0, 0, .72); }
 .count.platform { font-weight: 600; }
 .discover-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.discover-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.discover-filter input { flex: 1 1 14rem; min-width: 0; }
 #discover { padding: 18px 22px 28px; }
 .toast { position: fixed; left: 50%; bottom: 22px; z-index: 5; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 8px 10px 8px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .45); transform: translateX(-50%); }
 .toast button { background: var(--accent); color: var(--on-accent); }

@@ -96,6 +96,10 @@ pub struct DirectorySettings {
     pub enabled: bool,
     /// Nostr relays the note goes to.
     pub relays: Vec<String>,
+    /// The language the streamer speaks, for the list's filter (В-353); empty when not given.
+    pub language: String,
+    /// The channel's topics for the list's filter and search (В-353).
+    pub topics: Vec<String>,
 }
 
 impl Default for DirectorySettings {
@@ -108,6 +112,8 @@ impl Default for DirectorySettings {
                 .iter()
                 .map(|relay| (*relay).to_owned())
                 .collect(),
+            language: String::new(),
+            topics: Vec::new(),
         }
     }
 }
@@ -129,6 +135,9 @@ impl DirectorySettings {
             }
         }
         self.relays = seen;
+        self.language = syrnyk_client::directory::clean_language(&self.language);
+        self.topics =
+            syrnyk_client::directory::clean_topics(self.topics.iter().map(String::as_str));
     }
 }
 

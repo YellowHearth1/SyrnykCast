@@ -12,6 +12,7 @@ const STRINGS = {
     discoverTitle: 'Стримери SyrnykCast', refresh: 'Оновити', loading: 'Шукаю стримерів…',
     discoverNote: 'Усі, хто веде етери на SyrnykCast. Список зібрано з відкритих ретрансляторів, кожен канал підтвердив його сайт.',
     newcomers: 'Нові стримери', everyone: 'Усі стримери', nobody: 'Поки що нікого не знайдено. Спробуйте оновити пізніше.',
+    search: 'Пошук: назва, гра чи тема', anyLanguage: 'Усі мови', noMatch: 'Нікого не знайдено за цим пошуком.',
     follow: 'Стежити', followed: 'Ви стежите', chat: 'Чат окремо', mini: 'Міні-вікно', studio: 'Студія', notify: 'Сповіщати', remove: 'Прибрати',
     removed: 'Канал прибрано.', undo: 'Повернути', badge: 'НАЖИВО', newBadge: 'НОВИЙ', openOn: 'Відкрити на', viewers: ['глядач', 'глядачі', 'глядачів'],
     footnote: 'Застосунок раз на хвилину питає сайти каналів, чи йде етер. Канали Twitch і YouTube відкриваються як їхні звичайні сторінки.',
@@ -27,6 +28,7 @@ const STRINGS = {
     discoverTitle: 'SyrnykCast streamers', refresh: 'Refresh', loading: 'Looking for streamers…',
     discoverNote: 'Everyone who streams with SyrnykCast. The list comes from open relays, and each channel is confirmed by its own site.',
     newcomers: 'New streamers', everyone: 'All streamers', nobody: 'Nobody found yet. Try refreshing later.',
+    search: 'Search: name, game or topic', anyLanguage: 'All languages', noMatch: 'Nobody matches this search.',
     follow: 'Follow', followed: 'Following', chat: 'Pop out chat', mini: 'Mini window', studio: 'Studio', notify: 'Notify', remove: 'Remove',
     removed: 'Channel removed.', undo: 'Undo', badge: 'LIVE', newBadge: 'NEW', openOn: 'Open on', viewers: ['viewer', 'viewers', 'viewers'],
     footnote: 'Once a minute the app asks each channel\'s site whether it is live. Twitch and YouTube channels open as their usual pages.',
@@ -159,14 +161,45 @@ function section(title, items) {
   return items.length ? [el('h2', { class: 'section-title', text: title }), el('div', { class: 'cards' }, ...items)] : [];
 }
 
+/** The list's search and language (В-353): what the streamers say about themselves in their notes. */
+const discoverFilter = { query: '', language: '' };
+const languageName = (code) => { try { return new Intl.DisplayNames([language], { type: 'language' }).of(code) || code; } catch { return code; } };
+
+function matches(streamer) {
+  if (discoverFilter.language && streamer.language !== discoverFilter.language) return false;
+  const query = discoverFilter.query.trim().toLowerCase().replace(/^#/, '');
+  if (!query) return true;
+  return [streamer.name, streamer.title, streamer.game, ...(streamer.topics || [])].some((text) => (text || '').toLowerCase().includes(query));
+}
+
+function discoverControls() {
+  const search = el('input', { type: 'search', id: 'discover-search', value: discoverFilter.query, placeholder: t('search'), 'aria-label': t('search') });
+  search.addEventListener('input', () => { discoverFilter.query = search.value; renderDiscoverCards(); });
+  const codes = [...new Set(streamers.map((item) => item.language).filter(Boolean))].sort();
+  const choice = el('select', { id: 'discover-language', 'aria-label': t('anyLanguage') },
+    el('option', { value: '', text: t('anyLanguage') }), ...codes.map((code) => el('option', { value: code, text: languageName(code) })));
+  choice.value = codes.includes(discoverFilter.language) ? discoverFilter.language : '';
+  choice.addEventListener('change', () => { discoverFilter.language = choice.value; renderDiscoverCards(); });
+  return el('div', { class: 'discover-filter' }, search, codes.length ? choice : null);
+}
+
+function renderDiscoverCards() {
+  const shown = streamers.filter(matches);
+  const live = shown.filter((item) => item.live);
+  const fresh = shown.filter((item) => item.new && !item.live);
+  const rest = shown.filter((item) => !item.live && !item.new);
+  const cards = shown.length
+    ? [...section(t('liveNow'), live.map(streamerCard)), ...section(t('newcomers'), fresh.map(streamerCard)), ...section(t('everyone'), rest.map(streamerCard))]
+    : [el('p', { class: 'empty', text: t('noMatch') })];
+  $('#discover-cards').replaceChildren(...cards);
+}
+
 function renderDiscover() {
   const body = $('#discover-body');
   if (streamers === null) { body.replaceChildren(el('p', { class: 'note', text: t('loading') })); return; }
   if (!streamers.length) { body.replaceChildren(el('p', { class: 'empty', text: t('nobody') })); return; }
-  const live = streamers.filter((item) => item.live);
-  const fresh = streamers.filter((item) => item.new && !item.live);
-  const rest = streamers.filter((item) => !item.live && !item.new);
-  body.replaceChildren(...section(t('liveNow'), live.map(streamerCard)), ...section(t('newcomers'), fresh.map(streamerCard)), ...section(t('everyone'), rest.map(streamerCard)));
+  body.replaceChildren(discoverControls(), el('div', { id: 'discover-cards' }));
+  renderDiscoverCards();
 }
 
 async function loadDiscover(refresh = false) {

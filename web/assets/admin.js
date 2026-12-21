@@ -665,6 +665,10 @@ function directoryCard() {
   const settings = data.settings.directory;
   const enabled = check('Показувати мій канал у загальній стрічці SyrnykCast', settings.enabled);
   const relays = el('textarea', { rows: 3, spellcheck: false, value: settings.relays.join('\n') });
+  // В-353: the list's filter and search in the apps. The muscovite language is never offered.
+  const languages = [['', 'Не вказувати'], ['uk', 'Українська'], ['en', 'English'], ['crh', 'Qırımtatarca'], ['be', 'Беларуская'], ['pl', 'Polski'], ['de', 'Deutsch']];
+  const language = el('select', {}, ...languages.map(([code, name]) => el('option', { value: code, text: name, selected: code === (settings.language || '') })));
+  const topics = input((settings.topics || []).join(', '), { maxLength: 150, placeholder: 'ігри, speedrun, українізатори' });
   const state = el('div', { class: 'stack' });
   const show = (status) => {
     const lines = (status.relays || []).map((item) => el('div', { class: 'list-row' }, el('span', { class: 'grow', text: item.relay }),
@@ -675,9 +679,12 @@ function directoryCard() {
   api('/api/v1/admin/directory').then((answer) => show(answer.status)).catch(() => {});
   return card('Загальна стрічка SyrnykCast',
     el('p', { class: 'note', text: 'Застосунки SyrnykCast показують усіх стримерів, які користуються програмою, і окремо новачків. Сайт сам надсилає підписаний запис про канал на відкриті ретранслятори Nostr, тримати окремий сервер не треба. У записі лише те, що й так видно на сторінці каналу: назва, етер, гра, картинка, кількість глядачів. Запис публічний: його можуть показувати й інші застосунки Nostr для етерів. Поки галочки немає, сайт нічого не надсилає.' }),
-    enabled, field('Ретранслятори', relays, 'Кожен з нового рядка, адреси wss://'),
+    enabled,
+    el('div', { class: 'grid-2' }, field('Мова етерів', language, 'За нею глядачі фільтрують загальну стрічку в застосунку.'),
+      field('Теми каналу', topics, 'До 5 слів через кому; за ними шукають у застосунку.')),
+    field('Ретранслятори', relays, 'Кожен з нового рядка, адреси wss://'),
     el('div', { class: 'row' },
-      el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => saveSettings((next) => { next.directory = { enabled: enabled.box.checked, relays: relays.value.split('\n').map((line) => line.trim()).filter(Boolean) }; }) }),
+      el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => saveSettings((next) => { next.directory = { enabled: enabled.box.checked, relays: relays.value.split('\n').map((line) => line.trim()).filter(Boolean), language: language.value, topics: topics.value.split(',').map((topic) => topic.trim()).filter(Boolean) }; }) }),
       el('button', { type: 'button', text: 'Надіслати зараз', onclick: async () => { const status = await run(() => api('/api/v1/admin/directory/publish', { method: 'POST' }), ''); if (status) show(status); } })),
     state);
 }

@@ -7295,8 +7295,8 @@ async fn the_channel_joins_the_shared_list_with_a_signed_note() {
     let relay = format!("{}/relay", h.mock_base.replacen("http", "ws", 1));
     let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
     settings["site_name"] = json!("Канал Олени");
-    settings["directory"] =
-        json!({"enabled": true, "relays": [relay, "https://not-a-relay.example", relay]});
+    settings["directory"] = json!({"enabled": true, "relays": [relay, "https://not-a-relay.example", relay],
+        "language": "ru", "topics": ["#Ігри", "ігри", "Speedrun", "два слова"]});
     assert_eq!(
         owner
             .put("/api/v1/admin/settings", settings.clone())
@@ -7310,6 +7310,14 @@ async fn the_channel_joins_the_shared_list_with_a_signed_note() {
         json!([relay]),
         "only WebSocket addresses, each once"
     );
+    assert_eq!(
+        saved["settings"]["language"], "",
+        "the muscovite language is never kept"
+    );
+    assert_eq!(saved["settings"]["topics"], json!(["ігри", "speedrun"]));
+    settings["directory"]["language"] = json!("uk");
+    let (status, _) = owner.put("/api/v1/admin/settings", settings.clone()).await;
+    assert_eq!(status, 200);
 
     let (status, published) = owner
         .post("/api/v1/admin/directory/publish", json!({}))
@@ -7329,6 +7337,14 @@ async fn the_channel_joins_the_shared_list_with_a_signed_note() {
     assert_eq!(tag("title").as_deref(), Some("Канал Олени"));
     assert_eq!(tag("status").as_deref(), Some("ended"));
     assert_eq!(tag("t").as_deref(), Some("syrnykcast"));
+    assert_eq!(tag("language").as_deref(), Some("uk"));
+    let topics: Vec<&str> = note
+        .tags
+        .iter()
+        .filter(|tag| tag[0] == "t")
+        .map(|tag| tag[1].as_str())
+        .collect();
+    assert_eq!(topics, ["syrnykcast", "ігри", "speedrun"]);
     let now = syrnyk_bridge_now() / 1_000;
     assert_eq!(
         listing_from(&note, now),

@@ -41,6 +41,43 @@ const MAX_TEXT_CHARS: usize = 200;
 const JOINED_TAG: &str = "syrnykcast_joined";
 /// Custom tag with the current game.
 const GAME_TAG: &str = "game";
+/// Custom tag with the streamer's language.
+const LANGUAGE_TAG: &str = "language";
+/// Topics a channel may give.
+pub const MAX_TOPICS: usize = 5;
+/// Longest topic, in characters.
+pub const MAX_TOPIC_CHARS: usize = 24;
+
+/// A language code as the list keeps it: two or three lowercase Latin letters, never the
+/// muscovite language («Region policy» in AGENTS.md); anything else is no language.
+#[must_use]
+pub fn clean_language(code: &str) -> String {
+    let code = code.trim().to_ascii_lowercase();
+    let usable = (2..=3).contains(&code.len())
+        && code.bytes().all(|byte| byte.is_ascii_lowercase())
+        && !matches!(code.as_str(), "ru" | "rus");
+    if usable { code } else { String::new() }
+}
+
+/// Topics as the list keeps them: lowercase words of letters, digits, `-` and `_`, without a
+/// leading `#`, each once, at most [`MAX_TOPICS`] of at most [`MAX_TOPIC_CHARS`] characters.
+#[must_use]
+pub fn clean_topics<'a>(topics: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for topic in topics {
+        let topic = topic.trim().trim_start_matches('#').to_lowercase();
+        let usable = !topic.is_empty()
+            && topic.chars().count() <= MAX_TOPIC_CHARS
+            && topic
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+            && topic != TAG;
+        if usable && !kept.contains(&topic) && kept.len() < MAX_TOPICS {
+            kept.push(topic);
+        }
+    }
+    kept
+}
 
 /// What a site says about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,6 +104,12 @@ pub struct Listing {
     pub pubkey: String,
     /// When the note was written, Unix seconds.
     pub updated: i64,
+    /// The language the streamer speaks, a lowercase ISO 639 code such as `uk`; empty when not
+    /// given (В-353).
+    pub language: String,
+    /// The channel's own topics for the shared list's filter and search, at most
+    /// [`MAX_TOPICS`] (В-353).
+    pub topics: Vec<String>,
 }
 
 /// A signed Nostr event.
@@ -151,6 +194,13 @@ fn tags_for(listing: &Listing) -> Vec<Vec<String>> {
     }
     if let Some(starts) = listing.starts.filter(|_| listing.live) {
         tags.push(tag("starts", starts.to_string()));
+    }
+    let language = clean_language(&listing.language);
+    if !language.is_empty() {
+        tags.push(tag(LANGUAGE_TAG, language));
+    }
+    for topic in clean_topics(listing.topics.iter().map(String::as_str)) {
+        tags.push(tag("t", topic));
     }
     tags
 }
@@ -271,6 +321,14 @@ pub fn listing_from(event: &Event, now: i64) -> Option<Listing> {
             .unwrap_or(event.created_at),
         pubkey: event.pubkey.clone(),
         updated: event.created_at,
+        language: clean_language(first(event, LANGUAGE_TAG).unwrap_or_default()),
+        topics: clean_topics(
+            event
+                .tags
+                .iter()
+                .filter(|tag| tag.len() >= 2 && tag[0] == "t")
+                .map(|tag| tag[1].as_str()),
+        ),
         site,
     })
 }
@@ -348,7 +406,35 @@ mod tests {
             joined: NOW - 3_600,
             pubkey: String::new(),
             updated: 0,
+            language: "uk".into(),
+            topics: vec!["ігри".into(), "hitman".into()],
         }
+    }
+
+    #[test]
+    fn languages_and_topics_are_kept_plain_and_never_muscovite() {
+        assert_eq!(clean_language(" UK "), "uk");
+        assert_eq!(clean_language("crh"), "crh");
+        assert_eq!(clean_language("ru"), "");
+        assert_eq!(clean_language("RUS"), "");
+        assert_eq!(clean_language("українська"), "");
+        assert_eq!(clean_language("en-GB"), "");
+        assert_eq!(
+            clean_topics([
+                "#Ігри",
+                "ігри",
+                "speedrun",
+                "два слова",
+                "syrnykcast",
+                "",
+                "a",
+                "b",
+                "c",
+                "d"
+            ]),
+            ["ігри", "speedrun", "a", "b", "c"]
+        );
+        assert!(clean_topics(["дуже-довга-тема-на-багато-літер"]).is_empty());
     }
 
     #[test]
@@ -408,6 +494,10 @@ mod tests {
             ("Канал Олени", "Hitman", 42, true)
         );
         assert_eq!(read.starts, Some(NOW - 600));
+        assert_eq!(
+            (read.language.as_str(), read.topics.clone()),
+            ("uk", vec!["ігри".to_owned(), "hitman".to_owned()])
+        );
         assert!(is_new(&read, NOW));
     }
 

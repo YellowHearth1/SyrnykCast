@@ -133,6 +133,8 @@ fn listing(app: &App, site: String, joined: i64) -> Listing {
         joined,
         pubkey: String::new(),
         updated: 0,
+        language: settings.directory.language.clone(),
+        topics: settings.directory.topics.clone(),
         site,
     }
 }
