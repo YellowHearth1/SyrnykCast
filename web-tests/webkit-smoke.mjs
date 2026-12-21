@@ -86,6 +86,39 @@ async function frequentEmoji(session) {
   if (errors.length) throw new Error(`frequent-emoji: ${errors.join('; ')}`);
 }
 
+/** Runs `script` in the page with a callback as its last argument and returns what it passed. */
+const inPage = (session, script, args = []) => wd('POST', `/session/${session}/execute/async`, { script, args });
+
+/**
+ * Favourite emoji from the account (В-196): a favourite saved in the account reaches a browser
+ * that never had it, and the emoji menu shows it under «Обране».
+ */
+async function favouriteEmoji(session) {
+  const saved = await inPage(session, `fetch("/api/v1/me/emoji-favourites", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favourites: ["u:🐝"] }) }).then((r) => arguments[0](r.status));`);
+  check(saved === 200, `saving a favourite emoji in WebKit: ${saved}`);
+  const errors = await visit(session, '/', '.emote-toggle', 'favourite-emoji');
+  await until('the favourite to reach this browser', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return (localStorage.getItem("syrnyk-emotes-v1") || "").includes("u:🐝");', args: [] }));
+  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector(".emote-toggle").click();', args: [] });
+  await until('the emoji menu', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector("#emote-section-fav");', args: [] }));
+  const shown = await wd('POST', `/session/${session}/execute/sync`, { script: 'return document.querySelector("#emote-section-fav .emoji-char")?.textContent || "";', args: [] });
+  check(shown === '🐝', `the account's favourite in the menu: ${shown}`);
+  if (errors.length) throw new Error(`favourite-emoji: ${errors.join('; ')}`);
+}
+
+/** Channel goals (В-571): the card under the stream and the bar for OBS. */
+async function channelGoals(session) {
+  const goals = { goals: [{ kind: 'followers', title: 'Перші троє', target: 3 }] };
+  const saved = await inPage(session, `fetch("/api/v1/admin/channel-goals", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));`, [JSON.stringify(goals)]);
+  check(saved === 200, `saving a channel goal in WebKit: ${saved}`);
+  let errors = await visit(session, '/', '.channel-goals-card progress.goal-bar', 'channel-goals');
+  const title = await wd('POST', `/session/${session}/execute/sync`, { script: 'return document.querySelector(".channel-goals-card .goal-title")?.textContent || "";', args: [] });
+  check(title === 'Перші троє', `the goal's title under the stream: ${title}`);
+  errors = errors.concat(await visit(session, '/goals-overlay?kind=followers', '.go-goal .go-fill', 'goals-overlay-followers'));
+  const count = await wd('POST', `/session/${session}/execute/sync`, { script: 'return document.querySelector(".go-goal .go-count")?.textContent || "";', args: [] });
+  check(count === '0 / 3', `the goal in the bar for OBS: ${count}`);
+  if (errors.length) throw new Error(`channel-goals: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -119,6 +152,8 @@ async function main() {
     await frequentEmoji(session);
     await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
     await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
+    await favouriteEmoji(session);
+    await channelGoals(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
