@@ -124,6 +124,30 @@ function blockedSection({ CHANGED_EVENT, blockedPeople, unblockPerson }) {
   return section;
 }
 
+/**
+ * A Twitch or YouTube chat account tied to this profile with a code typed in that chat (stage
+ * 5є): which chats are tied, with «Unlink», and the button that shows a fresh code.
+ */
+async function chatLinkSection(fail) {
+  const { linked = [] } = await api('/api/v1/me/chat-link').catch(() => ({}));
+  const names = { twitch: 'Twitch', youtube: 'YouTube' };
+  const shown = el('p', { class: 'note', role: 'status', hidden: true });
+  const rows = linked.map((item) => el('div', { class: 'list-row' },
+    el('span', { class: 'grow', text: t('chatLinked').replace('{platform}', names[item.platform] || item.platform).replace('{count}', String(item.accounts)) }),
+    el('button', { class: 'danger', type: 'button', text: t('unlink'), onclick: async () => {
+      try { await api('/api/v1/me/chat-link', { method: 'DELETE', body: { platform: item.platform } }); location.reload(); } catch (failure) { fail(failure); }
+    } })));
+  const ask = el('button', { type: 'button', text: t('chatLinkButton'), onclick: async () => {
+    try {
+      const { command, minutes } = await api('/api/v1/me/chat-link', { method: 'POST' });
+      shown.textContent = t('chatLinkCode').replace('{command}', command).replace('{minutes}', String(minutes));
+      shown.hidden = false;
+    } catch (failure) { fail(failure); }
+  } });
+  return el('section', { class: 'stack-tight chat-link' },
+    el('h3', { text: t('chatLinkTitle') }), el('p', { class: 'note', text: t('chatLinkHint') }), ...rows, el('div', { class: 'row' }, ask), shown);
+}
+
 export async function accountForm(viewer) {
   const name = el('input', { value: viewer.display_name, maxLength: 32 });
   const error = el('p', { class: 'err', hidden: true });
@@ -142,6 +166,7 @@ export async function accountForm(viewer) {
   const rows = accounts.map((account) => el('div', { class: 'list-row' }, el('span', { class: 'grow', text: `${account.provider}: ${account.handle}` }),
     account.has_avatar ? el('button', { type: 'button', text: t('useAvatar'), onclick: act(() => api('/api/v1/me/avatar', { method: 'POST', body: { provider: account.provider, subject: account.subject } })) }) : null,
     el('button', { class: 'danger', type: 'button', text: t('unlink'), onclick: act(() => api('/api/v1/me/accounts', { method: 'DELETE', body: { provider: account.provider, subject: account.subject } })) })));
+  const chatLink = await chatLinkSection(fail);
   const look = await import('./profile-card.js').then((module) => module.lookSection(viewer)).catch(() => null);
   // Staying out of the public ratings (В-538) is the person's own choice.
   const { hidden: outOfRatings } = await api('/api/v1/me/ratings').catch(() => ({ hidden: false }));
@@ -155,7 +180,7 @@ export async function accountForm(viewer) {
     el('h2', { text: t('myAccount') }), links.length ? el('div', { class: 'row' }, ...links) : null,
     el('label', { class: 'field' }, t('newName'), name), nameError, el('button', { class: 'primary', type: 'submit', text: t('save') }),
     look, ratingsChoice, blocked,
-    el('h2', { text: t('linked') }), ...rows, error,
+    el('h2', { text: t('linked') }), ...rows, chatLink, error,
     el('div', { class: 'row' }, el('button', { type: 'button', text: t('addAccount'), onclick: openLogin }), viewer.avatar ? el('button', { type: 'button', text: t('noAvatar'), onclick: act(() => api('/api/v1/me/avatar', { method: 'POST', body: null })) }) : null),
     el('button', { type: 'button', text: t('signOut'), onclick: act(() => api('/api/v1/logout', { method: 'POST' })) }),
     el('button', { type: 'button', text: t('close'), onclick: () => dialog.close() })));

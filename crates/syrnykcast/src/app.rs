@@ -315,6 +315,8 @@ pub struct App {
     pub own_bots: Mutex<HashMap<Platform, String>>,
     /// Twitch shoutouts for friends of the channel, waiting for Twitch's limits.
     pub friend_shoutouts: Mutex<crate::channel_friends::Shoutouts>,
+    /// Codes that tie a Twitch or YouTube chat account to a profile (`chat_link`).
+    pub link_codes: Mutex<crate::chat_link::Codes>,
     /// Programs asking to connect by the site's address (`app_pairing`), until the owner answers.
     pub pairings: crate::app_pairing::Pairings,
     /// Twitch accounts being linked with a code through the shared application (`twitch_device`).

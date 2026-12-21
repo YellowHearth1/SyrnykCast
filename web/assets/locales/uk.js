@@ -382,6 +382,11 @@ export default {
   unlink: "Відв'язати",
   // Button: at most 18 characters.
   addAccount: "Прив'язати ще один",
+  chatLinkTitle: 'Чат Twitch і YouTube',
+  chatLinkHint: "Пишете в чаті Twitch чи YouTube з акаунта, яким не входите сюди? Прив'яжіть його кодом, і ваші повідомлення там матимуть ваш профіль: значки, колір імені й налаштування.",
+  chatLinkButton: "Прив'язати чат",
+  chatLinkCode: 'Напишіть у чаті Twitch чи YouTube під час етеру: {command}. Код діє {minutes} хв і спрацює один раз.',
+  chatLinked: "{platform}: прив'язано акаунтів — {count}",
   privacyLink: 'Що сайт знає про вас і чому не зберігає вашу IP-адресу',
   hideFromRatings: 'Не показувати мене в рейтингах',
 

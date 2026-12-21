@@ -15,6 +15,7 @@ pub mod channel_goals;
 pub mod chat;
 pub mod chat_admission;
 pub mod chat_clip;
+pub mod chat_link;
 pub mod chat_overlay;
 pub mod cinema;
 pub mod commands;

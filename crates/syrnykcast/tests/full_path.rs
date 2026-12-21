@@ -7505,6 +7505,120 @@ async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_chat_account_is_tied_to_a_profile_with_a_code_typed_in_that_chat() {
+    let h = harness().await;
+    let owner = owner_with_twitch(&h).await;
+    configure_provider(&owner, "github").await;
+    twitch_is_connected(&h).await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    let person = viewer.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let mut socket = viewer.socket().await;
+    assert_eq!(
+        Browser::new(&h.base)
+            .post("/api/v1/me/chat-link", json!({}))
+            .await
+            .0,
+        401,
+        "a code belongs to a signed-in person"
+    );
+    let (status, issued) = viewer.post("/api/v1/me/chat-link", json!({})).await;
+    assert_eq!(status, 200, "{issued}");
+    let code = issued["code"].as_str().unwrap().to_owned();
+    assert!(code.starts_with("SC-"), "{issued}");
+    let mock = h.mock.clone();
+    let answer_to = |id: &'static str| {
+        let mock = mock.clone();
+        async move {
+            eventually("the bot's answer on Twitch", || {
+                mock.lock()
+                    .unwrap()
+                    .twitch_sent
+                    .iter()
+                    .any(|sent| sent["reply_parent_message_id"] == format!("tw-{id}"))
+            })
+            .await;
+            mock.lock()
+                .unwrap()
+                .twitch_sent
+                .iter()
+                .find(|sent| sent["reply_parent_message_id"] == format!("tw-{id}"))
+                .unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+
+    // A wrong code ties nothing; the right one ties the Twitch account, once.
+    h.twitch_events
+        .send(twitch_chat("k1", "557", "Olena_tw", "!код SC-WRONG2"))
+        .unwrap();
+    assert!(answer_to("k1").await.contains("Такого коду немає"));
+    h.twitch_events
+        .send(twitch_chat(
+            "k2",
+            "557",
+            "Olena_tw",
+            &format!("!код {}", code.to_lowercase()),
+        ))
+        .unwrap();
+    assert!(answer_to("k2").await.starts_with("Готово"));
+    h.twitch_events
+        .send(twitch_chat(
+            "k3",
+            "558",
+            "Stranger",
+            &format!("!код {code}"),
+        ))
+        .unwrap();
+    assert_eq!(
+        viewer.get("/api/v1/me/chat-link").await.1["linked"],
+        json!([{"platform": "twitch", "accounts": 1}])
+    );
+    let sent = mock.lock().unwrap().twitch_sent.clone();
+    assert!(
+        !sent
+            .iter()
+            .any(|line| line["message"].as_str().unwrap_or("").contains(&code)),
+        "the code is not passed on: {sent:?}"
+    );
+
+    // Her next line on Twitch carries her profile.
+    h.twitch_events
+        .send(twitch_chat("k4", "557", "Olena_tw", "привіт із Twitch"))
+        .unwrap();
+    let line = expect(&mut socket, |frame| {
+        frame["t"] == "message" && frame["message"]["text"] == "привіт із Twitch"
+    })
+    .await;
+    assert_eq!(line["message"]["person_id"], person, "{line}");
+    // The stranger who typed the same code after her tied nothing: a code serves once. (Twitch
+    // drops a repeated line, so the bot's identical refusal is not checked here.)
+    assert_eq!(
+        viewer.get("/api/v1/me/chat-link").await.1["linked"],
+        json!([{"platform": "twitch", "accounts": 1}])
+    );
+
+    // Untying leaves nothing tied.
+    assert_eq!(
+        viewer
+            .json(
+                reqwest::Method::DELETE,
+                "/api/v1/me/chat-link",
+                Some(json!({"platform": "twitch"}))
+            )
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        viewer.get("/api/v1/me/chat-link").await.1["linked"],
+        json!([])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn chat_commands_are_answered_where_they_were_written() {
     let h = harness().await;
     let owner = owner_with_twitch(&h).await;

@@ -70,6 +70,12 @@ pub async fn is_call(app: &App, message: &ChatMessage) -> Result<bool, AppError>
     if is_ours(message) || commands::parse(&message.text).is_none() {
         return Ok(false);
     }
+    // «!кліп» is built in (В-126) and means nothing in the other chats either.
+    if crate::chat_clip::parse(&message.text).is_some()
+        || crate::chat_link::offered_code(&message.text).is_some()
+    {
+        return Ok(true);
+    }
     let list = list(app).await?;
     Ok(commands::find(&list, &message.text, message.platform).is_some())
 }
@@ -186,7 +192,9 @@ fn site_answer(app: &App, command: &ChatMessage, text: String) -> ChatMessage {
 /// # Errors
 /// Fails when the database fails.
 pub async fn respond(app: &App, message: &ChatMessage) -> Result<bool, AppError> {
-    if crate::chat_clip::on_twitch(app, message).await? {
+    if crate::chat_clip::on_twitch(app, message).await?
+        || crate::chat_link::on_platform(app, message).await?
+    {
         return Ok(true);
     }
     if commands::parse(&message.text).is_some() {

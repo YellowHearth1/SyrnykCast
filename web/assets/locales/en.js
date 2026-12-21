@@ -382,6 +382,11 @@ export default {
   unlink: 'Unlink',
   // Button: at most 18 characters.
   addAccount: 'Link another',
+  chatLinkTitle: 'Twitch and YouTube chat',
+  chatLinkHint: "Do you write in Twitch or YouTube chat from an account you don't sign in with here? Link it with a code, and your messages there will carry your profile: badges, name colour and settings.",
+  chatLinkButton: 'Link a chat',
+  chatLinkCode: 'Write this in Twitch or YouTube chat during a stream: {command}. The code works for {minutes} min and only once.',
+  chatLinked: '{platform}: linked accounts — {count}',
   privacyLink: 'What this site knows about you, and why it keeps no IP address',
   hideFromRatings: 'Do not show me in the ratings',
 

@@ -32,6 +32,7 @@ mod packs;
 mod saved_media;
 /// Link previews store their pictures the way uploads do (`crate::link_previews`).
 pub(crate) use admin::{nudity_doubt, store_unchecked};
+mod chat_link;
 mod design_suggestions;
 mod emoji_favourites;
 pub(crate) mod pages;
@@ -610,6 +611,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(viewer_look::routes())
         .merge(emoji_favourites::routes())
         .merge(design_suggestions::routes())
+        .merge(chat_link::routes())
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())

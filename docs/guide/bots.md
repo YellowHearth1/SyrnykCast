@@ -220,6 +220,12 @@ link; one clip per 30 seconds for the whole channel. The bot needs the permissio
 connected earlier, press **«Замінити»** (Replace) next to «Twitch: акаунт бота» (Twitch: bot account). YouTube has no
 such command.
 
+`!код` ties a Twitch or YouTube chat account to a profile on the site. The viewer opens **«Мій акаунт»** (My account),
+presses **«Прив'язати чат»** (Link a chat) and writes `!код SC-…` with the code shown in the platform's chat during a
+stream. The code works for 10 minutes and only once. From then on their messages from that account carry the site
+profile: badges and name colour, and the site's bans and timeouts apply there too. The code is not passed to the other
+chats. Unlinking is in the same place, «My account».
+
 ### Commands with a press on the site
 
 The site's viewers don't need to remember commands: the chat has a points button (a star with a number next to «Send»).
