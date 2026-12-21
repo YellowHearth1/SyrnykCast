@@ -155,6 +155,8 @@ export default {
   streakTitle: 'Серія переглядів',
   // Shown in: the fundraising goal block (viewer page, emoji menu, sticker menu). Its heading when the streamer gave the goal no title.
   goalTitle: 'Ціль збору',
+  goalArchive: 'Попередні збори: {n}',
+  goalArchiveReached: 'Досягнуто.',
   // Shown in: the fundraising goal block. {raised} is the amount raised and {target} the goal, each with the currency name, such as «500 coins».
   goalProgress: 'Зібрано {raised} з {target}',
   // Shown in: the fundraising goal block.

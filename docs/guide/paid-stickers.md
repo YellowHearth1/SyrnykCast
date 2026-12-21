@@ -96,6 +96,10 @@ new goal or remove this one:
   subscriber-only again until the new amount is raised. The site asks for confirmation.
 - **«Прибрати ціль»** (Remove the goal): the goal disappears from all pages; a reached goal no longer opens anything.
 
+Either way the old goal goes into the **archive of goals** (В-629), with its title and how much it raised. Viewers see
+the earlier goals under the stream in a folded **«Earlier goals»** card. The owner sees the list below the goal's
+fields and can take a goal out of it with **«Прибрати»** (Remove); the archive keeps the last 30 goals.
+
 ## What can go wrong
 
 - *The card says «Підписки вимкнено» (Subscriptions are off)*: turn on subscriptions in **Спільнота → Підписки**

@@ -116,6 +116,17 @@ async function channelGoals(session) {
   errors = errors.concat(await visit(session, '/goals-overlay?kind=followers', '.go-goal .go-fill', 'goals-overlay-followers'));
   const count = await wd('POST', `/session/${session}/execute/sync`, { script: 'return document.querySelector(".go-goal .go-count")?.textContent || "";', args: [] });
   check(count === '0 / 3', `the goal in the bar for OBS: ${count}`);
+  // A fundraising goal that ends goes into the archive under the stream (В-629).
+  for (const [method, body] of [['POST', { target: 500, title: 'Новий мікрофон' }], ['DELETE', null]]) {
+    const done = await inPage(session, `fetch("/api/v1/admin/goal", { method: arguments[0], headers: { "Content-Type": "application/json" }, body: arguments[1] }).then((r) => arguments[2](r.status));`, [method, body ? JSON.stringify(body) : null]);
+    check(done === 200, `${method} of a fundraising goal in WebKit: ${done}`);
+  }
+  errors = errors.concat(await visit(session, '/', '.goal-archive-card summary', 'goal-archive'));
+  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector(".goal-archive-card details").open = true; document.querySelector(".goal-archive-card").scrollIntoView();', args: [] });
+  const archived = await wd('POST', `/session/${session}/execute/sync`, { script: 'return document.querySelector(".goal-archive li b")?.textContent || "";', args: [] });
+  check(archived === 'Новий мікрофон', `the ended goal in the archive: ${archived}`);
+  const shot = await wd('GET', `/session/${session}/screenshot`);
+  writeFileSync(join(results, 'webkit-goal-archive.png'), Buffer.from(shot, 'base64'));
   if (errors.length) throw new Error(`channel-goals: ${errors.join('; ')}`);
 }
 

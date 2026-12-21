@@ -6,6 +6,9 @@
 //! in one setting and is changed inside one database call, so the regular check and Donatello's
 //! callback never overwrite each other's sums. A completely free site (В-588) has nothing to open,
 //! so it shows no goal.
+//!
+//! A goal that ends, or is replaced by a new one, goes into the archive (requirement В-629): the
+//! viewers see the earlier goals and how much each raised, and the streamer may take one away.
 
 use crate::app::{App, AppError};
 use serde::Serialize;
@@ -14,6 +17,27 @@ use syrnyk_core::fund_goal::{Counted, FundGoal, GoalError};
 
 /// Settings key of the goal.
 const KEY: &str = "fund_goal";
+/// Settings key of the earlier goals, newest first.
+const ARCHIVE_KEY: &str = "fund_goal_archive";
+/// Earlier goals kept.
+const ARCHIVE_LIMIT: usize = 30;
+
+/// An earlier goal, as the archive keeps it.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ArchivedGoal {
+    /// The streamer's own words; may be empty.
+    pub title: String,
+    /// The sum it aimed for, in the site's currency.
+    pub target: u32,
+    /// What it raised.
+    pub raised: i64,
+    /// When it started, Unix milliseconds; also its id in the archive.
+    pub started_at: i64,
+    /// When it was reached, if it was.
+    pub reached_at: Option<i64>,
+    /// When it ended.
+    pub ended_at: i64,
+}
 
 /// The goal as viewers and the streamer see it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -155,7 +179,60 @@ pub async fn count_donation(
     Ok(counted == Counted::Reached)
 }
 
-/// Starts a new goal, replacing the old one: what was raised before starts again from zero.
+/// The earlier goals, newest first; none on a free site.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn archive(app: &App) -> Result<Vec<ArchivedGoal>, AppError> {
+    if app.site().free_site {
+        return Ok(Vec::new());
+    }
+    Ok(app.load_setting(ARCHIVE_KEY).await?.unwrap_or_default())
+}
+
+/// Takes the earlier goal that started at `started_at` out of the archive; false when there is
+/// none.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn forget(app: &App, actor: &str, started_at: i64) -> Result<bool, AppError> {
+    let mut list: Vec<ArchivedGoal> = app.load_setting(ARCHIVE_KEY).await?.unwrap_or_default();
+    let before = list.len();
+    list.retain(|goal| goal.started_at != started_at);
+    if list.len() == before {
+        return Ok(false);
+    }
+    app.save_setting(ARCHIVE_KEY, &list).await?;
+    app.publish(crate::app::ServerEvent::FundGoalChanged);
+    app.audit(actor, "goal.forgotten", "", &started_at.to_string())
+        .await?;
+    Ok(true)
+}
+
+/// Puts a goal that ends into the archive; a goal that never ran is not kept.
+async fn keep(app: &App, old: &FundGoal) -> Result<(), AppError> {
+    if !old.active {
+        return Ok(());
+    }
+    let mut list: Vec<ArchivedGoal> = app.load_setting(ARCHIVE_KEY).await?.unwrap_or_default();
+    list.retain(|goal| goal.started_at != old.started_at);
+    list.insert(
+        0,
+        ArchivedGoal {
+            title: old.title.clone(),
+            target: old.target,
+            raised: old.raised,
+            started_at: old.started_at,
+            reached_at: old.reached_at,
+            ended_at: now_ms(),
+        },
+    );
+    list.truncate(ARCHIVE_LIMIT);
+    app.save_setting(ARCHIVE_KEY, &list).await
+}
+
+/// Starts a new goal, replacing the old one, which goes into the archive: what was raised before
+/// starts again from zero.
 ///
 /// # Errors
 /// Returns the streamer's mistake, or fails when the database fails.
@@ -171,18 +248,23 @@ pub async fn start(
         Err(error) => return Ok(Err(error)),
     };
     let fresh = goal.clone();
-    update(app, move |stored| *stored = fresh).await?;
+    let (old, _) = update(app, move |stored| std::mem::replace(stored, fresh)).await?;
+    keep(app, &old).await?;
+    // Open pages read the archive again too.
+    app.publish(crate::app::ServerEvent::FundGoalChanged);
     app.audit(actor, "goal.started", "", &target.to_string())
         .await?;
     Ok(Ok(GoalView::from(&goal)))
 }
 
-/// Ends the goal. A reached goal stops opening the streamer's sets.
+/// Ends the goal, which goes into the archive. A reached goal stops opening the streamer's sets.
 ///
 /// # Errors
 /// Fails when the database fails.
 pub async fn end(app: &App, actor: &str) -> Result<(), AppError> {
-    update(app, |goal| *goal = FundGoal::default()).await?;
+    let (old, _) = update(app, std::mem::take).await?;
+    keep(app, &old).await?;
+    app.publish(crate::app::ServerEvent::FundGoalChanged);
     app.audit(actor, "goal.ended", "", "").await
 }
 

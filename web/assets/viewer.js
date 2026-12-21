@@ -1,6 +1,6 @@
 // Viewer page: player, stream information, chat and sign-in.
 import { api, el, $, trackViewport, registerServiceWorker, addLookButton, openLook, icon, setIcon } from './common.js';
-import { t, count, language } from './i18n.js';
+import { t, count, language, money } from './i18n.js';
 import { Chat, chatMarkup } from './chat.js';
 import { Player } from './player.js';
 import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
@@ -522,6 +522,19 @@ function jarCard(jar) {
     jar.url ? el('a', { class: 'button primary support-button', href: jar.url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null);
 }
 
+/** Earlier fundraising goals (В-629): what each raised, folded so it does not crowd the stream. */
+function archiveCard(archive, currency) {
+  const date = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium' });
+  const line = (old) => el('li', {},
+    el('b', { text: old.title || t('goalTitle') }), ' ',
+    el('span', { text: t('goalProgress').replace('{raised}', money(Math.max(0, old.raised), currency)).replace('{target}', money(old.target, currency)) }),
+    old.reached_at ? el('span', { class: 'good', text: ` ${t('goalArchiveReached')}` }) : null,
+    el('small', { class: 'note', text: ` ${date.format(new Date(old.ended_at))}` }));
+  return el('article', { class: 'panel support-board goal-archive-card' },
+    el('details', {}, el('summary', { text: t('goalArchive').replace('{n}', String(archive.length)) }),
+      el('ul', { class: 'goal-archive' }, ...archive.map(line))));
+}
+
 /** The channel's fundraising goal (В-746): its progress, and that it opens the streamer's stickers
  * and emoji; redrawn whenever the goal starts, ends or moves. */
 async function addFundGoal(target) {
@@ -535,6 +548,7 @@ async function addFundGoal(target) {
     const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency), give) : null;
     place('.fund-goal-card', card);
     place('.jar-card', answer?.jar ? jarCard(answer.jar) : null);
+    place('.goal-archive-card', answer?.archive?.length ? archiveCard(answer.archive, answer.currency) : null);
   };
   // A card replaces its old self in place, so the panels under the stream do not jump around.
   const place = (selector, card) => {

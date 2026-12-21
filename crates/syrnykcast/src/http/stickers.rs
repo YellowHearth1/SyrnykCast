@@ -52,6 +52,10 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/v1/admin/set-marks", put(save_marks))
         .route("/api/v1/admin/goal", post(start_goal).delete(end_goal))
         .route("/api/v1/admin/goal/adjust", post(adjust_goal))
+        .route(
+            "/api/v1/admin/goal/archive/{started_at}",
+            axum::routing::delete(forget_goal),
+        )
 }
 
 impl From<SendError> for ApiError {
@@ -235,7 +239,23 @@ async fn goal(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         "donatello_url": super::subscriptions::donatello_url(&app),
         // The streamer's monobank jar and how full it is (В-629).
         "jar": crate::monobank::public_progress(&app).await?,
+        // Earlier goals and what each raised (В-629).
+        "archive": crate::fund_goal::archive(&app).await?,
     })))
+}
+
+/// Takes an earlier goal out of the archive.
+async fn forget_goal(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    axum::extract::Path(started_at): axum::extract::Path<i64>,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    if crate::fund_goal::forget(&app, &owner.display_name, started_at).await? {
+        Ok(Json(json!({ "ok": true })))
+    } else {
+        Err(ApiError::NotFound)
+    }
 }
 
 /// The owner's card: who uses the channel's emoji and stickers, and the goal.
@@ -254,6 +274,7 @@ async fn access_overview(
         "free_site": app.site().free_site,
         "subscriptions": crate::subscriptions::settings(&app).await?.enabled,
         "goal": goal.active.then(|| crate::fund_goal::GoalView::from(&goal)),
+        "archive": crate::fund_goal::archive(&app).await?,
         "currency": crate::wallet::settings(&app).await?,
         "marks": crate::set_marks::load(&app).await?,
     })))

@@ -13132,6 +13132,49 @@ async fn a_goal_tied_to_a_donatello_collection_counts_only_its_donations() {
     assert_eq!(public["goal"]["raised"], 190, "{public}");
     // The card under the stream says where to give.
     assert_eq!(public["donatello_url"], "https://donatello.to/test-channel");
+    assert_eq!(public["archive"], json!([]));
+
+    // A new goal replaces it: the old one goes into the archive with what it raised, and so does
+    // the new one when it ends. The streamer may take one out of the archive.
+    let next = json!({"target": 500, "title": "Світло для етерів"});
+    assert_eq!(owner.post("/api/v1/admin/goal", next).await.0, 200);
+    let archive = owner.get("/api/v1/goal").await.1["archive"].clone();
+    assert_eq!(archive.as_array().map(Vec::len), Some(1), "{archive}");
+    assert_eq!(
+        (&archive[0]["raised"], &archive[0]["target"]),
+        (&json!(190), &json!(1000))
+    );
+    assert_eq!(
+        owner
+            .json(reqwest::Method::DELETE, "/api/v1/admin/goal", None)
+            .await
+            .0,
+        200
+    );
+    let public = owner.get("/api/v1/goal").await.1;
+    assert_eq!(public["goal"], Value::Null);
+    assert_eq!(
+        public["archive"][0]["title"], "Світло для етерів",
+        "{public}"
+    );
+    assert_eq!(public["archive"][1]["raised"], 190);
+    let first = public["archive"][1]["started_at"].as_i64().unwrap();
+    let viewer = Browser::new(&h.base);
+    let path = format!("/api/v1/admin/goal/archive/{first}");
+    assert_ne!(
+        viewer.json(reqwest::Method::DELETE, &path, None).await.0,
+        200
+    );
+    assert_eq!(
+        owner.json(reqwest::Method::DELETE, &path, None).await.0,
+        200
+    );
+    assert_eq!(
+        owner.json(reqwest::Method::DELETE, &path, None).await.0,
+        404
+    );
+    let archive = owner.get("/api/v1/goal").await.1["archive"].clone();
+    assert_eq!(archive.as_array().map(Vec::len), Some(1), "{archive}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

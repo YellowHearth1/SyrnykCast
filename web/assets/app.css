@@ -1200,3 +1200,6 @@ a.button.primary { display: inline-flex; align-items: center; justify-self: star
 .qr-code { display: block; width: 220px; max-width: 100%; height: auto; }
 .qr-previews { display: flex; flex-wrap: wrap; gap: 16px; }
 .qr-previews .qr-code { width: 160px; }
+/* Earlier fundraising goals under the stream (В-629): folded, one line each. */
+.goal-archive { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.goal-archive-card summary { cursor: pointer; font-weight: 600; }

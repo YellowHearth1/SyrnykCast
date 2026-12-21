@@ -1153,11 +1153,11 @@ function accessCard() {
     const target = input(goal?.target || 1000, { type: 'number', min: 1, max: 10000000, step: 1 });
     const collection = input(goal?.donatello_goal || '', { maxLength: 80, placeholder: 'Назва збору на Donatello' });
     const start = () => {
-      if (goal && !confirm(goal.reached ? 'Почати нову ціль? Наліпки й емоджі знову стануть лише для передплатників, доки не зберете нову суму.' : 'Почати нову ціль? Уже зібране почне рахуватися з нуля.')) return;
+      if (goal && !confirm(goal.reached ? 'Почати нову ціль? Наліпки й емоджі знову стануть лише для передплатників, доки не зберете нову суму. Стара ціль піде в архів зборів.' : 'Почати нову ціль? Уже зібране почне рахуватися з нуля, а стара ціль піде в архів зборів.')) return;
       run(() => api('/api/v1/admin/goal', { method: 'POST', body: { title: title.value, target: Number(target.value), donatello_goal: collection.value } }), 'Ціль збору почато.').then((done) => { if (done) load(); });
     };
     const end = () => {
-      if (!confirm(goal.reached ? 'Прибрати досягнуту ціль? Наліпки й емоджі знову стануть лише для передплатників.' : 'Прибрати ціль збору? Зібране забудеться.')) return;
+      if (!confirm(goal.reached ? 'Прибрати досягнуту ціль? Наліпки й емоджі знову стануть лише для передплатників. Ціль піде в архів зборів.' : 'Прибрати ціль збору? Вона піде в архів зборів разом зі зібраною сумою.')) return;
       run(() => api('/api/v1/admin/goal', { method: 'DELETE' }), 'Ціль прибрано.').then((done) => { if (done) load(); });
     };
     const amount = input('', { type: 'number', min: -10000000, max: 10000000, step: 1, placeholder: '500' });
@@ -1190,6 +1190,15 @@ function accessCard() {
       goal && !goal.reached ? el('div', { class: 'stack-tight' },
         field('Додати вручну', amount, 'Гроші, що прийшли іншим шляхом (наприклад, переказом на картку), у валюті каналу. Зі знаком мінус — відняти помилкову суму.'),
         el('button', { type: 'button', text: 'Додати до цілі', onclick: adjust })) : null,
+      state.archive?.length ? el('h3', { text: 'Архів зборів' }) : null,
+      state.archive?.length ? el('p', { class: 'note', text: 'Попередні цілі й скільки кожна зібрала. Глядачі бачать їх під етером. Прибраний звідси збір зникає й для них.' }) : null,
+      ...(state.archive || []).map((old) => el('div', { class: 'list-row' },
+        el('span', { class: 'grow', text: `${old.title || 'Збір без назви'}: ${money(old.raised)} з ${money(old.target)}${old.reached_at ? ', досягнуто' : ''}` }),
+        el('span', { class: 'note', text: new Date(old.ended_at).toLocaleDateString('uk') }),
+        el('button', { type: 'button', text: 'Прибрати', onclick: () => {
+          if (!confirm('Прибрати цей збір з архіву? Глядачі більше його не побачать.')) return;
+          run(() => api(`/api/v1/admin/goal/archive/${old.started_at}`, { method: 'DELETE' }), 'Збір прибрано з архіву.').then((done) => { if (done) load(); });
+        } }))),
     ].filter(Boolean));
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   load();
