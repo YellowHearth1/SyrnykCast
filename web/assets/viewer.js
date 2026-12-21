@@ -696,6 +696,15 @@ async function showRecordingsLink() {
   link.hidden = false;
 }
 
+/** A link to the clips section once viewers kept any clip (requirement В-540). */
+async function showClipsLink() {
+  const answer = await api('/api/v1/kept-clips').catch(() => null);
+  const link = $('#clips-link');
+  if (!answer?.clips?.length || !link) return;
+  link.textContent = t('clipsLink');
+  link.hidden = false;
+}
+
 async function main() {
   addLookButton($('#look-slot'), $('#look'), t('lookButton'));
   setupLayoutControls();
@@ -705,6 +714,7 @@ async function main() {
   setupGameStrip();
   player.show(t('waiting'));
   showRecordingsLink();
+  showClipsLink();
   const me = await api('/api/v1/me');
   if (me.setup_needed) { location.href = '/setup'; return; }
   providers = me.providers;

@@ -42,6 +42,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/api/v1/kept-clips/{id}",
             axum::routing::delete(remove_kept),
         )
+        .route("/api/v1/kept-clips", get(gallery))
         .route("/api/v1/admin/recordings", get(overview).put(save))
         .route("/api/v1/admin/recordings/{id}/keep", put(keep))
         .route(
@@ -208,6 +209,21 @@ async fn kept_video(
 ) -> ApiResult<Response> {
     let path = kept::video(&app, id).ok_or(ApiError::NotFound)?;
     send_file(&path, &headers, "video/mp4").await
+}
+
+#[derive(serde::Deserialize)]
+struct GalleryQuery {
+    before: Option<i64>,
+}
+
+/// The clips section (В-540): kept clips, newest first, a page at a time.
+async fn gallery(
+    State(app): State<Arc<App>>,
+    axum::extract::Query(query): axum::extract::Query<GalleryQuery>,
+) -> ApiResult<Json<Value>> {
+    let clips = kept::gallery(&app, query.before).await?;
+    let more = clips.len() == usize::try_from(kept::GALLERY_PAGE).unwrap_or(usize::MAX);
+    Ok(Json(json!({ "clips": clips, "more": more })))
 }
 
 /// The frame on a kept clip's card.

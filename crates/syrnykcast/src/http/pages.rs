@@ -30,6 +30,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/help", get(|state| page(state, "help.html")))
         .route("/privacy", get(|state| page(state, "privacy.html")))
         .route("/recordings", get(|state| page(state, "recordings.html")))
+        .route("/clips", get(|state| page(state, "clips.html")))
         .route("/region", get(|state| page(state, "region.html")))
         .route("/chat", get(|state| page(state, "chat.html")))
         .route("/emotes", get(|state| page(state, "emotes.html")))

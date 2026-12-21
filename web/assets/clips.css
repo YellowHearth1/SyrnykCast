@@ -1,0 +1,10 @@
+/* The clips section (/clips, В-540): kept clips as a grid of cards; a card plays its clip in
+   place. On a phone the cards stand in one column and read without zooming. */
+.clip-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.clip-tile { display: grid; gap: 6px; align-content: start; }
+.clip-tile .clip-play { display: block; width: 100%; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--surface, #222); aspect-ratio: 16 / 9; cursor: pointer; position: relative; }
+.clip-tile .clip-play img, .clip-tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.clip-tile video { aspect-ratio: 16 / 9; border-radius: 8px; background: #000; object-fit: contain; }
+.clip-tile .clip-length { position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 4px; background: rgb(0 0 0 / 70%); color: #fff; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.clip-tile h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.clip-tile small { color: var(--muted); }

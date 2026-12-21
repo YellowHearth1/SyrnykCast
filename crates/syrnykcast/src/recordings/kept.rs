@@ -269,6 +269,67 @@ pub async fn space(app: &App) -> Result<KeptSpace, AppError> {
     })
 }
 
+/// A kept clip in the site's clips section (В-540).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GalleryClip {
+    /// Its number, for `/api/v1/kept-clips/{id}/video` and `…/frame`.
+    pub id: i64,
+    /// The author's title.
+    pub title: String,
+    /// The author's name on the site now.
+    pub author: String,
+    /// Length.
+    pub duration_ms: i64,
+    /// When it was kept, Unix milliseconds.
+    pub created_at: i64,
+    /// A frame for the card exists.
+    pub has_frame: bool,
+}
+
+/// Clips shown on one page of the section.
+pub const GALLERY_PAGE: u32 = 30;
+
+/// Kept clips for the clips section (В-540), newest first, older than `before` when given.
+/// A clip whose chat card a moderator hid or deleted, or whose author is banned now, is left out,
+/// as it is gone from the chat too.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn gallery(app: &App, before: Option<i64>) -> Result<Vec<GalleryClip>, AppError> {
+    let now = now_ms();
+    Ok(app
+        .db
+        .run(move |db| {
+            let mut statement = db.prepare(
+                "SELECT k.id, k.title, p.display_name, k.duration_ms, k.created_at, k.has_frame
+                 FROM kept_clips k JOIN people p ON p.id = k.person_id
+                 WHERE (?1 IS NULL OR k.id < ?1)
+                   AND NOT EXISTS (SELECT 1 FROM messages m
+                                   WHERE m.clip IS NOT NULL AND json_extract(m.clip, '$.id') = k.id
+                                     AND (m.deleted_at IS NOT NULL OR m.hidden = 1))
+                   AND NOT EXISTS (SELECT 1 FROM sanctions s
+                                   WHERE s.person_id = k.person_id AND s.kind = 'ban'
+                                     AND s.lifted_at IS NULL
+                                     AND (s.expires_at IS NULL OR s.expires_at > ?2))
+                 ORDER BY k.id DESC LIMIT ?3",
+            )?;
+            let clips = statement
+                .query_map(params![before, now, GALLERY_PAGE], |row| {
+                    Ok(GalleryClip {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        author: row.get(2)?,
+                        duration_ms: row.get(3)?,
+                        created_at: row.get(4)?,
+                        has_frame: row.get::<_, i64>(5)? != 0,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(clips)
+        })
+        .await?)
+}
+
 /// The clips past the space `budget`, given newest first as (id, bytes): the newest always stays.
 fn over_budget(clips: &[(i64, u64)], budget: u64) -> Vec<i64> {
     let mut used = 0_u64;

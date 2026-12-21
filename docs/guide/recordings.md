@@ -129,6 +129,13 @@ A signed-in viewer can also type `!кліп` (or `!clip`) in the site's chat to 
 the line «Готуємо кліп…», which turns into a download link and the «Назва кліпу» (Clip title) field below. It works
 while the stream is on and the last minutes are kept in memory or the stream is being recorded.
 
+### The «Clips» section
+
+All clips viewers kept on the site are gathered on the `/clips` page (В-540), newest first. The **«Кліпи»** (Clips) link
+appears under the stream title as soon as there is at least one clip. A card shows a frame from the middle of the clip,
+and pressing it plays the clip in place. A clip whose chat card a moderator deleted, and the clips of a banned person, are
+not shown there.
+
 ### A clip in the site's chat
 
 A finished clip can stay on the site and be shown in the chat (В-119, В-121):

@@ -168,10 +168,14 @@ async function checkClipLimits(cookie, job) {
   check(view.kept_clips.count === 2 && view.kept_clips.bytes > 10_000, `the panel counts kept clips: ${JSON.stringify(view.kept_clips)}`);
   const message = (await call(cookie, 'GET', '/api/v1/chat/history')).find((item) => item.clip?.id === id);
   check(message, 'the second card in the chat');
+  // The clips section (В-540) lists both, newest first, to anybody.
+  const section = await (await fetch(`${base}/api/v1/kept-clips`)).json();
+  check(section.clips.length === 2 && section.clips[0].id === id && section.clips[0].title === 'Другий кліп', `the clips section: ${JSON.stringify(section)}`);
   await call(cookie, 'DELETE', `/api/v1/mod/messages/${encodeURIComponent(message.id)}`);
   check((await fetch(`${base}/api/v1/kept-clips/${id}/video`)).status === 404, 'a moderator deleting the card deletes the video');
   check((await fetch(`${base}/api/v1/kept-clips/${id}/frame`)).status === 404, 'and its frame');
   check(!(await call(cookie, 'GET', '/api/v1/chat/history')).some((item) => item.clip?.id === id), 'the card left the chat');
+  check(!(await (await fetch(`${base}/api/v1/kept-clips`)).json()).clips.some((clip) => clip.id === id), 'and the clips section');
   const remove = (clip, withCookie = true) => fetch(`${base}/api/v1/kept-clips/${clip}`, { method: 'DELETE', headers: { ...(withCookie ? { Cookie: cookie } : {}), Origin: base } });
   check((await remove(id - 1, false)).status === 401, 'a guest deletes no clip');
   check((await remove(id)).status === 404, 'a deleted clip is gone');

@@ -1227,6 +1227,11 @@ export default {
 
   // ── Recordings page (/recordings): the player of past streams ──
   recTitle: 'Записи етерів',
+  clipsTitle: 'Кліпи',
+  clipsMore: 'Показати ще',
+  clipsNone: 'Кліпів ще немає. Глядачі зберігають їх із етеру чи запису кнопкою «Кліп» або командою !кліп у чаті.',
+  clipsPlay: 'Відтворити кліп «{title}»',
+  clipsLink: 'Кліпи',
   recBack: 'До етеру',
   recEmpty: 'Записів поки немає.',
   recFailed: 'Не вдалося завантажити записи. Оновіть сторінку.',

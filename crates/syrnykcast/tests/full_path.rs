@@ -7505,6 +7505,24 @@ async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_clips_section_is_open_to_everyone_and_starts_empty() {
+    let h = harness().await;
+    let guest = Browser::new(&h.base);
+    assert_eq!(
+        guest.get("/api/v1/kept-clips").await,
+        (200, json!({"clips": [], "more": false}))
+    );
+    assert_eq!(guest.get("/api/v1/kept-clips?before=10").await.0, 200);
+    let page = guest
+        .raw(reqwest::Method::GET, "/clips", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("/assets/clips.js"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_chat_account_is_tied_to_a_profile_with_a_code_typed_in_that_chat() {
     let h = harness().await;
     let owner = owner_with_twitch(&h).await;

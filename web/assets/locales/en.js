@@ -1227,6 +1227,11 @@ export default {
 
   // ── Recordings page (/recordings): the player of past streams ──
   recTitle: 'Stream recordings',
+  clipsTitle: 'Clips',
+  clipsMore: 'Show more',
+  clipsNone: 'No clips yet. Viewers keep them from the stream or a recording with the «Clip» button or the !кліп command in the chat.',
+  clipsPlay: 'Play the clip «{title}»',
+  clipsLink: 'Clips',
   recBack: 'Back to the stream',
   recEmpty: 'No recordings yet.',
   recFailed: 'Recordings did not load. Reload the page.',
