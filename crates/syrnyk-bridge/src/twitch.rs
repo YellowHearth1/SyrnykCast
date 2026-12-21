@@ -65,6 +65,9 @@ pub struct TwitchConfig {
     pub eventsub_url: String,
 }
 
+/// Most followers read back after a pause: one page of Twitch's list.
+const FOLLOWS_CATCH_UP: &str = "100";
+
 /// Twitch client.
 #[derive(Clone)]
 pub struct TwitchClient {
@@ -649,6 +652,47 @@ impl TwitchClient {
             status,
             detail,
         })
+    }
+
+    /// Follows that came while nobody listened (requirement В-481): the channel's newest followers
+    /// after `since_ms`, oldest first, as the same events EventSub sends. Twitch does not repeat
+    /// events missed while the site was off, but its follower list keeps them. Needs the
+    /// streamer's account; without it there is nothing to read.
+    ///
+    /// # Errors
+    /// Fails when Twitch refuses, for example when the account lacks the follower scope.
+    pub async fn follows_since(&self, since_ms: i64) -> Result<Vec<BridgeEvent>, BridgeError> {
+        let Some(cell) = &self.broadcaster else {
+            return Ok(Vec::new());
+        };
+        let response = self
+            .helix(
+                cell,
+                reqwest::Method::GET,
+                "/channels/followers",
+                &[
+                    ("broadcaster_id", self.config.broadcaster_id.as_str()),
+                    ("first", FOLLOWS_CATCH_UP),
+                ],
+                None,
+            )
+            .await?;
+        let body: Value = response.json().await?;
+        let mut events: Vec<BridgeEvent> = body["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|follower| {
+                follower["followed_at"]
+                    .as_str()
+                    .and_then(timestamp_ms)
+                    .is_some_and(|at| at > since_ms)
+            })
+            .filter_map(parse_follow)
+            .collect();
+        // Twitch lists the newest first; the chat shows them in the order they happened.
+        events.reverse();
+        Ok(events)
     }
 
     /// Publishes a chat line as the bot.

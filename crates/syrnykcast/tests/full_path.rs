@@ -34,6 +34,8 @@ const WAIT: Duration = Duration::from_secs(15);
 #[derive(Default)]
 struct Mock {
     twitch_sent: Vec<Value>,
+    /// What Twitch's follower list answers, newest first.
+    twitch_followers: Vec<Value>,
     twitch_bans: Vec<Value>,
     twitch_unbans: Vec<String>,
     webhook_bodies: Vec<(HeaderMap, String)>,
@@ -81,6 +83,11 @@ async fn helix_call(
         body: serde_json::from_str(&body).unwrap_or(Value::Null),
     });
     Json(json!({"data": [{"id": "42"}]}))
+}
+
+/// The channel's follower list, as `GET /helix/channels/followers` answers it.
+async fn twitch_followers(State(mock): State<Shared>) -> Json<Value> {
+    Json(json!({"data": mock.lock().unwrap().twitch_followers.clone()}))
 }
 
 /// The channel's own subscriber badges; one picture lives somewhere the server must not fetch from.
@@ -798,6 +805,7 @@ async fn harness_blocking(
         .route("/helix/channels/vips", any(helix_call))
         .route("/helix/chat/shoutouts", any(helix_call))
         .route("/helix/clips", any(helix_call))
+        .route("/helix/channels/followers", get(twitch_followers))
         .route("/helix/chat/announcements", any(helix_call))
         .route("/helix/chat/settings", any(helix_call))
         .route("/helix/channels", any(helix_call))
@@ -5883,6 +5891,50 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
     assert_eq!(me["viewer"]["display_name"], "Олена з YouTube");
     let accounts = visitor.get("/api/v1/me/accounts").await.1;
     assert!(!accounts.to_string().contains("example.ua"), "{accounts}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn twitch_follows_missed_while_the_site_was_off_arrive_after_a_restart() {
+    let h = harness().await;
+    let owner = owner_with_twitch(&h).await;
+    twitch_is_connected(&h).await;
+    let follower = |id: &str, name: &str, at: &str| json!({"user_id": id, "user_login": name.to_lowercase(), "user_name": name, "followed_at": at});
+    let mut staff = owner.socket().await;
+    let live = follower("701", "Олена", "2026-11-19T12:00:00Z");
+    h.twitch_events
+        .send(twitch_event("live", "channel.follow", live.clone()))
+        .unwrap();
+    expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["author_id"] == "701"
+    })
+    .await;
+
+    // The site was off: Тарас followed meanwhile. The list also holds Олена and someone who
+    // followed long before; only Тарас is new.
+    h.mock.lock().unwrap().twitch_followers = vec![
+        follower("702", "Тарас", "2026-11-19T15:00:00Z"),
+        live,
+        follower("700", "Давній", "2026-11-01T10:00:00Z"),
+    ];
+    syrnykcast::linked::restart_bridge(&h.app).await.unwrap();
+    let caught = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["kind"] == "follow"
+    })
+    .await;
+    assert_eq!(caught["message"]["author_id"], "702", "{caught}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let db = rusqlite::Connection::open(h.data_dir.join("syrnykcast.db")).unwrap();
+    let stored: Vec<String> = db
+        .prepare(
+            "SELECT author_id FROM messages WHERE json_extract(notice, '$.kind') = 'follow'
+             ORDER BY sent_at",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stored, ["701", "702"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

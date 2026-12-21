@@ -50,6 +50,10 @@ When someone follows the channel on Twitch or on this site, the bot thanks them 
 forwarding is on: `[TW] Дякую за фолов, Olena!` (Thanks for the follow, Olena!). On the site the follow shows in the chat
 as a separate line.
 
+If the site was off, after starting it reads the Twitch follower list and shows those who followed after the last
+follow the site saw (up to 100 people), with the thanks and in the statistics. The channel's earliest followers, from
+before the site, do not appear this way.
+
 Settings: **Налаштування → Сайт → Подяка за фолов** (Settings → Site → Thanks for a follow).
 
 - **«Дякувати за фолов на Twitch і YouTube»** (Thank for follows on Twitch and YouTube) turns the thanks on and off. This

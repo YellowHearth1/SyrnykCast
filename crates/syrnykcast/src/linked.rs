@@ -242,6 +242,8 @@ pub async fn restart_bridge(app: &Arc<App>) -> Result<(), AppError> {
     if twitch.is_none() && youtube.is_none() {
         return Ok(());
     }
+    // Follows that came while the site was off arrive as if Twitch had sent them (В-481).
+    let catch_up = twitch.clone().map(|client| (client, events.clone()));
     let site = app.site();
     let connectors = Connectors {
         twitch,
@@ -263,8 +265,47 @@ pub async fn restart_bridge(app: &Arc<App>) -> Result<(), AppError> {
     *app.bridge_task
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(task);
+    if let Some((client, sender)) = catch_up {
+        tokio::spawn(catch_up_follows(Arc::clone(app), client, sender));
+    }
     // The channel's subscriber badges, for the site's chat.
     let badges = Arc::clone(app);
     tokio::spawn(async move { crate::platform_badges::refresh(&badges).await });
     Ok(())
+}
+
+/// Reads the Twitch follows that came after the newest one the site has stored and hands them on
+/// like live ones. A site that never stored a Twitch follow has no point to start from and reads
+/// nothing, so linking a channel does not flood the chat with its whole history. A follow already
+/// stored is stored once, so a restart of the connectors repeats nothing.
+async fn catch_up_follows(app: Arc<App>, client: TwitchClient, events: mpsc::Sender<BridgeEvent>) {
+    let newest: Result<Option<i64>, _> = app
+        .db
+        .run(|db| {
+            db.query_row(
+                "SELECT MAX(sent_at) FROM messages WHERE platform = 'twitch' AND notice IS NOT NULL
+                   AND json_extract(notice, '$.kind') = 'follow'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await;
+    let since = match newest {
+        Ok(Some(since)) => since,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, "the newest Twitch follow could not be read");
+            return;
+        }
+    };
+    match client.follows_since(since).await {
+        Ok(found) => {
+            for event in found {
+                if events.send(event).await.is_err() {
+                    return;
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, "missed Twitch follows could not be read"),
+    }
 }
