@@ -36,6 +36,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/api/v1/recordings/{id}/clip",
             axum::routing::post(clip_recording),
         )
+        .route("/api/v1/clips/limits", get(clip_limits))
         .route("/api/v1/clips/{id}", get(clip_state))
         .route("/api/v1/clips/{id}/keep", axum::routing::post(keep_clip))
         .route(
@@ -101,13 +102,43 @@ async fn start_clip(
     match clips::start(app, &viewer.id, source, body.start, body.end, body.upscale).await {
         Ok(id) => Ok(Json(json!({ "id": id }))),
         Err(Refusal::Choice) => Err(ApiError::BadRequest(
-            "Кліп триває від 1 секунди до 1 хвилини; збільшити можна до 720p, 1080p або 1440p."
+            "Кліп триває щонайменше 1 секунду. Збільшити до 720p, 1080p або 1440p можна кліп до \
+             1 хвилини."
                 .into(),
         )),
+        Err(Refusal::TooLong(seconds)) => Err(ApiError::BadRequest(format!(
+            "На цьому сайті кліп триває до {}.",
+            clip_length_words(seconds)
+        ))),
         Err(Refusal::NoRecording) => Err(ApiError::NotFound),
         Err(Refusal::Busy) => Err(ApiError::TooMany),
         Err(Refusal::NoSpace) => Err(ApiError::BadRequest(NO_SPACE.into())),
     }
+}
+
+/// The longest clip in words: «1 хвилини», «2,5 хвилини», «5 хвилин».
+fn clip_length_words(seconds: u32) -> String {
+    let minutes = seconds / 60;
+    let rest = seconds % 60;
+    if rest == 0 {
+        let word = if minutes == 1 {
+            "хвилини"
+        } else {
+            "хвилин"
+        };
+        format!("{minutes} {word}")
+    } else {
+        format!("{minutes} хв {rest} с")
+    }
+}
+
+/// How long a clip may be here, for the clip panel.
+async fn clip_limits(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+    let chosen = recordings::settings(&app).await?;
+    Ok(Json(json!({
+        "max_seconds": chosen.max_clip_seconds,
+        "upscale_up_to_seconds": recordings::UPSCALE_UP_TO_SECONDS,
+    })))
 }
 
 /// Why no clip is made or kept while the disk is nearly full (requirement В-142).

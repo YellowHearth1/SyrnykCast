@@ -87,7 +87,7 @@ pub async fn run(app: &Arc<App>, person: &str, seconds: u32) -> Answer {
         Err(Refusal::NoSpace) => Answer::Refused(
             "На сервері замало вільного місця, тож кліпи зараз недоступні.".into(),
         ),
-        Err(Refusal::NoRecording | Refusal::Choice) => Answer::Refused(
+        Err(Refusal::NoRecording | Refusal::Choice | Refusal::TooLong(_)) => Answer::Refused(
             "Кліп зараз зробити не можна: етер не записується для перемотування.".into(),
         ),
     }

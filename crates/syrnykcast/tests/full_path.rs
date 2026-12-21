@@ -2822,6 +2822,53 @@ async fn the_recordings_card_names_its_folder_and_ffmpeg_for_the_owner_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_owner_lets_clips_run_up_to_five_minutes() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "twitch").await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/twitch", "twitch", "viewer").await;
+
+    // A minute until the owner chooses more (В-119).
+    assert_eq!(
+        viewer.get("/api/v1/clips/limits").await.1["max_seconds"],
+        60
+    );
+    let long = json!({"start": 0.0, "end": 120.0});
+    let (status, body) = viewer.post("/api/v1/rewind/clip", long.clone()).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("1 хвилини"), "{body}");
+
+    let mut settings = owner.get("/api/v1/admin/recordings").await.1["settings"].clone();
+    settings["max_clip_seconds"] = json!(301);
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/recordings", settings.clone())
+            .await
+            .0,
+        400
+    );
+    settings["max_clip_seconds"] = json!(180);
+    settings["min_free_gb"] = json!(1);
+    assert_eq!(owner.put("/api/v1/admin/recordings", settings).await.0, 200);
+    assert_eq!(
+        viewer.get("/api/v1/clips/limits").await.1["max_seconds"],
+        180
+    );
+    // Two minutes pass the limit now: nothing is recorded, so no clip either.
+    let (status, body) = viewer.post("/api/v1/rewind/clip", long).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = viewer
+        .post("/api/v1/rewind/clip", json!({"start": 0.0, "end": 240.0}))
+        .await;
+    assert_eq!(status, 400);
+    assert!(body.to_string().contains("3 хвилин"), "{body}");
+    // A clip longer than a minute is not made taller.
+    let taller = json!({"start": 0.0, "end": 120.0, "upscale": 1080});
+    assert_eq!(viewer.post("/api/v1/rewind/clip", taller).await.0, 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_owner_chooses_who_makes_the_qualities() {
     let h = harness().await;
     let owner = owner(&h).await;

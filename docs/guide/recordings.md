@@ -110,12 +110,13 @@ recordings on these minutes play at full quality, even when the recording is sma
 
 ## A clip from a stream or a recording
 
-A signed-in viewer makes a clip of up to a minute and saves it as an MP4 file on their device (В-733):
+A signed-in viewer makes a clip of up to a minute (or up to five, if the owner allows it) and saves it as an MP4 file on their device (В-733):
 
 1. Rewind the stream to the right moment (or open a recording on the **«Stream recordings»** page) and pause where the
    clip should end.
 2. Press the **«Clip»** button (on a stream, the video camera icon among the player buttons).
-3. Choose the **«Length»**, 15, 30 or 60 seconds before that moment, and the **«Quality»**.
+3. Choose the **«Length»**, from 15 seconds to the longest the owner allows, ending at that moment, and the
+   **«Quality»**. Only a clip of up to a minute can be made taller.
 4. Press **«Save clip»**. When the clip is ready, the browser downloads the file itself; the **«Download again»** button
    stays for 15 minutes, then the server deletes the file.
 
@@ -162,9 +163,10 @@ cannot be brought back.
 |---|---|---|
 | «Усі кліпи в чаті разом, не більше ГБ» (All chat clips together, at most GB) | 20 | When clips take more, the oldest are deleted. Their messages stay, and the card says «This clip is no longer kept on the site» when pressed. |
 | «Кліпів у чаті від однієї людини за добу» (Chat clips per person per day) | 5 | How many clips one person can show in 24 hours; 0 means no limit. Moderators and the owner are not limited. |
+| «Найдовший кліп» (Longest clip) | 1 min | How long a clip viewers may make, from 1 to 5 minutes (В-119). A clip longer than a minute is copied as it is and not made taller, so it doesn't keep the processor busy. `!кліп` in the chat stays up to a minute. |
 | «Лишати вільними на диску, ГБ» (Keep free on the disk, GB) | 50 | A limit shared with recordings: when free space is lower, new clips are neither made nor kept, and the viewer sees an explanation. The stream does not stop. |
 
-Above the fields the panel shows how many clips are in the chat now and how much space they take. Changing the two clip
+Above the fields the panel shows how many clips are in the chat now and how much space they take. Changing the clip
 fields neither interrupts recording nor clears the last minutes in memory, so they can be changed in the middle of a
 stream.
 

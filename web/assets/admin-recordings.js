@@ -176,6 +176,9 @@ function aiPart(view) {
   });
 }
 
+/** Lengths the owner may allow for one clip, in minutes (requirement В-119). */
+const CLIP_MINUTES = [1, 2, 3, 4, 5];
+
 /** The card; it loads its own data. */
 export function recordingsCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: tr('loading') }));
@@ -190,10 +193,11 @@ export function recordingsCard() {
     const minFree = input(chosen.min_free_gb, { type: 'number', min: 1, max: 100000 });
     const clipsGb = input(chosen.clips_gb, { type: 'number', min: 1, max: 100000 });
     const clipsPerDay = input(chosen.clips_per_day, { type: 'number', min: 0, max: 1000 });
+    const clipLength = select(CLIP_MINUTES.map((n) => [n * 60, tr('bufferMinutes', { n })]), CLIP_MINUTES.includes(chosen.max_clip_seconds / 60) ? chosen.max_clip_seconds : 60);
     const quality = qualityPart(view, chosen.quality);
     const buffer = bufferPart(view);
     const save = el('button', { type: 'button', class: 'primary', text: tr('save'), onclick: async () => {
-      const body = { ...chosen, enabled: enabled.box.checked, keep_days: Number(days.value), max_gb: Number(maxGb.value), min_free_gb: Number(minFree.value), quality: quality.read(), buffer_seconds: buffer.read(), clips_gb: Number(clipsGb.value), clips_per_day: Number(clipsPerDay.value) };
+      const body = { ...chosen, enabled: enabled.box.checked, keep_days: Number(days.value), max_gb: Number(maxGb.value), min_free_gb: Number(minFree.value), quality: quality.read(), buffer_seconds: buffer.read(), clips_gb: Number(clipsGb.value), clips_per_day: Number(clipsPerDay.value), max_clip_seconds: Number(clipLength.value) };
       if (await run(() => api('/api/v1/admin/recordings', { method: 'PUT', body }), tr('saved'))) show();
     } });
     box.replaceChildren(...[
@@ -214,6 +218,7 @@ export function recordingsCard() {
       el('p', { class: 'note', id: 'recordings-clips', text: tr('clipsNow', { count: view.kept_clips.count, gb: number(view.kept_clips.bytes / GB, 2) }) }),
       field(tr('clipsGb'), clipsGb, tr('clipsGbHint')),
       field(tr('clipsPerDay'), clipsPerDay, tr('clipsPerDayHint')),
+      field(tr('clipLength'), clipLength, tr('clipLengthHint')),
       save,
       el('h3', { text: tr('list') }),
       listPart(recordings, show),

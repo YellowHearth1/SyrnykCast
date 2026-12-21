@@ -34,6 +34,11 @@ const MAX_DAYS: u32 = 3650;
 const MAX_GB: u32 = 100_000;
 /// The highest daily limit of clips the panel offers.
 const MAX_CLIPS_PER_DAY: u32 = 1000;
+/// Lengths the owner may allow for one clip, in seconds (requirement В-119).
+pub const CLIP_SECONDS: std::ops::RangeInclusive<u32> = 60..=300;
+/// Clips up to this long may be made taller: scaling a longer one would hold the server's two
+/// encoding cores for minutes.
+pub const UPSCALE_UP_TO_SECONDS: f64 = 60.0;
 
 /// The owner's choice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +68,8 @@ pub struct RecordingSettings {
     /// Clips one person may show in the chat in 24 hours; 0 sets no limit. Moderators and the
     /// owner are not limited.
     pub clips_per_day: u32,
+    /// The longest clip viewers may make, in seconds: from a minute to five (requirement В-119).
+    pub max_clip_seconds: u32,
 }
 
 impl Default for RecordingSettings {
@@ -77,6 +84,7 @@ impl Default for RecordingSettings {
             buffer_seconds: DEFAULT_SECONDS,
             clips_gb: 20,
             clips_per_day: 5,
+            max_clip_seconds: 60,
         }
     }
 }
@@ -93,6 +101,7 @@ impl RecordingSettings {
             && (self.buffer_seconds == 0 || BUFFER_SECONDS.contains(&self.buffer_seconds))
             && (1..=MAX_GB).contains(&self.clips_gb)
             && self.clips_per_day <= MAX_CLIPS_PER_DAY
+            && CLIP_SECONDS.contains(&self.max_clip_seconds)
     }
 
     /// Whether `other` records and keeps the buffer as these settings do, differing at most in
@@ -102,6 +111,7 @@ impl RecordingSettings {
         Self {
             clips_gb: other.clips_gb,
             clips_per_day: other.clips_per_day,
+            max_clip_seconds: other.max_clip_seconds,
             ..self.clone()
         } == *other
     }
@@ -1021,6 +1031,7 @@ mod tests {
         let limits = RecordingSettings {
             clips_gb: 3,
             clips_per_day: 0,
+            max_clip_seconds: 300,
             ..chosen.clone()
         };
         assert!(chosen.records_like(&limits));
@@ -1097,6 +1108,15 @@ mod tests {
             }
             .is_valid()
         );
+        for max_clip_seconds in [59, 301] {
+            assert!(
+                !RecordingSettings {
+                    max_clip_seconds,
+                    ..chosen.clone()
+                }
+                .is_valid()
+            );
+        }
         assert!(
             !RecordingSettings {
                 keep_days: 4000,
@@ -1106,5 +1126,9 @@ mod tests {
         );
         let old: RecordingSettings = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
         assert_eq!(old.min_free_gb, 50, "missing numbers take their defaults");
+        assert_eq!(
+            old.max_clip_seconds, 60,
+            "clips stay a minute until the owner chooses more"
+        );
     }
 }

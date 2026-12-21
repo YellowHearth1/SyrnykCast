@@ -1,5 +1,5 @@
 //! Clips cut from a recording (requirements В-733, В-734): a viewer who went back in a broadcast,
-//! or watches a finished recording, saves a moment of up to a minute as an MP4 file on their
+//! or watches a finished recording, saves a moment of up to five minutes as an MP4 file on their
 //! device. The pictures are copied, not re-encoded, so a clip costs the server a fraction of a
 //! second; cuts land on keyframes, a second apart at most. On request only, a clip from a recording
 //! of lower quality is made taller (480p → 1080p) by FFmpeg's Lanczos scaling with sharpening, in
@@ -14,8 +14,9 @@ use crate::record::read_parts;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The longest clip, in seconds.
-pub const MAX_CLIP_SECONDS: f64 = 60.0;
+/// The longest clip, in seconds: the ceiling of the owner's choice (requirement В-119). The site
+/// itself allows a minute unless the owner chooses more.
+pub const MAX_CLIP_SECONDS: f64 = 300.0;
 /// The shortest clip.
 pub const MIN_CLIP_SECONDS: f64 = 1.0;
 /// Heights a clip may be scaled to.
@@ -26,7 +27,7 @@ const ENCODER_THREADS: &str = "2";
 /// Why a clip cannot be made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipError {
-    /// Shorter than a second, longer than a minute, or backwards.
+    /// Shorter than a second, longer than five minutes, or backwards.
     Length,
     /// The moments are not in the recording (any more).
     Outside,
@@ -321,11 +322,11 @@ mod tests {
     }
 
     #[test]
-    fn lengths_outside_one_second_to_a_minute_are_refused() {
+    fn lengths_outside_one_second_to_five_minutes_are_refused() {
         let dir = scratch("length");
         for (start, end) in [
             (5.0, 5.5),
-            (0.0, 61.0),
+            (0.0, 301.0),
             (10.0, 5.0),
             (-1.0, 3.0),
             (f64::NAN, 3.0),

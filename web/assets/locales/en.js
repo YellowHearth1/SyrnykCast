@@ -272,6 +272,7 @@ export default {
   // ── Player: the clip panel (a clip of the moment the viewer went back to) ──
   // {n} is a number of seconds.
   clipSeconds: '{n} s',
+  clipMinutes: '{n} min',
   clipLength: 'Length',
   clipQuality: 'Quality',
   clipQualityOnly: 'Quality (as recorded)',
@@ -1319,6 +1320,8 @@ export default {
   recAdminClipsGbHint: 'When clips take more, the oldest are removed, and their cards in the chat say the clip is gone.',
   recAdminClipsPerDay: 'Clips in the chat from one person a day',
   recAdminClipsPerDayHint: '0 sets no limit. Moderators and you are not limited.',
+  recAdminClipLength: 'Longest clip',
+  recAdminClipLengthHint: 'Viewers choose a clip length up to this limit. A clip longer than a minute cannot be made taller: that would keep the processor busy for too long. The !clip command in the Twitch chat makes clips of up to a minute.',
   // {gb} is a number of gigabytes.
   // {kbps} is a bitrate with its unit, such as «6 Mbit/s».
   recAdminHour: 'One hour of recording ≈ {gb} GB ({kbps}).',

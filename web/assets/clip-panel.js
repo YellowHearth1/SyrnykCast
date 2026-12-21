@@ -1,5 +1,5 @@
 // A clip from the recording (requirements В-733, В-734): the moment the viewer went back to, up to
-// a minute long, saved as an MP4 file on their device. The server copies the pictures without
+// a minute long or as long as the owner allows (up to five minutes, В-119), saved as an MP4 file on their device. The server copies the pictures without
 // re-encoding; on request it makes a clip from a recording of lower quality taller with Lanczos
 // scaling and sharpening, which looks better than a plain enlargement but adds no real detail —
 // the panel says so. A ready clip can also be kept on the site and shown in its chat as a card
@@ -8,7 +8,10 @@ import { el } from './common.js';
 import { t } from './i18n.js';
 import { clock } from './recording-player.js';
 
-const LENGTHS = [15, 30, 60];
+const LENGTHS = [15, 30, 60, 120, 180, 240, 300];
+/** Lengths up to a minute, until the site says it allows more. */
+let limits = { max_seconds: 60, upscale_up_to_seconds: 60 };
+let limitsRead = null;
 const UPSCALE_HEIGHTS = [720, 1080, 1440];
 const POLL_MS = 1000;
 
@@ -20,7 +23,12 @@ let panel = null;
  */
 export function openClipPanel({ after, end, height, source }) {
   panel?.remove();
-  const length = el('select', { id: 'clip-length' }, ...LENGTHS.map((seconds) => el('option', { value: String(seconds), text: t('clipSeconds').replace('{n}', String(seconds)), selected: seconds === 30 })));
+  const length = el('select', { id: 'clip-length' });
+  const fillLengths = () => {
+    const chosen = Number(length.value) || 30;
+    length.replaceChildren(...LENGTHS.filter((seconds) => seconds <= limits.max_seconds).map((seconds) => el('option', { value: String(seconds), text: lengthText(seconds), selected: seconds === chosen })));
+  };
+  fillLengths();
   const taller = UPSCALE_HEIGHTS.filter((value) => !height || value > height);
   const quality = el('select', { id: 'clip-height' },
     el('option', { value: '', text: height ? t('clipAsRecorded').replace('{h}', String(height)) : t('clipAsRecordedUnknown') }),
@@ -38,6 +46,9 @@ export function openClipPanel({ after, end, height, source }) {
   const drawRange = () => {
     const { start, end: stop } = bounds();
     range.textContent = t('clipRange').replace('{from}', clock(start)).replace('{to}', clock(stop));
+    const long = Number(length.value) > limits.upscale_up_to_seconds;
+    if (long) quality.value = '';
+    quality.disabled = long || !taller.length;
     note.hidden = !quality.value;
   };
   length.addEventListener('change', drawRange);
@@ -53,6 +64,17 @@ export function openClipPanel({ after, end, height, source }) {
   after.after(panel);
   drawRange();
   save.focus();
+  limitsRead ??= fetch('/api/v1/clips/limits').then((answer) => (answer.ok ? answer.json() : limits)).catch(() => limits);
+  limitsRead.then((read) => {
+    limits = read;
+    fillLengths();
+    drawRange();
+  });
+}
+
+/** «30 с» up to a minute, «2 хв» above it. */
+function lengthText(seconds) {
+  return seconds > 60 ? t('clipMinutes').replace('{n}', String(seconds / 60)) : t('clipSeconds').replace('{n}', String(seconds));
 }
 
 async function makeClip({ start, end, upscale, source, status, save }) {

@@ -58,8 +58,11 @@ pub enum ClipState {
 /// Why a clip is not started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// Too short, too long or backwards; or a height that is not offered.
+    /// Too short or backwards; or a height that is not offered, or scaling of a clip longer than
+    /// a minute.
     Choice,
+    /// Longer than the owner allows; the longest allowed length in seconds.
+    TooLong(u32),
     /// Nothing is being recorded, or no such recording.
     NoRecording,
     /// This person already waits for a clip, or the site makes too many.
@@ -129,7 +132,7 @@ impl ClipJobs {
 
 fn words(error: ClipError) -> String {
     match error {
-        ClipError::Length => "Кліп триває від 1 секунди до 1 хвилини.".into(),
+        ClipError::Length => "Кліп триває від 1 секунди до 5 хвилин.".into(),
         ClipError::Outside => {
             "Цих хвилин уже немає в записі. Виберіть інший момент або спробуйте ще раз.".into()
         }
@@ -151,17 +154,25 @@ pub async fn start(
 ) -> Result<u64, Refusal> {
     let jobs = &app.recordings.clips;
     jobs.sweep();
-    if upscale.is_some_and(|height| !UPSCALE_HEIGHTS.contains(&height))
-        || !(start.is_finite() && end.is_finite())
+    let chosen = super::settings(app).await.unwrap_or_default();
+    let seconds = end - start;
+    if upscale.is_some_and(|height| {
+        !UPSCALE_HEIGHTS.contains(&height) || seconds > super::UPSCALE_UP_TO_SECONDS + 0.001
+    }) || !(start.is_finite() && end.is_finite())
         || start < 0.0
-        || !(MIN_CLIP_SECONDS..=MAX_CLIP_SECONDS + 0.001).contains(&(end - start))
+        || !(MIN_CLIP_SECONDS..=MAX_CLIP_SECONDS + 0.001).contains(&seconds)
     {
-        return Err(Refusal::Choice);
+        return Err(if seconds > MAX_CLIP_SECONDS + 0.001 {
+            Refusal::TooLong(chosen.max_clip_seconds)
+        } else {
+            Refusal::Choice
+        });
+    }
+    if seconds > f64::from(chosen.max_clip_seconds) + 0.001 {
+        return Err(Refusal::TooLong(chosen.max_clip_seconds));
     }
     // Free space is checked before every clip, not only when it is kept (docs/CLIPS.md).
-    if let Ok(chosen) = super::settings(app).await
-        && !super::kept::disk_has_room(app, chosen.min_free_gb)
-    {
+    if !super::kept::disk_has_room(app, chosen.min_free_gb) {
         return Err(Refusal::NoSpace);
     }
     // The newest minutes come from the clip buffer at the broadcast's own quality when it holds

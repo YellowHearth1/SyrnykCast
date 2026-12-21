@@ -272,6 +272,7 @@ export default {
   // ── Player: the clip panel (a clip of the moment the viewer went back to) ──
   // {n} is a number of seconds.
   clipSeconds: '{n} с',
+  clipMinutes: '{n} хв',
   clipLength: 'Тривалість',
   clipQuality: 'Якість',
   clipQualityOnly: 'Якість (як у записі)',
@@ -1319,6 +1320,8 @@ export default {
   recAdminClipsGbHint: 'Коли кліпи займуть більше, найстаріші видаляються, а їхні картки в чаті кажуть, що кліпу вже немає.',
   recAdminClipsPerDay: 'Кліпів у чаті від однієї людини за добу',
   recAdminClipsPerDayHint: '0 — без обмеження. Модератори й ви не обмежені.',
+  recAdminClipLength: 'Найдовший кліп',
+  recAdminClipLengthHint: 'Глядачі вибирають довжину кліпу до цієї межі. Кліп довший за хвилину не можна збільшити до вищої якості: це надовго зайняло б процесор. Команда !кліп у чаті Twitch робить кліпи до хвилини.',
   // {gb} is a number of gigabytes.
   // {kbps} is a bitrate with its unit, such as «6 Mbit/s».
   recAdminHour: 'Година запису ≈ {gb} ГБ ({kbps}).',
