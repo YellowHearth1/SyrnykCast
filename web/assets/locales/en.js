@@ -333,6 +333,7 @@ export default {
   ratingSubscribers: 'Subscribed longest',
   ratingWatchers: 'Most hours watched',
   ratingStreaks: 'Longest watch streaks',
+  ratingClippers: 'Kept most clips',
   // {n} is a number of months.
   ratingMonths: '{n} mo.',
   // {n} is a number of hours.

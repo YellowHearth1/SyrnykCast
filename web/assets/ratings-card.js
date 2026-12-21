@@ -1,5 +1,5 @@
 // The viewers' ratings in «Про канал» (В-538): who wrote most, gave most
-// subscriptions, is subscribed longest, watched most hours and keeps the longest streak. Loaded
+// subscriptions, is subscribed longest, watched most hours, keeps the longest streak and kept most clips. Loaded
 // only when the description is opened; hidden while the streamer keeps ratings off or nobody is
 // in them yet.
 import { api, el } from './common.js';
@@ -28,6 +28,7 @@ export async function fillRatings(box, period = 'month') {
     list(t('ratingSubscribers'), ratings.subscribers, (n) => t('ratingMonths').replace('{n}', n)),
     list(t('ratingWatchers'), ratings.watchers, (n) => t('ratingHours').replace('{n}', Math.floor(n / 60))),
     list(t('ratingStreaks'), ratings.streaks, (n) => String(n)),
+    list(t('ratingClippers'), ratings.clippers || [], (n) => String(n)),
   ].filter(Boolean);
   if (!ratings.enabled || (!sections.length && period === 'month' && !box.dataset.touched)) {
     box.hidden = true;

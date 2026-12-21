@@ -333,6 +333,7 @@ export default {
   ratingSubscribers: 'Підписані найдовше',
   ratingWatchers: 'Найбільше годин перегляду',
   ratingStreaks: 'Найдовші серії переглядів',
+  ratingClippers: 'Залишили найбільше кліпів',
   // {n} is a number of months.
   ratingMonths: '{n} міс.',
   // {n} is a number of hours.

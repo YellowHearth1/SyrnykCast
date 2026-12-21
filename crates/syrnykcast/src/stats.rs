@@ -127,6 +127,8 @@ pub struct ChannelStats {
     pub rewards: Vec<RewardUse>,
     /// Who gave most subscriptions, every platform.
     pub gifters: Vec<Entry>,
+    /// Who kept most clips on the site.
+    pub clippers: Vec<Entry>,
     /// New followers: on the site and as notices from the platforms.
     pub new_followers: i64,
     /// Subscription notices from every platform.
@@ -150,6 +152,8 @@ pub struct Ratings {
     pub watchers: Vec<Entry>,
     /// Longest watch streaks, streams in a row.
     pub streaks: Vec<Entry>,
+    /// Who kept most clips on the site.
+    pub clippers: Vec<Entry>,
 }
 
 /// Messages of people: no channel notices, no deleted or held lines, no bot, not the streamer.
@@ -264,6 +268,13 @@ pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError
                 since,
             )?;
             let gifters = channel_gifters(db, since)?;
+            let clippers = entries(
+                db,
+                "SELECT p.display_name, 'syrnykcast', p.id, COUNT(*) AS n FROM kept_clips k
+                 JOIN people p ON p.id = k.person_id WHERE k.created_at >= ?1
+                 GROUP BY p.id ORDER BY n DESC, p.display_name LIMIT ?2",
+                since,
+            )?;
             let mut statement = db.prepare(
                 "SELECT reward_title, COUNT(*) AS n, SUM(cost), MAX(created_at) FROM redemptions
                  WHERE created_at >= ?1 AND status != 'canceled'
@@ -304,6 +315,7 @@ pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError
                 chatters,
                 rewards,
                 gifters,
+                clippers,
                 new_followers,
                 new_subscriptions,
             })
@@ -331,6 +343,7 @@ pub async fn ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
             subscribers: Vec::new(),
             watchers: Vec::new(),
             streaks: Vec::new(),
+            clippers: Vec::new(),
         });
     }
     let now = now_ms();
@@ -395,6 +408,15 @@ pub async fn ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
                 ),
                 1,
             )?;
+            let clippers = entries(
+                db,
+                &format!(
+                    "SELECT p.display_name, 'syrnykcast', p.id, COUNT(*) AS n FROM kept_clips k
+                     JOIN people p ON p.id = k.person_id WHERE k.created_at >= ?1 AND {RATED}
+                     GROUP BY p.id ORDER BY n DESC, p.display_name LIMIT ?2"
+                ),
+                since,
+            )?;
             Ok(Ratings {
                 enabled,
                 period,
@@ -403,6 +425,7 @@ pub async fn ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
                 subscribers,
                 watchers,
                 streaks,
+                clippers,
             })
         })
         .await?)

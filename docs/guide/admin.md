@@ -252,7 +252,8 @@ on them in OBS.
 
 Streams, chat, rewards and new people for a week, 30 days or all the time. The **«завантажити»** (download) link above the
 cards gives the same streams as a CSV file (В-57): start and end in UTC, minutes, title, game, the most viewers at once and
-chat messages. The file has no viewer's names, so it can go on your own site or into a spreadsheet.
+chat messages. The file has no viewer's names, so it can go on your own site or into a spreadsheet. More in
+[Statistics and ratings](stats.md).
 
 ## «Вебхуки» (Webhooks)
 

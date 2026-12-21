@@ -11194,10 +11194,36 @@ async fn statistics_and_ratings_count_people_fairly() {
         200
     );
 
+    // Олена keeps a clip on the site: she leads the clip makers.
+    let olena_id = olena.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    rusqlite::Connection::open(h.data_dir.join("syrnykcast.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO kept_clips (person_id, title, duration_ms, bytes, created_at)
+             VALUES (?1, 'Гол', 30000, 1000, ?2)",
+            rusqlite::params![olena_id, i64::try_from(now).unwrap()],
+        )
+        .unwrap();
+
     // The streamer sees the chat of every platform, without their own lines.
     let (status, stats) = owner.get("/api/v1/admin/stats?period=week").await;
     assert_eq!(status, 200, "{stats}");
     assert_eq!(stats["messages"], 4, "{stats}");
+    assert_eq!(
+        (
+            &stats["clippers"][0]["name"],
+            &stats["clippers"][0]["value"]
+        ),
+        (&json!("Олена"), &json!(1)),
+        "{stats}"
+    );
     assert_eq!(stats["chatters"][0]["name"], "Олена");
     assert_eq!(stats["chatters"][0]["value"], 3);
     assert_eq!(stats["ratings_shown"], true);
@@ -11249,6 +11275,7 @@ async fn statistics_and_ratings_count_people_fairly() {
         .map(|entry| entry["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, vec!["Олена", "Тарас"], "{ratings}");
+    assert_eq!(ratings["clippers"][0]["name"], "Олена", "{ratings}");
     assert!(ratings["subscribers"][0]["name"] == "Тарас", "{ratings}");
     assert!(ratings["subscribers"][0]["value"].as_i64().unwrap() >= 1);
 
