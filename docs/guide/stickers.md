@@ -138,7 +138,9 @@ streamer's decision in the «Пакунки передплатників» (Subs
   the channel's limit is reached; remove pictures you don't need or ask the streamer to raise the limit.
 - *«Назва картинки: 2–32 літери, цифри або _»* (Picture name: 2–32 letters, digits or _): rename the file, for example
   `kotyk.png`.
-- When the subscription ends, the packs are kept, but appear in the menu again only with a new subscription.
+- When the subscription ends, the packs are kept, but appear in the menu again only with a new subscription. A pack goes
+  by itself (В-469) when its author had no subscription for a year, did not change it for a year and nobody sent a
+  picture from it for a year. Messages with its stickers stay.
 
 **A sticker from the chat into favourites.** Saw a nice sticker or GIF in the chat? Press the message and choose **«Add
 to favourites»**. It appears in the sticker menu in the **«Favourites»** section, and you can send it again. Favourites

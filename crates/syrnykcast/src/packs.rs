@@ -763,23 +763,28 @@ pub async fn find_sticker(
     Ok(app
         .db
         .run(move |db| {
-            db.query_row(
-                "SELECT i.name, i.hash, i.animated FROM pack_items i JOIN packs p ON p.id = i.pack_id
+            let found = db
+                .query_row(
+                    "SELECT i.name, i.hash, i.animated FROM pack_items i JOIN packs p ON p.id = i.pack_id
                  WHERE i.pack_id = ?1 AND i.name = ?2 AND i.state = 'ready' AND p.kind = 'stickers'
                    AND (p.person_id = ?3 OR (p.shared = 1 AND EXISTS
                         (SELECT 1 FROM pack_library l WHERE l.person_id = ?3 AND l.pack_id = p.id)))",
-                [&pack_id, &name, &person_id],
-                |row| {
-                    Ok(Sticker {
-                        name: row.get(0)?,
-                        hash: row.get(1)?,
-                        animated: row.get(2)?,
-                        pack: Some(pack_id.clone()),
-                        banned: false,
-                    })
-                },
-            )
-            .optional()
+                    [&pack_id, &name, &person_id],
+                    |row| {
+                        Ok(Sticker {
+                            name: row.get(0)?,
+                            hash: row.get(1)?,
+                            animated: row.get(2)?,
+                            pack: Some(pack_id.clone()),
+                            banned: false,
+                        })
+                    },
+                )
+                .optional()?;
+            if found.is_some() {
+                mark_used(db, &pack_id)?;
+            }
+            Ok(found)
         })
         .await?)
 }
@@ -1114,17 +1119,21 @@ pub async fn own_emotes(app: &App, person_id: &str, text: &str) -> Result<Vec<Ow
                 }
             }
             let mut statement = db.prepare(
-                "SELECT i.hash, i.animated FROM pack_items i JOIN packs p ON p.id = i.pack_id
+                "SELECT i.hash, i.animated, p.id FROM pack_items i JOIN packs p ON p.id = i.pack_id
                  WHERE i.name = ?1 AND i.state = 'ready' AND p.kind = 'emoji'
                    AND (p.person_id = ?2 OR (p.shared = 1 AND EXISTS
                         (SELECT 1 FROM pack_library l WHERE l.person_id = ?2 AND l.pack_id = p.id)))
                  ORDER BY p.person_id = ?2 DESC, p.created_at LIMIT 1",
             )?;
+            let mut used = Vec::new();
             for name in rest {
-                if let Some((hash, animated)) = statement
-                    .query_row(params![name, person], |row| Ok((row.get(0)?, row.get(1)?)))
+                if let Some((hash, animated, pack)) = statement
+                    .query_row(params![name, person], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+                    })
                     .optional()?
                 {
+                    used.push(pack);
                     found.push(OwnEmote {
                         name,
                         hash,
@@ -1132,9 +1141,67 @@ pub async fn own_emotes(app: &App, person_id: &str, text: &str) -> Result<Vec<Ow
                     });
                 }
             }
+            drop(statement);
+            used.sort();
+            used.dedup();
+            for pack in used {
+                mark_used(db, &pack)?;
+            }
             Ok(found)
         })
         .await?)
+}
+
+/// Notes that a picture of `pack` was just sent (В-469).
+fn mark_used(db: &rusqlite::Connection, pack: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE packs SET used_at = ?1 WHERE id = ?2",
+        params![now_ms(), pack],
+    )?;
+    Ok(())
+}
+
+/// A year, milliseconds: how long a pack waits unused before it goes (В-469).
+pub const UNUSED_FOR_MS: i64 = 365 * 24 * 60 * 60 * 1000;
+/// How often unused packs are looked for.
+const UNUSED_SWEEP: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+/// Removes the packs that nobody sent a picture from for a year while their author had no
+/// subscription for a year either (В-469). Messages that showed their pictures keep showing them,
+/// as when the author deletes a pack. Returns how many went.
+fn forget_unused(db: &rusqlite::Connection, now: i64) -> rusqlite::Result<usize> {
+    let since = now - UNUSED_FOR_MS;
+    db.execute(
+        "DELETE FROM packs WHERE used_at < ?1 AND updated_at < ?1
+           AND NOT EXISTS (SELECT 1 FROM subscriptions s
+                           WHERE s.person_id = packs.person_id AND s.expires_at >= ?1)",
+        params![since],
+    )
+}
+
+/// Looks for unused packs every few hours (В-469); whatever runs out while the site is off goes
+/// on the next look.
+pub fn spawn_cleanup(app: std::sync::Arc<App>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(UNUSED_SWEEP);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let now = now_ms();
+            match app.db.run(move |db| forget_unused(db, now)).await {
+                Ok(0) => {}
+                Ok(gone) => {
+                    if let Err(error) = app
+                        .audit("system", "packs_unused_removed", "", &gone.to_string())
+                        .await
+                    {
+                        tracing::warn!(%error, "the removal of unused packs was not logged");
+                    }
+                }
+                Err(error) => tracing::error!(%error, "unused packs could not be removed"),
+            }
+        }
+    })
 }
 
 /// The pictures of a pack as a ZIP archive for one's own use elsewhere
@@ -1195,6 +1262,54 @@ pub async fn archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pack_goes_only_after_a_year_unused_and_a_year_without_its_authors_subscription() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE packs (id TEXT PRIMARY KEY, person_id TEXT, updated_at INTEGER, used_at INTEGER);
+             CREATE TABLE subscriptions (person_id TEXT PRIMARY KEY, expires_at INTEGER);",
+        )
+        .unwrap();
+        let now = 10 * UNUSED_FOR_MS;
+        let old = now - UNUSED_FOR_MS - 1;
+        let recent = now - UNUSED_FOR_MS / 2;
+        for (id, person, updated, used) in [
+            ("forgotten", "a", old, old),
+            ("sent-lately", "a", old, recent),
+            ("changed-lately", "a", recent, old),
+            ("author-subscribed", "b", old, old),
+            ("author-left-lately", "c", old, old),
+        ] {
+            db.execute(
+                "INSERT INTO packs VALUES (?1, ?2, ?3, ?4)",
+                params![id, person, updated, used],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO subscriptions VALUES ('a', ?1), ('b', ?2), ('c', ?3)",
+            params![old, now + 1, recent],
+        )
+        .unwrap();
+        assert_eq!(forget_unused(&db, now).unwrap(), 1);
+        let left: Vec<String> = db
+            .prepare("SELECT id FROM packs ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            left,
+            [
+                "author-left-lately",
+                "author-subscribed",
+                "changed-lately",
+                "sent-lately"
+            ]
+        );
+    }
 
     #[test]
     fn emoji_names_are_read_between_colons() {

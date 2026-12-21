@@ -250,6 +250,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     crate::rewards::spawn_accrual(Arc::clone(app));
     crate::streaks::spawn(Arc::clone(app));
     crate::msg_relay::spawn(Arc::clone(app));
+    crate::packs::spawn_cleanup(Arc::clone(app));
     crate::timers::spawn(Arc::clone(app));
     crate::channel_friends::spawn(Arc::clone(app));
     crate::media_requests::resume(app).await?;
