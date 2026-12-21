@@ -93,7 +93,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
     await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
-    for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
+    for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
     }

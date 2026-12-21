@@ -67,6 +67,7 @@ pub mod packs;
 pub mod people;
 pub mod platform_badges;
 pub mod privacy;
+pub mod privatbank;
 pub mod probe_helper;
 pub mod proofs;
 pub mod provider_setup;

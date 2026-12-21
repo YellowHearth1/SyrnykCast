@@ -82,6 +82,10 @@ pub struct Endpoints {
     pub fluxer_invite: String,
     /// How often the subscribers' Fluxer roles are checked; tests shorten it.
     pub fluxer_sync: std::time::Duration,
+    /// ПриватБанк's API for a sole trader's account («Автоклієнт»).
+    pub privatbank_api: String,
+    /// How often the account's statement is read; tests shorten it.
+    pub privatbank_poll: std::time::Duration,
     /// The NudeNet model file of the nudity filter.
     pub nudenet_model: String,
     /// Where Twitch keeps badge pictures; the server downloads them from nowhere else
@@ -128,6 +132,8 @@ impl Default for Endpoints {
             fluxer_api: "https://api.fluxer.app".into(),
             fluxer_invite: "https://fluxer.gg".into(),
             fluxer_sync: std::time::Duration::from_secs(300),
+            privatbank_api: "https://acp.privatbank.ua".into(),
+            privatbank_poll: std::time::Duration::from_secs(60),
             nudenet_model: crate::nudity::MODEL_URL.into(),
             twitch_badges: "https://static-cdn.jtvnw.net/badges/v1/".into(),
             extra_safe_hosts: Vec::new(),

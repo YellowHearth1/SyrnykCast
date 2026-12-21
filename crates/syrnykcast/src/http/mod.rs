@@ -38,6 +38,7 @@ mod emoji_favourites;
 mod fluxer_community;
 mod my_data;
 pub(crate) mod pages;
+mod privatbank;
 mod push;
 mod recordings;
 mod restream;
@@ -616,6 +617,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(chat_link::routes())
         .merge(my_data::routes())
         .merge(fluxer_community::routes())
+        .merge(privatbank::routes())
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())

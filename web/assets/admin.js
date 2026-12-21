@@ -25,6 +25,7 @@ import { chatShieldCard } from './admin-chat-shield.js';
 import { kofiPanel } from './admin-kofi.js';
 import { monobankPanel } from './admin-monobank.js';
 import { fluxerPanel } from './admin-fluxer.js';
+import { privatbankPanel } from './admin-privatbank.js';
 import { buyMeACoffeePanel } from './admin-buy-me-a-coffee.js';
 import { aiReportButton } from './ai-report.js';
 import { codeLine, manualPanel } from './manual-setup.js';
@@ -52,7 +53,7 @@ let firstPanel = 'start';
 const PANELS = {
   home: ['Головна', homePanel], stats: ['Статистика', () => statsPanel()], alerts: ['Сповіщення', () => alertsPanel()], chat_overlay: ['Чат на екрані', () => chatOverlayPanel(data.settings.bot_name)], commands: ['Команди бота', () => commandsPanel(data.settings.game_title)], friends: ['Друзі каналу', friendsPanel], timers: ['Таймери бота', timersPanel], auto_replies: ['Авто-відповіді', autoRepliesPanel], quotes: ['Цитати', quotesPanel],
   start: ['Що зробити спершу', () => startPanel(() => show('start'))], security: ['Безпека', securityPanel], channel: ['Канал', channelPanel], stream: ['Трансляція', streamPanel],
-  login: ['Вхід', () => loginPanel(data, refresh)], accounts: ['Бот і платформи', accountsPanel], donatello: ['Donatello', donatelloPanel], monobank: ['monobank', () => monobankPanel(() => show('monobank'))], fluxer: ['Спільнота Fluxer', () => fluxerPanel(() => show('fluxer'))], kofi: ['Ko-fi', () => kofiPanel(() => show('kofi'))], buy_me_a_coffee: ['Buy Me a Coffee', () => buyMeACoffeePanel(() => show('buy_me_a_coffee'))], requests: ['Замовлення відео', requestsPanel], cinema: ['Кінозал', cinemaPanel], votes: ['Голосування й ставки', votesPanel], moving: ['Перенесення сайту', movingPanel], subscriptions: ['Підписки', subscriptionsPanel], emotes: ['Емоджі', emotesPanel], look: ['Вигляд', lookPanel], site: ['Сайт', sitePanel],
+  login: ['Вхід', () => loginPanel(data, refresh)], accounts: ['Бот і платформи', accountsPanel], donatello: ['Donatello', donatelloPanel], monobank: ['monobank', () => monobankPanel(() => show('monobank'))], fluxer: ['Спільнота Fluxer', () => fluxerPanel(() => show('fluxer'))], privatbank: ['ПриватБанк', () => privatbankPanel(() => show('privatbank'))], kofi: ['Ko-fi', () => kofiPanel(() => show('kofi'))], buy_me_a_coffee: ['Buy Me a Coffee', () => buyMeACoffeePanel(() => show('buy_me_a_coffee'))], requests: ['Замовлення відео', requestsPanel], cinema: ['Кінозал', cinemaPanel], votes: ['Голосування й ставки', votesPanel], moving: ['Перенесення сайту', movingPanel], subscriptions: ['Підписки', subscriptionsPanel], emotes: ['Емоджі', emotesPanel], look: ['Вигляд', lookPanel], site: ['Сайт', sitePanel],
   words: ['Заборонені слова', wordsPanel], caught: ['Видалено фільтром', caughtPanel], admission: ['Допуск у чат', () => admissionPanel(data.settings, saveSettings)], people: ['Люди й ролі', peoplePanel], rewards: ['Нагороди', rewardsPanel], achievements: ['Досягнення', achievementsPanel], webhooks: ['Вебхуки', webhooksPanel], messaging: ['Особисті повідомлення', messagingPanel], network: ['Домен і мережа', networkPanel],
 };
 /** An icon for every section, so the menu can be scanned by shape as well as by word. */
@@ -60,7 +61,7 @@ const NAV_ICONS = {
   home: 'home-outline', stats: 'monitor-dashboard', start: 'rocket-launch-outline', stream: 'video-outline', alerts: 'bell-outline', chat_overlay: 'chat-outline', requests: 'music-note', cinema: 'video-outline', votes: 'forum-outline', moving: 'upload',
   channel: 'card-account-details-outline', look: 'palette-outline', people: 'account-group-outline', commands: 'robot-outline', timers: 'timer-sand', auto_replies: 'reply-outline', friends: 'heart-outline', quotes: 'message-text-outline',
   rewards: 'star-four-points-outline', achievements: 'trophy-outline', emotes: 'emoticon-happy-outline', words: 'comment-remove-outline',
-  caught: 'shield-alert-outline', admission: 'account-plus-outline', accounts: 'robot-outline', donatello: 'heart-outline', monobank: 'heart', fluxer: 'account-group-outline', kofi: 'coffee-outline', buy_me_a_coffee: 'gift-outline', subscriptions: 'diamond-stone', login: 'login', webhooks: 'webhook', messaging: 'send',
+  caught: 'shield-alert-outline', admission: 'account-plus-outline', accounts: 'robot-outline', donatello: 'heart-outline', monobank: 'heart', fluxer: 'account-group-outline', privatbank: 'bank-outline', kofi: 'coffee-outline', buy_me_a_coffee: 'gift-outline', subscriptions: 'diamond-stone', login: 'login', webhooks: 'webhook', messaging: 'send',
   network: 'lan', site: 'cog-outline', security: 'lock-outline',
 };
 /** The left menu of the creator's panel, grouped as on Twitch. Sections not named here go last. */
@@ -68,7 +69,7 @@ const GROUPS = [
   ['', ['home', 'stats']],
   ['Етер', ['stream', 'alerts', 'chat_overlay', 'requests', 'cinema', 'votes', 'channel', 'look']],
   ['Спільнота', ['people', 'commands', 'timers', 'auto_replies', 'quotes', 'friends', 'subscriptions', 'rewards', 'achievements', 'emotes', 'words', 'caught', 'admission']],
-  ['Підключення', ['accounts', 'donatello', 'monobank', 'kofi', 'buy_me_a_coffee', 'fluxer', 'login', 'webhooks', 'network']],
+  ['Підключення', ['accounts', 'donatello', 'monobank', 'privatbank', 'kofi', 'buy_me_a_coffee', 'fluxer', 'login', 'webhooks', 'network']],
   ['Сайт і безпека', ['site', 'security', 'messaging', 'moving', 'start']],
 ];
 const ACTIONS = [
@@ -1819,7 +1820,7 @@ function currencyCard(currency) {
     el('div', { class: 'grid-2' }, field('Англійською після 1', english[0]), field('Англійською після інших чисел', english[1])),
     el('div', {}, el('span', { class: 'note', text: 'Значок валюти на кнопці «Підписатися» й у гаманці:' }), el('div', { class: 'icon-choices' }, ...iconButtons)),
     preview,
-    field('Переказ на картку чи IBAN (за бажанням)', transfer, 'Глядачі побачать це у вікні «Підписатися» разом зі своїм кодом для призначення платежу. Банк сайту нічого не повідомляє, тож такі гроші ви зараховуєте вручну в розділі людини. Порожнє поле нічого не показує.'),
+    field('Переказ на картку чи IBAN (за бажанням)', transfer, 'Глядачі побачать це у вікні «Підписатися» разом зі своїм кодом для призначення платежу. Банк сайту нічого не повідомляє, тож такі гроші ви зараховуєте вручну в розділі людини. Перекази на рахунок ФОП у ПриватБанку сайт зараховує сам, якщо підключити його в розділі «ПриватБанк». Порожнє поле нічого не показує.'),
     el('p', { class: 'note' }, 'Назву балів каналу (наприклад, «нано-сирник», «нано-сирники», «нано-сирників») змінюють у розділі ', el('a', { href: '#rewards', text: '«Нагороди»' }), '.'),
     el('button', { class: 'primary', type: 'button', text: 'Зберегти валюту', onclick: () => run(() => api('/api/v1/admin/currency', { method: 'PUT', body: read() }), 'Валюту збережено.') }));
 }

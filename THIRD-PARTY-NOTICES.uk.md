@@ -47,7 +47,7 @@ Ubuntu і Canonical — зареєстровані торгові марки Can
 
 ## Material Design Icons
 
-`web/assets/icons.svg` містить контури 82 іконок [Material Design Icons](https://github.com/Templarian/MaterialDesign-SVG)
+`web/assets/icons.svg` містить контури 85 іконок [Material Design Icons](https://github.com/Templarian/MaterialDesign-SVG)
 від [Pictogrammers](https://pictogrammers.com), Apache License 2.0. Зміни: контури зібрано в один файл-спрайт, кожна іконка отримала `id` за своєю назвою.
 Текст ліцензії: <https://www.apache.org/licenses/LICENSE-2.0>.
 

@@ -327,6 +327,8 @@ pub struct App {
     pub monobank: crate::monobank::MonobankState,
     /// The subscribers' Fluxer community (`fluxer_community`).
     pub fluxer: crate::fluxer_community::FluxerState,
+    /// Reading the streamer's ПриватБанк sole-trader account (`privatbank`).
+    pub privatbank: crate::privatbank::PrivatState,
     /// The nudity filter's model, once loaded (`nudity`).
     pub nudity: crate::nudity::NudityState,
     /// Server-made quality layers, when the server makes them (`transcoding`).

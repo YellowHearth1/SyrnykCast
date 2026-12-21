@@ -162,6 +162,7 @@ pub async fn build(
         donatello: crate::donatello::DonatelloState::default(),
         monobank: crate::monobank::MonobankState::default(),
         fluxer: crate::fluxer_community::FluxerState::default(),
+        privatbank: crate::privatbank::PrivatState::default(),
         nudity: crate::nudity::NudityState::default(),
         transcoding: crate::transcoding::TranscodeControl::default(),
         restreaming: crate::restreaming::RestreamControl::default(),
@@ -259,6 +260,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     crate::donatello::resume(app).await?;
     crate::monobank::resume(app).await?;
     crate::fluxer_community::resume(app).await?;
+    crate::privatbank::resume(app).await?;
     crate::votes::resume(app).await?;
     tokio::spawn(crate::memorial::run(Arc::clone(app)));
     // Finding a working encoder may take seconds, so it does not hold up the start.

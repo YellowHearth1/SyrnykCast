@@ -40,6 +40,7 @@ English gloss.
 30. [Statistics and ratings](stats.md): what the streamer sees in «Статистика» (Statistics), the CSV file of streams, the ratings for viewers and how to stay out of them.
 31. [A monobank jar](monobank.md): top-ups of your jar in the chat, viewers' wallets and the fundraising goal; a read-only personal token.
 32. [A Fluxer community for subscribers](fluxer-community.md): a one-time invite and the subscriber role while the subscription lasts.
+33. [A ПриватБанк sole-trader account](privatbank.md): transfers marked as donations in the chat, viewers' wallets and the goal; a read-only «Автоклієнт» token.
 
 ## Sign-in and platforms
 

@@ -1,0 +1,41 @@
+# A ПриватБанк sole-trader account
+
+[Українська](privatbank.uk.md)
+
+ПриватБанк gives no API for a person's ordinary cards, so the site cannot see transfers to a card. A **sole-trader (ФОП)**
+account has «Автоклієнт»: a token that reads balances and statements. The server reads the statement once a minute, and
+every new donation transfer shows in the chat as a «Підтримка» line, tops up the viewer's wallet by the `SC-…` code and
+counts towards the [fundraising goal](paid-stickers.md) (В-628).
+
+## How to connect
+
+1. Open [Приват24 for business](https://acp.privatbank.ua/) → **«Облік та звіти» → «Інтеграція (Автоклієнт)»**
+   (Accounting and reports → Integration) → **«Підключити додаток» → API** (Connect an app → API), fill in the fields,
+   save and press **«Встановити»** (Install): the bank shows the token.
+2. If the bank offers to choose the token's rights, keep only balances and statements. The site needs no payments.
+3. Owner panel → **«Підключення» → «ПриватБанк»** (Connections → ПриватБанк). Paste the token and the sole-trader account's
+   IBAN and press **«Підключити»** (Connect). A card number won't do: «Автоклієнт» sees only sole-trader accounts.
+4. So viewers know where to send money, enter the IBAN under **«Підписки» → «Валюта каналу» → «Переказ на картку чи
+   IBAN»** (Subscriptions → Channel currency → Transfer to a card or IBAN). The «Subscribe» window shows it with the
+   viewer's personal code for the payment's purpose.
+
+The server keeps the token encrypted and shows it nowhere else. If the token leaked, delete it in Приват24 for business,
+create a new one and paste it here.
+
+## What counts as a donation
+
+A sole-trader account also gets clients' payments, so by default only an incoming transfer in hryvnias whose purpose
+carries a wallet code `SC-…` or the word «донат» counts as a donation. The server skips other incoming money. If the
+account is for donations only, tick **«Кожне надходження на рахунок — донат»** (Every incoming transfer is a donation).
+
+The payer's name stays out of the chat: the line says «Анонім». The payment's purpose is hidden by default too, because
+the payer's bank often adds a full name or a contract number to it. To show the donor's words, tick **«Показувати
+призначення платежу в чаті»** (Show the payment's purpose in the chat): the wallet code is removed from it.
+
+## After a break
+
+The statement the server reads covers the previous and the current banking day. The first read after connecting or after
+the site starts counts transfers into wallets and the goal but writes no old lines into the chat. If the site was off
+for more than a day, the server won't see the transfers of those days: credit them by hand in the person's section.
+
+When the bank closes its banking day, it asks for no requests. The server then waits and tries again by itself.

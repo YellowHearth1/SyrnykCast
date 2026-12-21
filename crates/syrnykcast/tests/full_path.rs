@@ -48,6 +48,8 @@ struct Mock {
     fluxer_with_role: Vec<String>,
     /// Bodies of the invites the bot made.
     fluxer_invites: Vec<Value>,
+    /// The ПриватБанк account's statement, oldest first.
+    privat_statement: Vec<Value>,
     twitch_bans: Vec<Value>,
     twitch_unbans: Vec<String>,
     webhook_bodies: Vec<(HeaderMap, String)>,
@@ -228,6 +230,46 @@ async fn fluxer_member_role(
         mock.fluxer_with_role.push(user);
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+const PRIVAT_TOKEN: &str = "privat-autoclient-token";
+
+fn privat_client(headers: &HeaderMap) -> bool {
+    headers.get("token").and_then(|value| value.to_str().ok()) == Some(PRIVAT_TOKEN)
+}
+
+/// ПриватБанк's «is the day open» answer.
+async fn privat_settings(headers: HeaderMap) -> axum::response::Response {
+    if !privat_client(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(json!({"status": "SUCCESS", "type": "settings", "settings": {}, "phase": "WRK", "work_balance": "N"}))
+        .into_response()
+}
+
+/// The day's statement, one movement a page, so following pages is tested too.
+async fn privat_interim(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> axum::response::Response {
+    if !privat_client(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let statement = mock.lock().unwrap().privat_statement.clone();
+    let at: usize = query
+        .get("followId")
+        .and_then(|page| page.strip_prefix("page-"))
+        .and_then(|page| page.parse().ok())
+        .unwrap_or(0);
+    let page: Vec<Value> = statement.iter().skip(at).take(1).cloned().collect();
+    let more = at + 1 < statement.len();
+    Json(
+        json!({"status": "SUCCESS", "type": "transactions", "exist_next_page": more,
+        "next_page_id": if more { json!(format!("page-{}", at + 1)) } else { Value::Null },
+        "transactions": page}),
+    )
+    .into_response()
 }
 
 /// The channel's follower list, as `GET /helix/channels/followers` answers it.
@@ -954,6 +996,11 @@ async fn harness_blocking(
         .route("/monobank/personal/client-info", get(mono_client_info))
         .route("/fluxer/v1/guilds/{guild}/members/@me", get(fluxer_me))
         .route("/fluxer/v1/guilds/{guild}/roles", get(fluxer_roles))
+        .route("/privat/api/statements/settings", get(privat_settings))
+        .route(
+            "/privat/api/statements/transactions/interim",
+            get(privat_interim),
+        )
         .route("/fluxer/v1/channels/{channel}/invites", post(fluxer_invite))
         .route(
             "/fluxer/v1/guilds/{guild}/members/{user}/roles/{role}",
@@ -1038,6 +1085,8 @@ async fn harness_blocking(
         fluxer_api: format!("{mock_base}/fluxer"),
         fluxer_invite: "https://fluxer.example".to_owned(),
         fluxer_sync: Duration::from_millis(200),
+        privatbank_api: format!("{mock_base}/privat"),
+        privatbank_poll: Duration::from_millis(200),
         youtube_oembed: format!("{mock_base}/youtube/oembed"),
         wikidata_api: format!("{mock_base}/wikidata/api"),
         kitsu_api: format!("{mock_base}/kitsu"),
@@ -6256,6 +6305,144 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
     assert_eq!(me["viewer"]["display_name"], "Олена з YouTube");
     let accounts = visitor.get("/api/v1/me/accounts").await.1;
     assert!(!accounts.to_string().contains("example.ua"), "{accounts}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn transfers_to_a_privatbank_sole_trader_account_count_as_donations() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    let code = olena.get("/api/v1/me/subscription").await.1["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let transfer = |reference: &str, sum: &str, purpose: &str| {
+        json!({"REF": reference, "REFN": 1, "TRANTYPE": "C", "PR_PR": "r", "SUM": sum,
+               "CCY": "UAH", "OSND": purpose, "AUT_CNTR_NAM": "Тарас Шевчук"})
+    };
+    // Before connecting: a donation with Олена's code, counted into her wallet without a line.
+    h.mock.lock().unwrap().privat_statement.push(transfer(
+        "OLD",
+        "20.00",
+        &format!("донат {code}"),
+    ));
+
+    let account = "UA21 3052 9900 0002 6000 0000 0000 1";
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/privatbank",
+            json!({"token": "wrong", "account": account}),
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("не прийняв"), "{refused}");
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/privatbank",
+            json!({"token": PRIVAT_TOKEN, "account": "5168 7420 1234 5678"}),
+        )
+        .await;
+    assert_eq!(status, 400, "a card number is no account: {refused}");
+    assert_eq!(
+        olena
+            .put(
+                "/api/v1/admin/privatbank",
+                json!({"token": PRIVAT_TOKEN, "account": account})
+            )
+            .await
+            .0,
+        403
+    );
+    let (status, connected) = owner
+        .put(
+            "/api/v1/admin/privatbank",
+            json!({"token": PRIVAT_TOKEN, "account": account}),
+        )
+        .await;
+    assert_eq!(status, 200, "{connected}");
+    assert_eq!(connected["account_end"], "0001");
+    assert!(!connected.to_string().contains(PRIVAT_TOKEN));
+    eventually("the old donation in the wallet", || {
+        h.mock.lock().unwrap().privat_statement.len() == 1
+    })
+    .await;
+    let mut balance = Value::Null;
+    for _ in 0..50 {
+        balance = olena.get("/api/v1/me/subscription").await.1["balance"].clone();
+        if balance == 20 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(balance, 20, "the code in the purpose tops up the wallet");
+
+    // New transfers: a client's payment is no donation; a «донат» is, with neither the payer's
+    // name nor the purpose in the chat.
+    let mut staff = owner.socket().await;
+    {
+        let mut mock = h.mock.lock().unwrap();
+        mock.privat_statement
+            .push(transfer("CLIENT", "5000.00", "Оплата за договором 7"));
+        mock.privat_statement.push(
+            json!({"REF": "OUT", "REFN": 1, "TRANTYPE": "D", "PR_PR": "r", "SUM": "10.00",
+                         "CCY": "UAH", "OSND": "донат"}),
+        );
+        mock.privat_statement
+            .push(transfer("NEW", "150.50", "Донат на дрон від Тараса"));
+    }
+    let line = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["detail"] == "ПриватБанк"
+    })
+    .await;
+    assert_eq!(line["message"]["author"], "Анонім", "{line}");
+    assert_eq!(line["message"]["notice"]["amount"], "150,50\u{a0}₴");
+    assert_eq!(line["message"]["text"], "", "{line}");
+    assert!(!line.to_string().contains("Тарас"), "{line}");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let db = rusqlite::Connection::open(h.data_dir.join("syrnykcast.db")).unwrap();
+    let ids: Vec<String> = db
+        .prepare("SELECT id FROM messages WHERE id LIKE 'privat-%'")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        ids,
+        ["privat-NEW-1"],
+        "one line, read again without repeats"
+    );
+
+    // The owner shows the purpose: it comes without the wallet code.
+    let (status, changed) = owner
+        .put(
+            "/api/v1/admin/privatbank",
+            json!({"account": account, "show_purpose": true}),
+        )
+        .await;
+    assert_eq!(status, 200, "the saved token is kept: {changed}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    h.mock.lock().unwrap().privat_statement.push(transfer(
+        "THIRD",
+        "30.00",
+        &format!("Донат {code} дякую"),
+    ));
+    let line = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["id"] == "privat-THIRD-1"
+    })
+    .await;
+    assert_eq!(line["message"]["text"], "Донат дякую", "{line}");
+
+    assert_eq!(
+        owner
+            .json(reqwest::Method::DELETE, "/api/v1/admin/privatbank", None)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(owner.get("/api/v1/admin/privatbank").await.1, Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -48,7 +48,7 @@ in the font choice.
 
 ## Material Design Icons
 
-`web/assets/icons.svg` contains the outlines of 82 [Material Design Icons](https://github.com/Templarian/MaterialDesign-SVG)
+`web/assets/icons.svg` contains the outlines of 85 [Material Design Icons](https://github.com/Templarian/MaterialDesign-SVG)
 by [Pictogrammers](https://pictogrammers.com), Apache License 2.0. Changes: the outlines were gathered into one sprite file,
 and each icon got an `id` by its name. The licence text: <https://www.apache.org/licenses/LICENSE-2.0>.
 
