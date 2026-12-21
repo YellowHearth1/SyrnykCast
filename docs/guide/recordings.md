@@ -161,6 +161,12 @@ Above the fields the panel shows how many clips are in the chat now and how much
 fields neither interrupts recording nor clears the last minutes in memory, so they can be changed in the middle of a
 stream.
 
+Chat clips can live on another disk (В-143). In the server's settings file (`config.toml`) add the line
+`clips_dir = "/srv/stream-disk/syrnykcast-clips"` with your own folder and restart the server. New clips go there, older
+ones stay in the data folder and show as before. The free-space limit is then checked on both disks. If the disk with the
+clips is not mounted, clips are not kept in the chat (the viewer sees an explanation), and downloading a clip still works.
+The folder is set only in the file on the server's computer, not from the panel.
+
 What to do if a viewer writes that clips are unavailable:
 
 - **«На сервері замало вільного місця»** (Not enough free space on the server): free some disk space (delete old

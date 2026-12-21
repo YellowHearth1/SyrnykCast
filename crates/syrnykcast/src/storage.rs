@@ -225,6 +225,20 @@ pub fn check_data_disk(data_dir: &Path) -> Result<(), String> {
     }
 }
 
+/// The disk that should hold `folder` but is not mounted now, read from this computer's
+/// `/etc/fstab` and mounts; `None` when it is there or nothing can be judged. Unlike the data
+/// folder, a network share is fine here: kept clips are plain files (В-143).
+#[must_use]
+pub fn missing_disk(folder: &Path) -> Option<PathBuf> {
+    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    unmounted_disk(
+        folder,
+        &fstab_mount_points(&fstab),
+        &mounted_points(&mountinfo),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

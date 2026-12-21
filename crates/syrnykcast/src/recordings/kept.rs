@@ -41,6 +41,8 @@ pub enum KeepRefusal {
     Chat(ChatRefusal),
     /// The disk has less free space than the owner's floor.
     NoSpace,
+    /// The disk chosen for kept clips (`clips_dir`, В-143) is not mounted.
+    DiskMissing,
     /// This person showed the owner's number of clips in the last 24 hours.
     Quota(u32),
     /// The server could not keep the file.
@@ -67,22 +69,54 @@ pub struct KeptSpace {
     pub bytes: u64,
 }
 
-/// The folder of kept clips.
+/// The folder new clips are kept in: `clips_dir` from the configuration when the owner put them
+/// on another disk (В-143), otherwise inside the data folder.
 #[must_use]
 pub fn folder(app: &App) -> PathBuf {
+    app.config
+        .clips_dir
+        .clone()
+        .unwrap_or_else(|| default_folder(app))
+}
+
+fn default_folder(app: &App) -> PathBuf {
     app.config.data_dir.join("clips").join("kept")
+}
+
+/// Where a kept clip's file lies: the current folder first, then the data folder, where clips
+/// kept before the owner chose another disk stay.
+fn find(app: &App, name: &str) -> Option<PathBuf> {
+    [folder(app), default_folder(app)]
+        .into_iter()
+        .map(|place| place.join(name))
+        .find(|path| path.is_file())
 }
 
 /// The video of a kept clip, when it is there.
 #[must_use]
 pub fn video(app: &App, id: i64) -> Option<PathBuf> {
-    Some(folder(app).join(format!("{id}.mp4"))).filter(|path| path.is_file())
+    find(app, &format!("{id}.mp4"))
 }
 
 /// The card's frame of a kept clip, when it was made.
 #[must_use]
 pub fn frame(app: &App, id: i64) -> Option<PathBuf> {
-    Some(folder(app).join(format!("{id}.jpg"))).filter(|path| path.is_file())
+    find(app, &format!("{id}.jpg"))
+}
+
+/// Why clips cannot be kept on the disk chosen for them right now: the disk is not mounted (its
+/// mount point would be an empty folder on the system disk) or it is short of free space.
+fn kept_disk_problem(app: &App, min_free_gb: u32) -> Option<KeepRefusal> {
+    if !disk_has_room(app, min_free_gb) {
+        return Some(KeepRefusal::NoSpace);
+    }
+    let chosen = app.config.clips_dir.as_ref()?;
+    if crate::storage::missing_disk(chosen).is_some() {
+        return Some(KeepRefusal::DiskMissing);
+    }
+    crate::disk::free_bytes(chosen)
+        .is_some_and(|free| free < u64::from(min_free_gb) * super::GB)
+        .then_some(KeepRefusal::NoSpace)
 }
 
 /// Whether a title may be offered to the chat's checks: not empty, not too long.
@@ -106,8 +140,8 @@ pub async fn keep(
         return Err(KeepRefusal::Title);
     }
     let chosen = super::settings(app).await.map_err(KeepRefusal::Internal)?;
-    if !disk_has_room(app, chosen.min_free_gb) {
-        return Err(KeepRefusal::NoSpace);
+    if let Some(problem) = kept_disk_problem(app, chosen.min_free_gb) {
+        return Err(problem);
     }
     let limited = !(viewer.is_owner() || viewer.can(Permission::DeleteMessages));
     if limited && chosen.clips_per_day > 0 {
@@ -342,7 +376,8 @@ async fn make_frame(app: &App, id: i64, seconds: f64) -> bool {
     let Some(input) = video(app, id) else {
         return false;
     };
-    let output = folder(app).join(format!("{id}.jpg"));
+    // Beside the video, on whichever disk it was kept.
+    let output = input.with_extension("jpg");
     let args: Vec<String> = [
         "-hide_banner",
         "-loglevel",

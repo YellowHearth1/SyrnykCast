@@ -167,6 +167,11 @@ async fn keep_clip(
         }
         Err(KeepRefusal::Chat(refusal)) => Err(ApiError::BadRequest(refusal.to_string())),
         Err(KeepRefusal::NoSpace) => Err(ApiError::BadRequest(NO_SPACE.into())),
+        Err(KeepRefusal::DiskMissing) => Err(ApiError::BadRequest(
+            "Диск, який власник сайту вибрав для кліпів, зараз не підключено, тож кліп не \
+             збережено. Завантажити його на свій пристрій можна й далі."
+                .into(),
+        )),
         Err(KeepRefusal::Quota(limit)) => Err(ApiError::BadRequest(format!(
             "Ліміт кліпів у чаті на добу ({limit}) вичерпано. Спробуйте пізніше."
         ))),

@@ -164,6 +164,10 @@ pub struct Config {
     /// Directory for the database and the key file.
     #[serde(default = "default_data_dir")]
     pub data_dir: PathBuf,
+    /// Folder for clips kept on the site, on another disk (requirement В-143); by default
+    /// `<data_dir>/clips/kept`. Set here, on the server's own computer, never from the panel.
+    #[serde(default)]
+    pub clips_dir: Option<PathBuf>,
     /// Trust `X-Forwarded-For` from the reverse proxy.
     #[serde(default = "default_trusted_proxy")]
     pub trusted_proxy: bool,
@@ -460,6 +464,20 @@ mod tests {
             Config::parse("base_url = 'http://localhost:8080'\n[tunnel]\nprovider = 'cloudflare'")
                 .unwrap();
         assert_eq!(home.tunnel_address(), None);
+    }
+
+    #[test]
+    fn kept_clips_stay_in_the_data_folder_unless_another_disk_is_named() {
+        let plain = Config::parse("base_url = 'https://stream.example.ua'").unwrap();
+        assert_eq!(plain.clips_dir, None);
+        let other = Config::parse(
+            "base_url = 'https://stream.example.ua'\nclips_dir = '/srv/stream disk/clips'",
+        )
+        .unwrap();
+        assert_eq!(
+            other.clips_dir,
+            Some(PathBuf::from("/srv/stream disk/clips"))
+        );
     }
 
     #[test]
