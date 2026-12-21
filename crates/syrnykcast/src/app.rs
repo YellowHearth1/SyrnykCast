@@ -323,6 +323,8 @@ pub struct App {
     pub device_links: crate::twitch_device::DeviceLinks,
     /// Watching Donatello for donations (`donatello`).
     pub donatello: crate::donatello::DonatelloState,
+    /// Reading the streamer's monobank jar (`monobank`).
+    pub monobank: crate::monobank::MonobankState,
     /// The nudity filter's model, once loaded (`nudity`).
     pub nudity: crate::nudity::NudityState,
     /// Server-made quality layers, when the server makes them (`transcoding`).

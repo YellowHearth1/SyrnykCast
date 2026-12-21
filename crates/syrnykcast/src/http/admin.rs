@@ -93,6 +93,13 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
         )
         .route("/api/v1/donatello/board", get(donatello_board))
         .route(
+            "/api/v1/admin/monobank",
+            get(monobank_status)
+                .put(monobank_connect)
+                .delete(monobank_disconnect),
+        )
+        .route("/api/v1/admin/monobank/jars", post(monobank_jars))
+        .route(
             "/api/v1/admin/donatello/callback",
             get(donatello_callback_setup)
                 .post(donatello_callback_on)
@@ -1154,6 +1161,71 @@ async fn buy_me_a_coffee_webhook(
         }
         Err(crate::buy_me_a_coffee::WebhookError::App(error)) => Err(error.into()),
     }
+}
+
+async fn monobank_status(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(serde_json::to_value(crate::monobank::status(&app))?))
+}
+
+#[derive(Deserialize)]
+struct MonobankToken {
+    token: String,
+    #[serde(default)]
+    jar_id: String,
+}
+
+fn monobank_refusal(error: crate::monobank::MonobankError) -> ApiError {
+    match error {
+        crate::monobank::MonobankError::App(error) => ApiError::from(error),
+        other => ApiError::BadRequest(other.to_string()),
+    }
+}
+
+/// The jars the owner's monobank token sees, to pick one from.
+async fn monobank_jars(
+    State(app): State<Arc<App>>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(body): Json<MonobankToken>,
+) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    limit(
+        &app,
+        "monobank_token",
+        client_ip(&app, &headers, peer.0),
+        10,
+        10 * MINUTE_MS,
+    )?;
+    let jars = crate::monobank::jars(&app, &body.token)
+        .await
+        .map_err(monobank_refusal)?;
+    Ok(Json(json!({ "jars": jars })))
+}
+
+/// Saves the token and the chosen jar, and starts reading it.
+async fn monobank_connect(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<MonobankToken>,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    let status = crate::monobank::connect(&app, &body.token, &body.jar_id, &owner.display_name)
+        .await
+        .map_err(monobank_refusal)?;
+    Ok(Json(serde_json::to_value(status)?))
+}
+
+async fn monobank_disconnect(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    crate::monobank::disconnect(&app, &owner.display_name).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn donatello_disconnect(

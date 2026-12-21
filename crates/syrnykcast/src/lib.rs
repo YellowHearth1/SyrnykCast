@@ -50,6 +50,7 @@ pub mod media_requests;
 pub mod memorial;
 pub mod menu_usage;
 pub mod moderation;
+pub mod monobank;
 pub mod moving;
 pub mod msg_relay;
 pub mod my_data;

@@ -38,6 +38,7 @@ English gloss.
 28. [Donations from Buy Me a Coffee](buy-me-a-coffee.md): donations and memberships from Buy Me a Coffee in the chat the same second, only with the service's signature.
 29. [Router security](router-security.md): which ports to forward, which never, and what to check in the router itself.
 30. [Statistics and ratings](stats.md): what the streamer sees in «Статистика» (Statistics), the CSV file of streams, the ratings for viewers and how to stay out of them.
+31. [A monobank jar](monobank.md): top-ups of your jar in the chat, viewers' wallets and the fundraising goal; a read-only personal token.
 
 ## Sign-in and platforms
 

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use axum::extract::ws::{Message as AxumMessage, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{any, delete, get, post};
@@ -36,6 +36,10 @@ struct Mock {
     twitch_sent: Vec<Value>,
     /// What Twitch's follower list answers, newest first.
     twitch_followers: Vec<Value>,
+    /// The monobank jar's statement, as `/personal/statement` lists it.
+    mono_statement: Vec<Value>,
+    /// How many times the monobank client info was asked for.
+    mono_info_calls: u32,
     twitch_bans: Vec<Value>,
     twitch_unbans: Vec<String>,
     webhook_bodies: Vec<(HeaderMap, String)>,
@@ -83,6 +87,50 @@ async fn helix_call(
         body: serde_json::from_str(&body).unwrap_or(Value::Null),
     });
     Json(json!({"data": [{"id": "42"}]}))
+}
+
+/// The token monobank's imitation accepts.
+const MONO_TOKEN: &str = "uMonoTestToken-1";
+
+/// monobank's client info: two jars, one of them in dollars.
+async fn mono_client_info(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if headers.get("x-token").and_then(|value| value.to_str().ok()) != Some(MONO_TOKEN) {
+        let refusal = json!({"errorDescription": "Unknown 'X-Token'"});
+        return (StatusCode::FORBIDDEN, Json(refusal)).into_response();
+    }
+    mock.lock().unwrap().mono_info_calls += 1;
+    Json(json!({"clientId": "c1", "name": "Олена", "accounts": [], "jars": [
+        {"id": "jar-drone", "sendId": "jar/abc", "title": "На дрон", "description": "", "currencyCode": 980,
+         "balance": 150_000, "goal": 1_000_000},
+        {"id": "jar-usd", "sendId": "jar/usd", "title": "Dollars", "description": "", "currencyCode": 840,
+         "balance": 500}
+    ]}))
+    .into_response()
+}
+
+/// The jar's statement since `from`, newest first like monobank's.
+async fn mono_statement(
+    State(mock): State<Shared>,
+    Path((account, from)): Path<(String, i64)>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if headers.get("x-token").and_then(|value| value.to_str().ok()) != Some(MONO_TOKEN) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    assert_eq!(account, "jar-drone");
+    let mut items: Vec<Value> = mock
+        .lock()
+        .unwrap()
+        .mono_statement
+        .iter()
+        .filter(|item| item["time"].as_i64().unwrap() >= from)
+        .cloned()
+        .collect();
+    items.reverse();
+    Json(Value::Array(items)).into_response()
 }
 
 /// The channel's follower list, as `GET /helix/channels/followers` answers it.
@@ -806,6 +854,11 @@ async fn harness_blocking(
         .route("/helix/chat/shoutouts", any(helix_call))
         .route("/helix/clips", any(helix_call))
         .route("/helix/channels/followers", get(twitch_followers))
+        .route("/monobank/personal/client-info", get(mono_client_info))
+        .route(
+            "/monobank/personal/statement/{account}/{from}",
+            get(mono_statement),
+        )
         .route("/helix/chat/announcements", any(helix_call))
         .route("/helix/chat/settings", any(helix_call))
         .route("/helix/channels", any(helix_call))
@@ -874,6 +927,8 @@ async fn harness_blocking(
         twitch_shared_client_id: SHARED_CLIENT.to_owned(),
         donatello_api: format!("{mock_base}/donatello"),
         donatello_poll: Duration::from_millis(200),
+        monobank_api: format!("{mock_base}/monobank"),
+        monobank_poll: Duration::from_millis(200),
         youtube_oembed: format!("{mock_base}/youtube/oembed"),
         wikidata_api: format!("{mock_base}/wikidata/api"),
         kitsu_api: format!("{mock_base}/kitsu"),
@@ -5891,6 +5946,130 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
     assert_eq!(me["viewer"]["display_name"], "Олена з YouTube");
     let accounts = visitor.get("/api/v1/me/accounts").await.1;
     assert!(!accounts.to_string().contains("example.ua"), "{accounts}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    let code = olena.get("/api/v1/me/subscription").await.1["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // A wrong token is refused in plain words; the right one lists the jars to pick from.
+    let (status, refused) = owner
+        .post(
+            "/api/v1/admin/monobank/jars",
+            json!({"token": "wrong-token"}),
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("не прийняв"), "{refused}");
+    assert_eq!(
+        olena
+            .post("/api/v1/admin/monobank/jars", json!({"token": MONO_TOKEN}))
+            .await
+            .0,
+        403
+    );
+    let (status, listed) = owner
+        .post("/api/v1/admin/monobank/jars", json!({"token": MONO_TOKEN}))
+        .await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["jars"][0]["title"], "На дрон");
+    assert_eq!(
+        (&listed["jars"][0]["balance"], &listed["jars"][0]["goal"]),
+        (&json!(1500), &json!(10000))
+    );
+    assert_eq!(listed["jars"][1]["hryvnias"], false);
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/monobank",
+            json!({"token": MONO_TOKEN, "jar_id": "jar-elsewhere"}),
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("Цієї банки"), "{refused}");
+    let (status, connected) = owner
+        .put(
+            "/api/v1/admin/monobank",
+            json!({"token": MONO_TOKEN, "jar_id": "jar-drone"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{connected}");
+    assert_eq!(connected["jar_title"], "На дрон");
+    // Picking the jar used the list already read: monobank answers once a minute.
+    assert_eq!(h.mock.lock().unwrap().mono_info_calls, 1);
+    assert_eq!(
+        owner
+            .post("/api/v1/admin/goal", json!({"target": 1000}))
+            .await
+            .0,
+        200
+    );
+
+    // A top-up with Олена's code: a «Підтримка» line without the donor's name or the code, the
+    // wallet and the goal grow; money going out of the jar is no donation.
+    let mut staff = owner.socket().await;
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    {
+        let mut mock = h.mock.lock().unwrap();
+        mock.mono_statement
+            .push(json!({"id": "out-1", "time": now_s, "amount": -5000,
+            "currencyCode": 980, "description": "Переказ"}));
+        mock.mono_statement.push(json!({"id": "m1", "time": now_s, "amount": 15050,
+            "currencyCode": 980, "comment": format!("на дрон {code}"), "description": "Від: Тарас"}));
+    }
+    let line = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["detail"] == "monobank"
+    })
+    .await;
+    assert_eq!(line["message"]["author"], "Анонім", "{line}");
+    assert_eq!(line["message"]["text"], "на дрон");
+    assert_eq!(line["message"]["notice"]["amount"], "150,50\u{a0}₴");
+    assert!(!line.to_string().contains("Тарас"), "{line}");
+    let mut balance = Value::Null;
+    for _ in 0..50 {
+        balance = olena.get("/api/v1/me/subscription").await.1["balance"].clone();
+        if balance == 150 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(balance, 150, "the wallet is topped up from the code");
+    assert_eq!(owner.get("/api/v1/goal").await.1["goal"]["raised"], 150);
+
+    // Reading again repeats nothing.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let db = rusqlite::Connection::open(h.data_dir.join("syrnykcast.db")).unwrap();
+    let lines: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE id LIKE 'mono-%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(lines, 1);
+    assert_eq!(
+        owner.get("/api/v1/admin/monobank").await.1["connected"],
+        true
+    );
+
+    assert_eq!(
+        owner
+            .json(reqwest::Method::DELETE, "/api/v1/admin/monobank", None)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(owner.get("/api/v1/admin/monobank").await.1, Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]

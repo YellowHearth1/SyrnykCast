@@ -70,6 +70,10 @@ pub struct Endpoints {
     pub commons_file: String,
     /// How often Donatello is checked for new donations; tests shorten it.
     pub donatello_poll: std::time::Duration,
+    /// monobank's API for the streamer's own jar.
+    pub monobank_api: String,
+    /// How often the jar is read: monobank answers once a minute; tests shorten it.
+    pub monobank_poll: std::time::Duration,
     /// The NudeNet model file of the nudity filter.
     pub nudenet_model: String,
     /// Where Twitch keeps badge pictures; the server downloads them from nowhere else
@@ -110,6 +114,8 @@ impl Default for Endpoints {
             wikidata_api: "https://www.wikidata.org/w/api.php".into(),
             commons_file: "https://commons.wikimedia.org/wiki/Special:FilePath".into(),
             donatello_poll: std::time::Duration::from_secs(10),
+            monobank_api: "https://api.monobank.ua".into(),
+            monobank_poll: std::time::Duration::from_secs(61),
             nudenet_model: crate::nudity::MODEL_URL.into(),
             twitch_badges: "https://static-cdn.jtvnw.net/badges/v1/".into(),
             extra_safe_hosts: Vec::new(),
