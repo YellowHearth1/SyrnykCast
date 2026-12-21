@@ -269,6 +269,22 @@ struct Donation {
     /// the name and words stay hidden and only the amount is shown.
     #[serde(default = "shown")]
     is_published: bool,
+    /// The collection the donation was made to. Open clients name it `goal` or
+    /// `goalWidgetName`, so both are read and anything but text counts as none (В-579).
+    #[serde(default)]
+    goal: Value,
+    #[serde(default)]
+    goal_widget_name: Value,
+}
+
+impl Donation {
+    /// The name of the Donatello collection the donation was made to; empty for none.
+    fn collection(&self) -> &str {
+        [&self.goal, &self.goal_widget_name]
+            .into_iter()
+            .find_map(|value| value.as_str().filter(|name| !name.trim().is_empty()))
+            .unwrap_or("")
+    }
 }
 
 const fn shown() -> bool {
@@ -464,7 +480,13 @@ async fn credit(app: &App, donation: &Donation) -> Result<(), AppError> {
         return Ok(());
     }
     if let Some(hryvnias) = hryvnias_paid(&donation.amount, &donation.currency) {
-        crate::fund_goal::count_donation(app, format!("dn-{}", donation.pub_id), hryvnias).await?;
+        crate::fund_goal::count_donation(
+            app,
+            format!("dn-{}", donation.pub_id),
+            hryvnias,
+            donation.collection(),
+        )
+        .await?;
         crate::wallet::credit_donation(
             app,
             format!("dn-{}", donation.pub_id),
@@ -925,6 +947,11 @@ struct CallbackBody {
     /// The donation may be shown with its name and words.
     #[serde(default = "shown")]
     show: bool,
+    /// The collection the donation was made to, as in the regular check.
+    #[serde(default)]
+    goal: Value,
+    #[serde(default)]
+    goal_widget_name: Value,
 }
 
 /// The callback settings for the panel; `origin` is the site's own address.
@@ -1006,6 +1033,8 @@ pub async fn receive_callback(
         amount: body.amount,
         currency: body.currency,
         is_published: body.show,
+        goal: body.goal,
+        goal_widget_name: body.goal_widget_name,
     };
     announce(app, donation).await?;
     app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;

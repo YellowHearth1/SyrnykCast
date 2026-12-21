@@ -12177,6 +12177,51 @@ async fn a_free_site_has_no_kept_sets_and_no_goal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_goal_tied_to_a_donatello_collection_counts_only_its_donations() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let goal = json!({"target": 1000, "donatello_goal": "  Новий  мікрофон "});
+    let (status, started) = owner.post("/api/v1/admin/goal", goal).await;
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(started["donatello_goal"], "Новий мікрофон");
+    let mut staff = owner.socket().await;
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/donatello", json!({"token": DONATELLO_KEY}))
+            .await
+            .0,
+        200
+    );
+    {
+        let mut mock = h.mock.lock().unwrap();
+        let mut to_it = donation("C1", "Оля", "", 150, true);
+        to_it["goal"] = json!("новий мікрофон");
+        let mut by_widget = donation("C2", "Тарас", "", 40, true);
+        by_widget["goal"] = Value::Null;
+        by_widget["goalWidgetName"] = json!("Новий мікрофон");
+        let mut elsewhere = donation("C3", "Ірина", "", 500, true);
+        elsewhere["goal"] = json!("На дрон");
+        for one in [
+            to_it,
+            by_widget,
+            elsewhere,
+            donation("C4", "Анонім", "", 70, true),
+        ] {
+            mock.donations.insert(0, one);
+        }
+    }
+    for _ in 0..4 {
+        expect(&mut staff, |frame| {
+            frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+        })
+        .await;
+    }
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let counted = owner.get("/api/v1/goal").await.1["goal"].clone();
+    assert_eq!(counted["raised"], 190, "{counted}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_ready_rule_set_fills_the_subscription_switches_in_one_press() {
     let h = harness().await;
     let owner = owner(&h).await;

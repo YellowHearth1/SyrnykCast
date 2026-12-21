@@ -38,6 +38,9 @@ pub struct FundGoal {
     pub reached_at: Option<i64>,
     /// Ids of donations already counted, newest last.
     pub counted: VecDeque<String>,
+    /// The name of a collection made on Donatello (requirement В-579). When set, only donations
+    /// made to that collection count; empty counts every donation.
+    pub donatello_goal: String,
 }
 
 /// Why a goal cannot start; the text is for the streamer.
@@ -82,7 +85,28 @@ impl FundGoal {
             started_at: now,
             reached_at: None,
             counted: VecDeque::new(),
+            donatello_goal: String::new(),
         })
+    }
+
+    /// Counts only donations made to the named Donatello collection; empty counts every donation.
+    #[must_use]
+    pub fn for_donatello_goal(mut self, name: &str) -> Self {
+        self.donatello_goal = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.donatello_goal = self.donatello_goal.chars().take(MAX_TITLE_CHARS).collect();
+        self
+    }
+
+    /// Whether a donation made to the Donatello collection `name` (empty: none) counts here.
+    #[must_use]
+    pub fn takes_donatello_goal(&self, name: &str) -> bool {
+        self.donatello_goal.is_empty()
+            || name
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+                == self.donatello_goal.to_lowercase()
     }
 
     /// The goal is reached, so the streamer's sets are open to everybody.
@@ -164,6 +188,21 @@ mod tests {
         assert!(goal.is_running());
         assert!(!goal.is_reached());
         assert_eq!((goal.raised, goal.started_at, goal.percent()), (0, 7, 0));
+    }
+
+    #[test]
+    fn a_goal_tied_to_a_donatello_collection_takes_only_its_donations() {
+        let any = FundGoal::start("", 100, 0).unwrap();
+        assert!(any.takes_donatello_goal(""));
+        assert!(any.takes_donatello_goal("Інший збір"));
+        let tied = FundGoal::start("", 100, 0)
+            .unwrap()
+            .for_donatello_goal("  На   мікрофон ");
+        assert_eq!(tied.donatello_goal, "На мікрофон");
+        assert!(tied.takes_donatello_goal("на мікрофон"));
+        assert!(tied.takes_donatello_goal(" На  мікрофон"));
+        assert!(!tied.takes_donatello_goal(""));
+        assert!(!tied.takes_donatello_goal("На дрон"));
     }
 
     #[test]

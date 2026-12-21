@@ -32,6 +32,8 @@ pub struct GoalView {
     pub started_at: i64,
     /// When it was reached, Unix milliseconds.
     pub reached_at: Option<i64>,
+    /// The Donatello collection whose donations count; empty counts every donation.
+    pub donatello_goal: String,
 }
 
 impl From<&FundGoal> for GoalView {
@@ -44,6 +46,7 @@ impl From<&FundGoal> for GoalView {
             reached: goal.is_reached(),
             started_at: goal.started_at,
             reached_at: goal.reached_at,
+            donatello_goal: goal.donatello_goal.clone(),
         }
     }
 }
@@ -123,13 +126,20 @@ async fn stored_update<T: Send + 'static>(
         .await?)
 }
 
-/// Counts a Donatello donation of `hryvnias` towards a running goal, once per donation id.
-/// Returns whether this donation reached the goal.
+/// Counts a Donatello donation of `hryvnias`, made to the Donatello collection `collection`
+/// (empty: none), towards a running goal, once per donation id. Returns whether this donation
+/// reached the goal.
 ///
 /// # Errors
 /// Fails when the database fails.
-pub async fn count_donation(app: &App, reference: String, hryvnias: u32) -> Result<bool, AppError> {
-    if app.site().free_site || !load(app).await?.is_running() {
+pub async fn count_donation(
+    app: &App,
+    reference: String,
+    hryvnias: u32,
+    collection: &str,
+) -> Result<bool, AppError> {
+    let goal = load(app).await?;
+    if app.site().free_site || !goal.is_running() || !goal.takes_donatello_goal(collection) {
         return Ok(false);
     }
     let amount = crate::wallet::settings(app).await?.credit_for(hryvnias);
@@ -154,9 +164,10 @@ pub async fn start(
     actor: &str,
     title: &str,
     target: u32,
+    donatello_goal: &str,
 ) -> Result<Result<GoalView, GoalError>, AppError> {
     let goal = match FundGoal::start(title, target, now_ms()) {
-        Ok(goal) => goal,
+        Ok(goal) => goal.for_donatello_goal(donatello_goal),
         Err(error) => return Ok(Err(error)),
     };
     let fresh = goal.clone();

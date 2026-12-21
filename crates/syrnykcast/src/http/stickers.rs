@@ -352,6 +352,9 @@ struct GoalBody {
     #[serde(default)]
     title: String,
     target: u32,
+    /// The Donatello collection whose donations count; empty counts every donation.
+    #[serde(default)]
+    donatello_goal: String,
 }
 
 /// Starts a new goal; what was raised before starts again from zero.
@@ -366,9 +369,15 @@ async fn start_goal(
             "Сайт безплатний: наліпки й емоджі й так доступні всім, ціль не потрібна.".into(),
         ));
     }
-    let view = crate::fund_goal::start(&app, &owner.display_name, &body.title, body.target)
-        .await?
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    let view = crate::fund_goal::start(
+        &app,
+        &owner.display_name,
+        &body.title,
+        body.target,
+        &body.donatello_goal,
+    )
+    .await?
+    .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     Ok(Json(serde_json::to_value(view)?))
 }
 

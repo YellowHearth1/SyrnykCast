@@ -1148,9 +1148,10 @@ function accessCard() {
     const goal = state.goal;
     const title = input(goal?.title || '', { maxLength: 80, placeholder: 'На новий мікрофон' });
     const target = input(goal?.target || 1000, { type: 'number', min: 1, max: 10000000, step: 1 });
+    const collection = input(goal?.donatello_goal || '', { maxLength: 80, placeholder: 'Назва збору на Donatello' });
     const start = () => {
       if (goal && !confirm(goal.reached ? 'Почати нову ціль? Наліпки й емоджі знову стануть лише для передплатників, доки не зберете нову суму.' : 'Почати нову ціль? Уже зібране почне рахуватися з нуля.')) return;
-      run(() => api('/api/v1/admin/goal', { method: 'POST', body: { title: title.value, target: Number(target.value) } }), 'Ціль збору почато.').then((done) => { if (done) load(); });
+      run(() => api('/api/v1/admin/goal', { method: 'POST', body: { title: title.value, target: Number(target.value), donatello_goal: collection.value } }), 'Ціль збору почато.').then((done) => { if (done) load(); });
     };
     const end = () => {
       if (!confirm(goal.reached ? 'Прибрати досягнуту ціль? Наліпки й емоджі знову стануть лише для передплатників.' : 'Прибрати ціль збору? Зібране забудеться.')) return;
@@ -1162,7 +1163,8 @@ function accessCard() {
       el('progress', { class: 'goal-bar', max: String(goal.target), value: String(Math.min(goal.raised, goal.target)), 'aria-label': 'Поступ цілі' }),
       el('p', { class: goal.reached ? 'good' : 'note', text: goal.reached
         ? `Ціль досягнуто: зібрано ${money(goal.raised)}. Наліпки й емоджі каналу безплатні для всіх, доки ви не почнете нову ціль чи не приберете цю.`
-        : `Зібрано ${money(goal.raised)} з ${money(goal.target)} (${goal.percent} %).` })) : null;
+        : `Зібрано ${money(goal.raised)} з ${money(goal.target)} (${goal.percent} %).` }),
+      goal.donatello_goal ? el('p', { class: 'note', text: `Рахуються лише донати на збір «${goal.donatello_goal}» на Donatello.` }) : null) : null;
     const nobodyPays = state.emoji === 'everyone' && state.stickers === 'everyone';
     box.replaceChildren(...[
       el('p', { class: 'note', text: 'Обмеження діє лише в чатах етерів SyrnykCast: на вашому каналі й там, де ваші набори показуються в інших стримерів. У Lystuvalka ваші наліпки й емоджі будь-хто може додати собі безплатно. Ви самі завжди користуєтеся своїми наборами.' }),
@@ -1179,6 +1181,7 @@ function accessCard() {
       nobodyPays ? el('p', { class: 'note', text: 'Зараз емоджі й наліпки доступні всім, тож ціль нічого не відкриє. Виберіть вище «Лише передплатники», щоб ціль мала сенс.' }) : null,
       progress,
       el('div', { class: 'grid-2' }, field('Назва цілі', title, 'Її бачать глядачі над смужкою поступу. Можна лишити порожньою.'), field(`Сума, ${state.currency.name_many}`, target, 'Від 1. Як і всі ціни сайту, у валюті каналу.')),
+      field('Лише донати збору Donatello (за бажанням)', collection, 'Якщо ви створили збір на Donatello, впишіть його назву так, як вона там написана: у ціль підуть лише донати на цей збір. Порожнє поле рахує кожен донат.'),
       el('div', { class: 'row' }, el('button', { class: goal ? '' : 'primary', type: 'button', text: goal ? 'Почати нову ціль' : 'Почати ціль', onclick: start }),
         goal ? el('button', { class: 'danger', type: 'button', text: 'Прибрати ціль', onclick: end }) : null),
       goal && !goal.reached ? el('div', { class: 'stack-tight' },
