@@ -115,6 +115,8 @@ if [[ "${1:-}" == "--browser" ]]; then
   step "Конструктор значків у Chromium"
   (cd web-tests && env -u FIREFOX node layout-editor.mjs)
   (cd web-tests && env -u FIREFOX node link-safety.mjs)
+  step "Цілі й голосування для OBS, розділ кліпів, смужка цілей у чаті, !кліп і код чату"
+  (cd web-tests && env -u FIREFOX node stream-screen.mjs)
   # Playwright drives only its own Firefox build; take the newest one installed.
   firefox_bin="${FIREFOX:-$(compgen -G "$HOME/.cache/ms-playwright/firefox-*/firefox/firefox" | sort -V | tail -n 1 || true)}"
   if [[ -n "$firefox_bin" && -x "$firefox_bin" ]]; then
@@ -137,6 +139,8 @@ if [[ "${1:-}" == "--browser" ]]; then
     step "Конструктор значків у Firefox"
     (cd web-tests && FIREFOX="$firefox_bin" PORT=18435 node layout-editor.mjs)
     (cd web-tests && FIREFOX="$firefox_bin" node link-safety.mjs)
+    step "Цілі й голосування для OBS, кліпи й чат у Firefox"
+    (cd web-tests && FIREFOX="$firefox_bin" node stream-screen.mjs)
     step "Картинка в картинці й фонове слухання у Firefox"
     (cd web-tests && FIREFOX="$firefox_bin" node picture-in-picture.mjs firefox)
   else
