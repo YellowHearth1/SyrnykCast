@@ -122,6 +122,13 @@ A signed-in viewer makes a clip of up to a minute and saves it as an MP4 file on
 The server makes one clip at a time and no more than one per person, so clips don't get in the way of the stream. Guests
 don't make clips: a clip belongs to a signed-in person.
 
+### `!кліп` in the chat
+
+A signed-in viewer can also type `!кліп` (or `!clip`) in the site's chat to get the last 30 seconds of the stream, or
+`!кліп 45` for another length from 5 to 60 seconds (В-126). The command is not posted: only the person who typed it sees
+the line «Готуємо кліп…», which turns into a download link and the «Назва кліпу» (Clip title) field below. It works
+while the stream is on and the last minutes are kept in memory or the stream is being recorded.
+
 ### A clip in the site's chat
 
 A finished clip can stay on the site and be shown in the chat (В-119, В-121):

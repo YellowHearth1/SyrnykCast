@@ -149,6 +149,8 @@ code { font-family: ui-monospace, monospace; }
 .clip-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .clip-status { margin: 0; overflow-wrap: anywhere; }
 .clip-status:empty { display: none; }
+/* «!кліп» in the chat (В-126): a line only the viewer who asked sees. */
+.msg.chat-clip { display: grid; gap: 6px; padding: 6px 8px; border-inline-start: 3px solid var(--accent); }
 .clip-share { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
 .clip-share label { display: grid; gap: 4px; flex: 1 1 14rem; font-size: .93rem; }
 .clip-share-status { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }

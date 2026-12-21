@@ -286,6 +286,8 @@ export default {
   // {mb} is the file size in megabytes, such as «12.5».
   clipReady: 'The clip is ready ({mb} MB).',
   clipDownloadAgain: 'Download again',
+  clipDownload: 'Download',
+  chatClipMaking: 'Making a clip of the last {n} s. Only you see it.',
   clipSignIn: 'Sign in to save a clip.',
   clipBusy: 'Your previous clip is still being made, or the server is making several clips. Try again in a minute.',
   clipGone: 'The recording of this stream is gone.',

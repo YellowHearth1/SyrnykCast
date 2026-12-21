@@ -73,22 +73,31 @@ async function makeClip({ start, end, upscale, source, status, save }) {
       throw new Error(words ? t(words) : data?.error || t('clipFailed'));
     }
     const { id } = await response.json();
-    for (;;) {
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      const state = await (await fetch(`/api/v1/clips/${id}`, { credentials: 'same-origin' })).json();
-      if (state.state === 'failed') throw new Error(state.words || t('clipFailed'));
-      if (state.state !== 'ready') continue;
-      const link = el('a', { href: `/api/v1/clips/${id}/file`, download: '', text: t('clipDownloadAgain') });
-      status.replaceChildren(t('clipReady').replace('{mb}', (state.bytes / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 })), ' ', link);
-      link.click();
-      status.parentElement?.querySelector('.clip-share')?.remove();
-      status.after(shareForm(id));
-      break;
-    }
+    await followClip(id, status, { download: true });
   } catch (error) {
     status.textContent = error.message;
   } finally {
     save.disabled = false;
+  }
+}
+
+/**
+ * Waits for clip `id` and then puts its download link into `status` and the form to keep it on
+ * the site after it. The panel starts the download itself; the chat's «!кліп» (В-126) only shows
+ * the link, since by then the viewer's click is long gone. Throws with the reason when it fails.
+ */
+export async function followClip(id, status, { download = false } = {}) {
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    const state = await (await fetch(`/api/v1/clips/${id}`, { credentials: 'same-origin' })).json();
+    if (state.state === 'failed') throw new Error(state.words || t('clipFailed'));
+    if (state.state !== 'ready') continue;
+    const link = el('a', { href: `/api/v1/clips/${id}/file`, download: '', text: t(download ? 'clipDownloadAgain' : 'clipDownload') });
+    status.replaceChildren(t('clipReady').replace('{mb}', (state.bytes / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 })), ' ', link);
+    if (download) link.click();
+    status.parentElement?.querySelector('.clip-share')?.remove();
+    status.after(shareForm(id));
+    return;
   }
 }
 

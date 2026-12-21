@@ -229,6 +229,13 @@ enum Reply {
     Error(String),
     /// Good news, such as a chat command that worked.
     Notice(String),
+    /// «!кліп» started a clip for this person (В-126); the page follows it to the download link.
+    Clip {
+        /// The clip job.
+        id: u64,
+        /// Its length.
+        seconds: u32,
+    },
 }
 
 /// A chat command such as `/ban` from a moderator, or `None` when the text is an ordinary message.
@@ -247,7 +254,7 @@ async fn chat_command(app: &App, viewer: &Viewer, text: &str) -> Option<Reply> {
     }
 }
 
-async fn handle_frame(app: &App, viewer: Option<&Viewer>, text: &str) -> Option<Reply> {
+async fn handle_frame(app: &Arc<App>, viewer: Option<&Viewer>, text: &str) -> Option<Reply> {
     let refuse = |text: &str| Some(Reply::Error(text.to_owned()));
     let Ok(ClientFrame::Send { text, reply_to }) = serde_json::from_str(text) else {
         return refuse("Некоректне повідомлення.");
@@ -262,6 +269,15 @@ async fn handle_frame(app: &App, viewer: Option<&Viewer>, text: &str) -> Option<
     };
     if let Some(reply) = chat_command(app, &current, &text).await {
         return Some(reply);
+    }
+    if let Some(asked) = crate::chat_clip::parse(&text) {
+        return Some(match asked {
+            Err(usage) => Reply::Error(usage),
+            Ok(seconds) => match crate::chat_clip::run(app, &current.id, seconds).await {
+                crate::chat_clip::Answer::Started { id, seconds } => Reply::Clip { id, seconds },
+                crate::chat_clip::Answer::Refused(why) => Reply::Error(why),
+            },
+        });
     }
     match chat::post_local(app, &current, &text, reply_to).await {
         Ok(()) => None,
@@ -308,6 +324,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                         let frame = match reply {
                             Reply::Error(message) => json!({ "t": "error", "message": message }),
                             Reply::Notice(message) => json!({ "t": "notice", "message": message }),
+                            Reply::Clip { id, seconds } => json!({ "t": "clip_started", "id": id, "seconds": seconds }),
                         }
                         .to_string();
                         if sender.send(Message::Text(frame.into())).await.is_err() {

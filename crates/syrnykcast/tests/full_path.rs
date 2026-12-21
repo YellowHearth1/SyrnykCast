@@ -4596,6 +4596,42 @@ async fn app_socket(base: &str, secret: &str) -> Socket {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_asks_for_a_clip_in_the_chat_and_only_they_hear_back() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (olena, _) = signed_in_viewer(&h, "olena").await;
+    let mut socket = olena.socket().await;
+    let mut watcher = owner.socket().await;
+    async fn ask(socket: &mut Socket, text: &str) -> Value {
+        say(socket, text, None).await;
+        expect(socket, |frame| {
+            ["error", "notice", "clip_started"].contains(&frame["t"].as_str().unwrap_or_default())
+        })
+        .await
+    }
+
+    // A wrong length gets the usage; with nothing on air there is nothing to cut.
+    let answer = ask(&mut socket, "!кліп 99").await;
+    assert_eq!(answer["t"], "error", "{answer}");
+    assert!(
+        answer["message"].as_str().unwrap().contains("!кліп 45"),
+        "{answer}"
+    );
+    let answer = ask(&mut socket, "!clip").await;
+    assert_eq!(answer["t"], "error", "{answer}");
+    assert!(
+        answer["message"].as_str().unwrap().contains("етер не йде"),
+        "{answer}"
+    );
+
+    // The command itself never reaches the chat: the next message others see is the ordinary one.
+    say_after_pause(&mut socket, "привіт").await;
+    let next = expect(&mut watcher, |frame| frame["t"] == "message").await;
+    assert_eq!(next["message"]["text"], "привіт", "{next}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rewards_are_redeemed_queued_and_refunded_through_the_program_api() {
     let h = harness().await;
     let owner = owner(&h).await;

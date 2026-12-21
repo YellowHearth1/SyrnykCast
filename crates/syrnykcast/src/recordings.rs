@@ -292,6 +292,15 @@ fn live_timeline(app: &App, view: Option<&BufferView>) -> (Option<PathBuf>, Opti
     (None, view.map(|_| 0.0))
 }
 
+/// Where the broadcast is now on the timeline live clips are cut on, so «!кліп» (В-126) can take
+/// its last seconds; `None` while the clip buffer holds nothing of this broadcast.
+pub(crate) fn live_edge(app: &App) -> Option<f64> {
+    let view = buffer_view(app)?;
+    let (_, shift) = live_timeline(app, Some(&view));
+    let end = view.pieces.last()?.2;
+    Some(end + shift?)
+}
+
 /// The bytes of a live clip from the buffer, when it holds the whole clip: chunks of one
 /// fragmented MP4, where in it the clip starts, and the name's stem (the timeline's start).
 pub(crate) fn buffer_clip(

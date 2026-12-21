@@ -286,6 +286,8 @@ export default {
   // {mb} is the file size in megabytes, such as «12.5».
   clipReady: 'Кліп готовий ({mb} МБ).',
   clipDownloadAgain: 'Завантажити ще раз',
+  clipDownload: 'Завантажити',
+  chatClipMaking: 'Готуємо кліп за останні {n} с. Його бачите лише ви.',
   clipSignIn: 'Щоб зберегти кліп, увійдіть на сайт.',
   clipBusy: 'Ваш попередній кліп ще готується, або сервер саме готує кілька кліпів. Спробуйте за хвилину.',
   clipGone: 'Запису цього етеру вже немає.',

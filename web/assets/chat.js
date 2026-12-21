@@ -650,6 +650,7 @@ export class Chat {
     else if (event.t === 'connection') this.onConnection?.(event);
     else if (event.t === 'error') this.showError(event.message);
     else if (event.t === 'notice') this.showNotice(event.message);
+    else if (event.t === 'clip_started') this.followClip(event);
     else if (event.t === 'redemption') this.addRedemption(event.redemption);
     else if (event.t === 'achievements_changed') { catalogPromise = null; achievementCatalog(); }
     else if (event.t === 'achievement_earned' && event.person_id === this.viewer?.id) this.celebrate(event.achievement_id);
@@ -1033,6 +1034,24 @@ export class Chat {
     this.errorBox.hidden = !text;
     clearTimeout(this.errorTimer);
     if (text) this.errorTimer = setTimeout(() => this.showError(''), 7000);
+  }
+
+  /**
+   * «!кліп» (В-126): a line in the list that only this viewer sees, which turns into the clip's
+   * download link and the form to keep it on the site once the server has cut it.
+   */
+  async followClip({ id, seconds }) {
+    const status = el('p', { class: 'clip-status', role: 'status', text: t('chatClipMaking').replace('{n}', String(seconds)) });
+    const line = el('div', { class: 'msg chat-clip' }, status);
+    this.list.append(line);
+    this.settleDown();
+    const { followClip } = await import('./clip-panel.js');
+    try {
+      await followClip(id, status);
+    } catch (error) {
+      status.textContent = error.message;
+    }
+    if (this.pinned) this.settleDown();
   }
 
   /** Good news above the message box, such as being let into the chat. */
