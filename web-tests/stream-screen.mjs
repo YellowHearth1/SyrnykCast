@@ -1,7 +1,8 @@
 // The stream-screen pages and the chat additions of 20–21.12.2026, in a real browser: the goals
 // strip for OBS (/goals-overlay, with ?kind=), the poll for OBS (/votes-overlay), the clips section
 // (/clips), the goals strip above the chat (В-539), «!кліп» with nothing on air (В-126) and the
-// code that ties a chat account to the profile (stage 5є). Every page stays free of console errors.
+// code that ties a chat account to the profile (stage 5є) next to «Завантажити мої дані». Every page
+// stays free of console errors.
 // Run after `cargo build -p syrnykcast`: node stream-screen.mjs (FIREFOX=<path> for Firefox).
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -115,6 +116,11 @@ async function testClipsAndChat(browser, cookie, label, options) {
   await link.locator('button', { hasText: 'Прив\'язати чат' }).click();
   await link.locator('p.note[role="status"]', { hasText: '!код SC-' }).waitFor();
   await page.screenshot({ path: join(results, `screen-${engineName}-${label}-chat-link.png`) });
+  // «Завантажити мої дані» in the same window gives the person's own file.
+  const download = page.locator('dialog[open] a[href="/api/v1/me/data"]');
+  check(await download.count() === 1, `${label}: no link to download one's data`);
+  const data = await call(cookie, 'GET', '/api/v1/me/data');
+  check(data.tables.people[0].display_name === 'Олена' && !JSON.stringify(data).includes('password_hash'), `${label}: the data file`);
   await context.close();
 }
 
