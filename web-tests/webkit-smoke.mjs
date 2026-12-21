@@ -119,6 +119,17 @@ async function channelGoals(session) {
   if (errors.length) throw new Error(`channel-goals: ${errors.join('; ')}`);
 }
 
+/** The viewer's look from the account (В-164): a theme saved on another device applies here. */
+async function lookFromAccount(session) {
+  const saved = await inPage(session, `fetch("/api/v1/me/appearance", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prefs: { theme: "syrnyk-svitlyi" } }) }).then((r) => arguments[0](r.status));`);
+  check(saved === 200, `saving a look in WebKit: ${saved}`);
+  const errors = await visit(session, '/', 'main', 'look-from-account');
+  await until('the theme from the account', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return document.documentElement.dataset.theme === "syrnyk-svitlyi";', args: [] }));
+  const shot = await wd('GET', `/session/${session}/screenshot`);
+  writeFileSync(join(results, 'webkit-look-from-account.png'), Buffer.from(shot, 'base64'));
+  if (errors.length) throw new Error(`look-from-account: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -154,6 +165,7 @@ async function main() {
     await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
     await favouriteEmoji(session);
     await channelGoals(session);
+    await lookFromAccount(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);

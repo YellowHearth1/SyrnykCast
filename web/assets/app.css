@@ -157,8 +157,10 @@ code { font-family: ui-monospace, monospace; }
 .clip-share-status:empty { display: none; }
 .volume-slider { width: 0; opacity: 0; transition: width .16s, opacity .16s; accent-color: #fff; }
 .volume:hover .volume-slider, .volume:focus-within .volume-slider { width: 92px; opacity: 1; }
-.quality select { width: auto; min-height: 30px; padding: 0 4px; border: 0; background: none; color: #fff; font-weight: 600; box-shadow: none; cursor: pointer; }
-.quality select option { color: #000; }
+/* The controls sit on the video, so the list keeps dark colours in a light theme too: WebKit draws
+   its own background for a list and ignores background: none. */
+.quality select { width: auto; min-height: 30px; padding: 0 4px; border: 0; background: none; color: #fff; font-weight: 600; box-shadow: none; cursor: pointer; color-scheme: dark; }
+.quality select option { color: CanvasText; background: Canvas; }
 
 .game-strip { --strip-bg: var(--accent); --strip-fg: var(--on-accent); display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 14px; border-radius: 0; background: var(--strip-bg); color: var(--strip-fg); font-weight: 700; text-align: left; }
 .game-strip:hover, .game-strip:disabled { background: var(--strip-bg); opacity: 1; }
