@@ -512,6 +512,16 @@ async function addSupportBoard(target) {
   panels.prepend(card);
 }
 
+/** The streamer's monobank jar (В-629): how full it is and where to top it up. */
+function jarCard(jar) {
+  const sum = jar.goal ? t('jarProgress').replace('{raised}', jar.raised).replace('{goal}', jar.goal) : t('jarRaised').replace('{raised}', jar.raised);
+  return el('article', { class: 'panel support-board jar-card' },
+    el('h3', { text: jar.title || t('jarTitle') }),
+    jar.goal ? el('progress', { class: 'goal-bar', max: String(jar.goal), value: String(Math.min(Math.max(jar.raised, 0), jar.goal)), 'aria-label': sum }) : null,
+    el('small', { class: 'goal-sum', text: sum }),
+    jar.url ? el('a', { class: 'button primary support-button', href: jar.url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null);
+}
+
 /** The channel's fundraising goal (В-746): its progress, and that it opens the streamer's stickers
  * and emoji; redrawn whenever the goal starts, ends or moves. */
 async function addFundGoal(target) {
@@ -523,7 +533,12 @@ async function addFundGoal(target) {
       ? el('a', { class: 'button primary support-button', href: answer.donatello_url, rel: 'noopener noreferrer', target: '_blank', text: answer.goal.donatello_goal ? t('goalDonateTo').replace('{name}', answer.goal.donatello_goal) : t('supportButton') })
       : null;
     const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency), give) : null;
-    const old = target.querySelector('.fund-goal-card');
+    place('.fund-goal-card', card);
+    place('.jar-card', answer?.jar ? jarCard(answer.jar) : null);
+  };
+  // A card replaces its old self in place, so the panels under the stream do not jump around.
+  const place = (selector, card) => {
+    const old = target.querySelector(selector);
     if (old) { if (card) old.replaceWith(card); else old.remove(); return; }
     if (!card) return;
     let panels = target.querySelector('.panels');

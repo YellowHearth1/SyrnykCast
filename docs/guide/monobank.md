@@ -28,6 +28,13 @@ the old one stops working.
   hryvnias counts towards the fundraising goal. A jar in another currency shows in the chat but tops up no wallets and
   no goal.
 
+## The jar under the stream and on the stream screen
+
+A jar card appears under the stream: the title, how much is raised, the goal with a bar and a «Поповнити банку» (Top up
+the jar) button that leads to the jar's monobank page. For OBS there is `/goals-overlay?kind=jar`: the jar's bar on a
+transparent page, shown when the jar has a goal. The total is refreshed every few minutes. Hide the card with the
+«Показувати банку під етером» (Show the jar under the stream) tick in the monobank section.
+
 ## How fast a top-up shows
 
 If the site is reachable from the internet at your domain (HTTPS), the server asks monobank to send every top-up at once

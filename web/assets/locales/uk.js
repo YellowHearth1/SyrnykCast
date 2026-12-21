@@ -192,6 +192,10 @@ export default {
   // Button: at most 23 characters.
   supportButton: 'Підтримати на Donatello',
   goalDonateTo: 'Підтримати збір «{name}» на Donatello',
+  jarTitle: 'Банка monobank',
+  jarProgress: 'Зібрано {raised} ₴ з {goal} ₴',
+  jarRaised: 'Зібрано {raised} ₴',
+  jarButton: 'Поповнити банку',
   // Plural forms of one word: viewersOne, viewersFew, viewersMany (see «Plural forms» at the top). The number stands before the word.
   viewersOne: 'глядач',
   viewersFew: 'глядачі',

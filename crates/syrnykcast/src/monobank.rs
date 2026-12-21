@@ -57,6 +57,10 @@ const JARS_KEPT: Duration = Duration::from_secs(600);
 const HRYVNIA: u16 = 980;
 /// Where monobank pushes movements; the secret follows as the last part of the address.
 pub const HOOK_PATH: &str = "/api/v1/monobank/hook";
+/// Reads of the statement between two reads of the jar's total: about every five minutes.
+const JAR_EVERY: u32 = 5;
+/// Settings key of whether viewers see the jar's progress (В-629).
+const JAR_SHOWN_KEY: &str = "monobank_jar_shown";
 
 /// Reading monobank failed.
 #[derive(Debug, Error)]
@@ -146,6 +150,41 @@ pub struct Jar {
     pub goal: Option<i64>,
     /// The jar keeps hryvnias; only such a jar tops up wallets and the goal.
     pub hryvnias: bool,
+    /// Where people top it up, `https://send.monobank.ua/jar/…`; none when monobank gave none.
+    pub url: Option<String>,
+}
+
+/// The connected jar's progress as viewers see it (В-629).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct JarProgress {
+    /// The jar's title.
+    pub title: String,
+    /// Raised so far, whole units of its currency.
+    pub raised: i64,
+    /// The goal, whole units; none when the jar has none.
+    pub goal: Option<i64>,
+    /// How far along, 0–100; none without a goal.
+    pub percent: Option<u8>,
+    /// Where people top it up.
+    pub url: Option<String>,
+    /// When monobank was last asked, Unix milliseconds.
+    pub updated_at: i64,
+}
+
+impl JarProgress {
+    fn of(jar: &Jar) -> Self {
+        let percent = jar.goal.map(|goal| {
+            u8::try_from((jar.balance.clamp(0, goal) * 100) / goal.max(1)).unwrap_or(100)
+        });
+        Self {
+            title: jar.title.clone(),
+            raised: jar.balance,
+            goal: jar.goal,
+            percent,
+            url: jar.url.clone(),
+            updated_at: now_ms(),
+        }
+    }
 }
 
 /// The running reader and what it last saw.
@@ -157,6 +196,8 @@ pub struct MonobankState {
     jars: Mutex<Option<(String, Vec<Jar>, Instant)>>,
     /// Movements already counted, shared by the reader and the hook.
     seen: Mutex<VecDeque<String>>,
+    /// The connected jar's last known progress.
+    progress: Mutex<Option<JarProgress>>,
 }
 
 impl MonobankState {
@@ -214,6 +255,8 @@ struct ClientInfo {
 struct RawJar {
     id: String,
     #[serde(default)]
+    send_id: String,
+    #[serde(default)]
     title: String,
     #[serde(default)]
     currency_code: u16,
@@ -266,6 +309,7 @@ pub async fn jars(app: &App, token: &str) -> Result<Vec<Jar>, MonobankError> {
             balance: jar.balance / 100,
             goal: jar.goal.filter(|goal| *goal > 0).map(|goal| goal / 100),
             hryvnias: jar.currency_code == HRYVNIA,
+            url: send_url(&jar.send_id),
         })
         .collect();
     *app.monobank
@@ -303,6 +347,10 @@ pub async fn connect(
         .into_iter()
         .find(|jar| jar.id == jar_id)
         .ok_or(MonobankError::NoSuchJar)?;
+    *app.monobank
+        .progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(JarProgress::of(&jar));
     let stored = StoredKey {
         token,
         jar_id: jar.id,
@@ -339,6 +387,11 @@ pub async fn connect(
 pub async fn disconnect(app: &App, actor: &str) -> Result<(), AppError> {
     app.monobank.replace_task(None);
     app.monobank.set_status(None);
+    *app.monobank
+        .progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    app.publish(crate::app::ServerEvent::FundGoalChanged);
     app.delete_secret(SECRET_KEY.into()).await?;
     app.audit(actor, "monobank_disconnected", "", "").await
 }
@@ -378,9 +431,24 @@ async fn watch(app: Arc<App>, stored: StoredKey) {
     app.monobank.update(|status| status.instant = instant);
     let every = app.endpoints.monobank_poll;
     let mut pause = every;
+    // After a start the total is unknown until read, so it is read with the first statement.
+    let known = app
+        .monobank
+        .progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some();
+    let mut until_jar = if known { JAR_EVERY } else { 1 };
     loop {
         // monobank answers each request once a minute, and connecting has just asked for the jars.
         tokio::time::sleep(pause).await;
+        until_jar = until_jar.saturating_sub(1);
+        if until_jar == 0 {
+            until_jar = JAR_EVERY;
+            if let Err(error) = refresh_progress(&app, &stored).await {
+                tracing::warn!(%error, "the monobank jar's total could not be read");
+            }
+        }
         match check(&app, &stored).await {
             Ok(()) => {
                 pause = every;
@@ -401,6 +469,76 @@ async fn watch(app: Arc<App>, stored: StoredKey) {
             }
         }
     }
+}
+
+/// Reads the jar's total again and tells open pages when it moved.
+async fn refresh_progress(app: &App, stored: &StoredKey) -> Result<(), MonobankError> {
+    let jar = jars(app, &stored.token)
+        .await?
+        .into_iter()
+        .find(|jar| jar.id == stored.jar_id)
+        .ok_or(MonobankError::NoSuchJar)?;
+    let fresh = JarProgress::of(&jar);
+    let changed = {
+        let mut progress = app
+            .monobank
+            .progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let changed = progress
+            .as_ref()
+            .is_none_or(|old| (old.raised, old.goal) != (fresh.raised, fresh.goal));
+        *progress = Some(fresh);
+        changed
+    };
+    if changed {
+        app.publish(crate::app::ServerEvent::FundGoalChanged);
+    }
+    Ok(())
+}
+
+/// The connected jar's progress for viewers: none without a jar, before its first read, or while
+/// the streamer keeps it hidden.
+///
+/// # Errors
+/// Fails when the setting cannot be read.
+pub async fn public_progress(app: &App) -> Result<Option<JarProgress>, AppError> {
+    if !jar_shown(app).await? {
+        return Ok(None);
+    }
+    Ok(app
+        .monobank
+        .progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone())
+}
+
+/// Whether viewers see the jar's progress; on until the streamer turns it off.
+///
+/// # Errors
+/// Fails when the setting cannot be read.
+pub async fn jar_shown(app: &App) -> Result<bool, AppError> {
+    Ok(app.load_setting(JAR_SHOWN_KEY).await?.unwrap_or(true))
+}
+
+/// Shows or hides the jar's progress.
+///
+/// # Errors
+/// Fails when the setting cannot be written.
+pub async fn show_jar(app: &App, shown: bool) -> Result<(), AppError> {
+    app.save_setting(JAR_SHOWN_KEY, &shown).await?;
+    app.publish(crate::app::ServerEvent::FundGoalChanged);
+    Ok(())
+}
+
+/// The address where people top the jar up; only monobank's own, from an id of plain letters.
+fn send_url(send_id: &str) -> Option<String> {
+    let id = send_id.trim();
+    let plain = id
+        .strip_prefix("jar/")
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()));
+    plain.then(|| format!("https://send.monobank.ua/{id}"))
 }
 
 /// Asks monobank to push every movement to the site's hook address. Only a site reachable over
@@ -607,6 +745,36 @@ mod tests {
         assert_eq!(amount_text(15_050, HRYVNIA), "150,50\u{a0}₴");
         assert_eq!(amount_text(500, 840), "5\u{a0}$");
         assert_eq!(amount_text(705, 999), "7,05");
+    }
+
+    #[test]
+    fn only_monobanks_own_jar_address_is_offered() {
+        assert_eq!(
+            send_url("jar/9FbQmB2xk"),
+            Some("https://send.monobank.ua/jar/9FbQmB2xk".into())
+        );
+        assert_eq!(send_url(""), None);
+        assert_eq!(send_url("jar/"), None);
+        assert_eq!(send_url("jar/../evil"), None);
+        assert_eq!(send_url("https://elsewhere.example/jar/x"), None);
+    }
+
+    #[test]
+    fn progress_counts_towards_the_goal_and_stops_at_it() {
+        let jar = |balance, goal| Jar {
+            id: "j".into(),
+            title: "На дрон".into(),
+            balance,
+            goal,
+            hryvnias: true,
+            url: None,
+        };
+        assert_eq!(JarProgress::of(&jar(1500, Some(10_000))).percent, Some(15));
+        assert_eq!(
+            JarProgress::of(&jar(12_000, Some(10_000))).percent,
+            Some(100)
+        );
+        assert_eq!(JarProgress::of(&jar(1500, None)).percent, None);
     }
 
     #[test]

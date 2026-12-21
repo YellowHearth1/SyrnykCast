@@ -4,6 +4,14 @@
 import { api, el, formatTime } from './common.js';
 import { card, field, flash, input, outsideLink, run } from './admin-ui.js';
 
+/** Whether viewers see how full the jar is, under the stream and at /goals-overlay?kind=jar. */
+function jarShownChoice(shown) {
+  const box = el('input', { type: 'checkbox', checked: shown, onchange: () => run(() => api('/api/v1/admin/monobank/shown', { method: 'PUT', body: { shown: box.checked } }), box.checked ? 'Банку видно глядачам.' : 'Банку сховано.') });
+  return el('div', { class: 'stack-tight' },
+    el('label', { class: 'check' }, box, el('span', { text: 'Показувати банку під етером: скільки зібрано, ціль і кнопку «Поповнити банку»' })),
+    el('p', { class: 'note', text: `Для екрана етеру: ${location.origin}/goals-overlay?kind=jar (смуга з'являється, коли в банки є ціль). Сума оновлюється раз на кілька хвилин.` }));
+}
+
 /** The monobank section; `reload` draws it again after a change. */
 export async function monobankPanel(reload) {
   const status = await api('/api/v1/admin/monobank');
@@ -37,7 +45,8 @@ export async function monobankPanel(reload) {
       el('p', { class: 'note', text: 'Кожне поповнення вашої банки з\'являється в чаті рядком «Підтримка» з коментарем донатера, а на Twitch і YouTube іде так само, як донати Donatello. Імені донатера в чаті немає: monobank показує його лише вам. Код гаманця SC-… у коментарі поповнює гаманець глядача, а кожне поповнення в гривнях іде в ціль збору.' }),
       el('p', { class: 'note', text: 'Якщо сайт доступний з інтернету за HTTPS, monobank надсилає кожне поповнення одразу. Інакше сервер читає банку раз на хвилину, частіше monobank не дозволяє. Поки сайт вимкнений, нічого не губиться: після запуску сервер дочитує пропущене за останній місяць, поповнює гаманці й ціль, але старих рядків у чат не пише.' }),
       state, status?.error ? el('p', { class: 'err', text: status.error }) : null,
-      status?.checked_at ? el('p', { class: 'note', text: `Остання вдала перевірка: ${formatTime(status.checked_at)}.` }) : null),
+      status?.checked_at ? el('p', { class: 'note', text: `Остання вдала перевірка: ${formatTime(status.checked_at)}.` }) : null,
+      status ? jarShownChoice(status.jar_shown) : null),
     card('Токен і банка',
       el('ol', {},
         li('Відкрийте ', outsideLink('https://api.monobank.ua/', 'api.monobank.ua'), ' і увійдіть через застосунок monobank.'),

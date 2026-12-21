@@ -43,7 +43,8 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
   trial subscription does not count. Goal names pass the site's word filter. A goal in money is the
   [fundraising goal](paid-stickers.md#fundraising-goal) in the «Емоджі» (Emoji) section. To show the goals on the stream
   screen, add `/goals-overlay` to OBS as a browser source (`/goals-overlay?kind=followers` or `?kind=subscribers` for one
-  goal, `?kind=fund` for the fundraising goal alone, which otherwise follows them): the background is transparent, the bar
+  goal, `?kind=fund` for the fundraising goal alone, which otherwise follows them, `?kind=jar` for the
+  [monobank jar](monobank.md) alone): the background is transparent, the bar
   fills the source's width and moves as soon as a count changes. The «Показувати цілі й ціль збору тонкою смужкою вгорі
   чату» (Show the goals and the fundraising goal as a thin strip above the chat) box shows them above the site's chat
   messages too (В-539).

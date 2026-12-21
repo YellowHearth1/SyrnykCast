@@ -233,6 +233,8 @@ async fn goal(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         "currency": crate::wallet::settings(&app).await?,
         // Where viewers give towards the goal: the channel's Donatello page, when it is known.
         "donatello_url": super::subscriptions::donatello_url(&app),
+        // The streamer's monobank jar and how full it is (В-629).
+        "jar": crate::monobank::public_progress(&app).await?,
     })))
 }
 

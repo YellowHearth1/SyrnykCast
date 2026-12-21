@@ -6021,6 +6021,35 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
     assert_eq!(connected["jar_title"], "На дрон");
     // Picking the jar used the list already read: monobank answers once a minute.
     assert_eq!(h.mock.lock().unwrap().mono_info_calls, 1);
+    // Viewers see how full the jar is and where to top it up, unless the streamer hides it.
+    let jar = olena.get("/api/v1/goal").await.1["jar"].clone();
+    assert_eq!(
+        (&jar["title"], &jar["raised"], &jar["goal"], &jar["percent"]),
+        (&json!("На дрон"), &json!(1500), &json!(10000), &json!(15)),
+        "{jar}"
+    );
+    assert_eq!(jar["url"], "https://send.monobank.ua/jar/abc");
+    let hide = json!({"shown": false});
+    assert_eq!(
+        olena
+            .put("/api/v1/admin/monobank/shown", hide.clone())
+            .await
+            .0,
+        403
+    );
+    assert_eq!(owner.put("/api/v1/admin/monobank/shown", hide).await.0, 200);
+    assert_eq!(olena.get("/api/v1/goal").await.1["jar"], Value::Null);
+    assert_eq!(
+        owner.get("/api/v1/admin/monobank").await.1["jar_shown"],
+        false
+    );
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/monobank/shown", json!({"shown": true}))
+            .await
+            .0,
+        200
+    );
     assert_eq!(
         owner
             .post("/api/v1/admin/goal", json!({"target": 1000}))

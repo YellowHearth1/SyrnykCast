@@ -1,7 +1,8 @@
 // Channel goals on the stream screen for OBS (В-571): the same goals as the card under the
 // stream, each with its bar, the count and how many are left, and the fundraising goal (В-746) in
 // the site's currency after them. The streamer adds /goals-overlay as a browser source;
-// /goals-overlay?kind=followers, ?kind=subscribers or ?kind=fund shows one goal only. The page
+// /goals-overlay?kind=followers, ?kind=subscribers, ?kind=fund or ?kind=jar (the streamer's monobank
+// jar, В-629) shows one goal only. The page
 // redraws when the server says a goal moved (`channel_goals_changed`, `fund_goal_changed` on the
 // socket), and the strings are Ukrainian like the rest of the streamer's panel.
 import { api } from './common.js';
@@ -52,10 +53,23 @@ function goalNode(goal) {
   return box;
 }
 
+/** The streamer's monobank jar with a goal (В-629), in the shape of a channel goal. */
+function jarAsGoal(jar) {
+  const raised = Math.max(0, Math.min(jar.raised, jar.goal));
+  return {
+    kind: 'jar', title: jar.title, target: jar.goal, current: raised, left: jar.goal - raised, reached: raised >= jar.goal,
+    words: { title: 'Банка', forms: ['гривня', 'гривні', 'гривень'], done: 'Банку наповнено! Дякуємо!' },
+  };
+}
+
 async function draw() {
   const [channel, fund] = await Promise.all([api('/api/v1/channel-goals').catch(() => null), api('/api/v1/goal').catch(() => null)]);
   if (!channel) return;
-  const all = fund?.goal && fund.currency ? [...channel.goals, fundAsGoal(fund.goal, fund.currency)] : channel.goals;
+  const all = [
+    ...channel.goals,
+    ...(fund?.goal && fund.currency ? [fundAsGoal(fund.goal, fund.currency)] : []),
+    ...(fund?.jar?.goal ? [jarAsGoal(fund.jar)] : []),
+  ];
   const goals = all.filter((goal) => !kind || goal.kind === kind);
   // Keep the old bars where they were, so the width slides to the new count instead of jumping.
   const old = new Map([...root.querySelectorAll('.go-goal')].map((box) => [box.dataset.kind, box]));

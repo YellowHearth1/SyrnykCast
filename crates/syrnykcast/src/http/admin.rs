@@ -99,6 +99,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
                 .delete(monobank_disconnect),
         )
         .route("/api/v1/admin/monobank/jars", post(monobank_jars))
+        .route("/api/v1/admin/monobank/shown", put(monobank_jar_shown))
         .route(
             "/api/v1/monobank/hook/{secret}",
             get(monobank_hook_check).post(monobank_hook),
@@ -1172,7 +1173,30 @@ async fn monobank_status(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     require_owner(&app, &headers).await?;
-    Ok(Json(serde_json::to_value(crate::monobank::status(&app))?))
+    let mut answer = serde_json::to_value(crate::monobank::status(&app))?;
+    if let Some(object) = answer.as_object_mut() {
+        object.insert(
+            "jar_shown".into(),
+            json!(crate::monobank::jar_shown(&app).await?),
+        );
+    }
+    Ok(Json(answer))
+}
+
+#[derive(Deserialize)]
+struct Shown {
+    shown: bool,
+}
+
+/// Shows or hides the jar's progress under the stream and on the stream screen (В-629).
+async fn monobank_jar_shown(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Shown>,
+) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    crate::monobank::show_jar(&app, body.shown).await?;
+    Ok(Json(json!({ "shown": body.shown })))
 }
 
 #[derive(Deserialize)]
