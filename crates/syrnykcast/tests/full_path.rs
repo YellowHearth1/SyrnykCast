@@ -5894,6 +5894,78 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_person_downloads_everything_the_site_keeps_about_them() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let anonymous = Browser::new(&h.base);
+    assert_eq!(anonymous.get("/api/v1/me/data").await.0, 401);
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    let mut socket = olena.socket().await;
+    say(&mut socket, "мій рядок для файлу", None).await;
+    expect(&mut socket, |frame| {
+        frame["t"] == "message" && frame["message"]["text"] == "мій рядок для файлу"
+    })
+    .await;
+    let code = olena.get("/api/v1/me/subscription").await.1["code"].clone();
+
+    let file = olena
+        .raw(reqwest::Method::GET, "/api/v1/me/data", None)
+        .await;
+    assert_eq!(file.status(), 200);
+    assert!(
+        file.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    let data: Value = file.json().await.unwrap();
+    let tables = &data["tables"];
+    assert_eq!(tables["people"][0]["display_name"], "Олена", "{data}");
+    assert!(tables["people"][0].get("password_hash").is_none());
+    assert_eq!(tables["identities"][0]["provider"], "github");
+    assert!(tables["identities"][0].get("email_hash").is_none());
+    assert!(
+        tables["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["text"] == "мій рядок для файлу"),
+        "{data}"
+    );
+    assert_eq!(tables["wallet_codes"][0]["code"], code);
+    // Nobody else's data: the owner's account is not in Олена's file.
+    let owner_id = owner.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    assert!(!data.to_string().contains(owner_id.as_str().unwrap()));
+    // Every table that names a person is in the file or deliberately left out.
+    let db = rusqlite::Connection::open(h.data_dir.join("syrnykcast.db")).unwrap();
+    let named: Vec<String> = db
+        .prepare(
+            "SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) p
+             WHERE m.type = 'table' AND p.name = 'person_id'",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for table in &named {
+        assert!(
+            syrnykcast::my_data::TABLES
+                .iter()
+                .any(|(name, _, _)| name == table)
+                || syrnykcast::my_data::LEFT_OUT.contains(&table.as_str()),
+            "{table} is neither in the file nor left out on purpose"
+        );
+    }
+    // The owner's file has no password hash either.
+    let mine = owner.get("/api/v1/me/data").await.1;
+    assert!(!mine.to_string().contains("password_hash"), "{mine}");
+    assert!(!mine.to_string().contains("$argon2"), "{mine}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn twitch_follows_missed_while_the_site_was_off_arrive_after_a_restart() {
     let h = harness().await;
     let owner = owner_with_twitch(&h).await;

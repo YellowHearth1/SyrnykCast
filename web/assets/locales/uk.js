@@ -390,6 +390,8 @@ export default {
   chatLinked: "{platform}: прив'язано акаунтів — {count}",
   privacyLink: 'Що сайт знає про вас і чому не зберігає вашу IP-адресу',
   hideFromRatings: 'Не показувати мене в рейтингах',
+  myDataDownload: 'Завантажити мої дані',
+  myDataNote: 'Файл JSON з усім, що сайт зберігає про вас: профіль, повідомлення, гаманець, підписки, наліпки й кліпи. Паролів і сеансів входу в ньому немає.',
 
   // ── Account window and a person's profile: achievements and the chat look ──
   earnedOn: 'отримано',

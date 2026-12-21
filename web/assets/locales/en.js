@@ -390,6 +390,8 @@ export default {
   chatLinked: '{platform}: linked accounts — {count}',
   privacyLink: 'What this site knows about you, and why it keeps no IP address',
   hideFromRatings: 'Do not show me in the ratings',
+  myDataDownload: 'Download my data',
+  myDataNote: 'A JSON file with everything the site keeps about you: profile, messages, wallet, subscriptions, stickers and clips. It has no passwords or sign-in sessions.',
 
   // ── Account window and a person's profile: achievements and the chat look ──
   earnedOn: 'earned',

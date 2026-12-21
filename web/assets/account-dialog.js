@@ -182,6 +182,8 @@ export async function accountForm(viewer) {
     look, ratingsChoice, blocked,
     el('h2', { text: t('linked') }), ...rows, chatLink, error,
     el('div', { class: 'row' }, el('button', { type: 'button', text: t('addAccount'), onclick: openLogin }), viewer.avatar ? el('button', { type: 'button', text: t('noAvatar'), onclick: act(() => api('/api/v1/me/avatar', { method: 'POST', body: null })) }) : null),
+    // Everything the site keeps about the person, as one file they can read or take elsewhere.
+    el('p', { class: 'note' }, el('a', { href: '/api/v1/me/data', download: 'syrnykcast-my-data.json', text: t('myDataDownload') }), ` ${t('myDataNote')}`),
     el('button', { type: 'button', text: t('signOut'), onclick: act(() => api('/api/v1/logout', { method: 'POST' })) }),
     el('button', { type: 'button', text: t('close'), onclick: () => dialog.close() })));
   if (!dialog.open) dialog.showModal();

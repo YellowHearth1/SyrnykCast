@@ -52,6 +52,7 @@ pub mod menu_usage;
 pub mod moderation;
 pub mod moving;
 pub mod msg_relay;
+pub mod my_data;
 pub mod name_plates;
 pub mod name_styles;
 pub mod netguard;

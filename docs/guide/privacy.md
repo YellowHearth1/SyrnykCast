@@ -19,6 +19,10 @@ plain words on the `/privacy` page.
   and stickers the person picks: how many times and when last, up to a hundred in each menu (the `menu_usage` table).
   Only the person themselves sees the list, in the menu; it is erased together with the account. Nothing is counted
   without sign-in.
+- **Your own data as one file.** «Мій акаунт» → «Завантажити мої дані» (My account → Download my data) gives a JSON file
+  with everything the site keeps about the person: profile, linked accounts, messages, wallet, subscriptions, orders,
+  stickers, clips, sanctions. It has no passwords, sign-in sessions, notification addresses or ban-evasion marks. An
+  automatic test makes sure every table about a person is either in the file or deliberately left out.
 - **Logs.** The program does not write addresses. Libraries that could show them are limited even if someone turns on
   a detailed log.
 - **Protection from bots.** Limits are counted by an irreversible fingerprint of the address. The key is random, lives

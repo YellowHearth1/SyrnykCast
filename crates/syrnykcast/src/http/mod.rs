@@ -35,6 +35,7 @@ pub(crate) use admin::{nudity_doubt, store_unchecked};
 mod chat_link;
 mod design_suggestions;
 mod emoji_favourites;
+mod my_data;
 pub(crate) mod pages;
 mod push;
 mod recordings;
@@ -612,6 +613,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(emoji_favourites::routes())
         .merge(design_suggestions::routes())
         .merge(chat_link::routes())
+        .merge(my_data::routes())
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())
