@@ -77,6 +77,20 @@ if [[ "${1:-}" == "--browser" ]]; then
   # config); the browser tests must start this very build, not an older one in ./target.
   SYRNYKCAST_BIN="$(cargo metadata --format-version 1 --no-deps --locked | node -e "let text = ''; process.stdin.on('data', (part) => { text += part; }).on('end', () => console.log(JSON.parse(text).target_directory))")/debug/syrnykcast"
   export SYRNYKCAST_BIN
+  # WebKitGTK, the engine of the desktop app on Linux, through Ubuntu's webkit2gtk-driver; it
+  # needs no browser download, so it runs where Playwright's own builds cannot be fetched.
+  if command -v WebKitWebDriver >/dev/null; then
+    step "Сторінки сайту у WebKitGTK"
+    if [[ -n "${DISPLAY:-}" ]]; then
+      (cd web-tests && node webkit-smoke.mjs)
+    elif command -v xvfb-run >/dev/null; then
+      (cd web-tests && xvfb-run -a node webkit-smoke.mjs)
+    else
+      skipped+=("WebKitGTK (немає екрана X11 і xvfb-run)")
+    fi
+  else
+    skipped+=("WebKitGTK (немає WebKitWebDriver, пакунок webkit2gtk-driver)")
+  fi
   # Chromium from Artix keeps WebRTC off UDP whatever Playwright's flags say (its log shows
   # "policy: disable_non_proxied_udp"), so no video ever plays in it. Playwright's own Chromium
   # build plays it; take the newest one installed (`npx playwright install chromium`).

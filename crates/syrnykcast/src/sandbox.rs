@@ -70,6 +70,8 @@ fn existing(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 /// Fails when the rules cannot be built or applied.
 pub fn restrict(data_dir: &Path) -> Result<SandboxState, landlock::RulesetError> {
     let mut read_only: Vec<PathBuf> = READ_ONLY.iter().map(PathBuf::from).collect();
+    // A certificate bundle the operator chose for TLS, which may live outside /etc/ssl.
+    read_only.extend(certificate_paths(|name| std::env::var_os(name)));
     if cfg!(debug_assertions) {
         // Debug builds read the web files from the source tree.
         read_only.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"));
@@ -80,6 +82,22 @@ pub fn restrict(data_dir: &Path) -> Result<SandboxState, landlock::RulesetError>
         PathBuf::from("/dev/urandom"),
     ];
     apply(read_only, read_write)
+}
+
+/// The certificate file and folder named by `SSL_CERT_FILE` and `SSL_CERT_DIR`, the variables the
+/// TLS library reads. Without them in reach the server cannot make a single HTTPS request when the
+/// operator keeps the certificates elsewhere, for example behind a company proxy. Only those exact
+/// paths are opened, read-only; `SSL_CERT_DIR` may list several folders separated by colons.
+fn certificate_paths(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(file) = var("SSL_CERT_FILE").filter(|value| !value.is_empty()) {
+        paths.push(PathBuf::from(file));
+    }
+    if let Some(dirs) = var("SSL_CERT_DIR") {
+        paths.extend(std::env::split_paths(&dirs).filter(|dir| !dir.as_os_str().is_empty()));
+    }
+    paths.retain(|path| path.is_absolute());
+    paths
 }
 
 /// Restricts the encoder helper: it may inspect the system but still not personal files.
@@ -125,4 +143,27 @@ fn apply_with(
         RulesetStatus::PartiallyEnforced => SandboxState::Partial,
         RulesetStatus::NotEnforced => SandboxState::Unavailable,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn the_operators_certificates_stay_readable() {
+        let env = |name: &str| match name {
+            "SSL_CERT_FILE" => Some(OsString::from("/srv/proxy/ca.pem")),
+            "SSL_CERT_DIR" => Some(OsString::from("/opt/certs::relative/dir")),
+            _ => None,
+        };
+        assert_eq!(
+            certificate_paths(env),
+            [
+                PathBuf::from("/srv/proxy/ca.pem"),
+                PathBuf::from("/opt/certs")
+            ]
+        );
+        assert!(certificate_paths(|_| None).is_empty());
+    }
 }

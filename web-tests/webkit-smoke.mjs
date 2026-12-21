@@ -1,0 +1,115 @@
+// The site's pages in WebKitGTK, the engine of the desktop app on Linux, driven through
+// WebKitWebDriver (W3C WebDriver) under X11. It needs no browser download: Ubuntu's
+// webkit2gtk-driver and libwebkit2gtk-4.1 packages are enough, so it runs where Playwright's own
+// browsers cannot be fetched. Each page must draw its main parts and report no script error.
+// Run after `cargo build -p syrnykcast`, with a display: xvfb-run -a node webkit-smoke.mjs
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { check, until, startProcess } from './support.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const results = join(root, 'web-tests', 'test-results');
+const port = Number(process.env.PORT || 18680);
+const driverPort = port + 1;
+const base = `http://localhost:${port}`;
+const driver = `http://127.0.0.1:${driverPort}`;
+const password = 'довгий пароль для перевірки';
+const miniBrowser = process.env.MINIBROWSER || '/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser';
+
+mkdirSync(results, { recursive: true });
+const dataDir = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-'));
+const configPath = join(dataDir, 'config.toml');
+writeFileSync(configPath, `base_url = "${base}"\nbind = "127.0.0.1:${port}"\ndata_dir = "${join(dataDir, 'data')}"\ntrusted_proxy = false\n[media]\nudp_bind = "127.0.0.1:${port + 109}"\n`);
+const children = [];
+
+/** One WebDriver call; the answer's `value`, or an error with WebDriver's own message. */
+async function wd(method, path, body) {
+  const response = await fetch(`${driver}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`${method} ${path}: ${answer.value?.message || response.status}`);
+  return answer.value;
+}
+
+async function createOwner() {
+  const code = readFileSync(join(dataDir, 'data', 'setup-code'), 'utf8');
+  const headers = { 'Content-Type': 'application/json', Origin: base };
+  const setup = await fetch(`${base}/api/v1/setup`, { method: 'POST', headers, body: JSON.stringify({ code, display_name: 'Олена', password }) });
+  check(setup.ok, `setup failed: ${setup.status}`);
+}
+
+// Collects script errors from the moment the page's scripts run: WebDriver has no console log in
+// WebKit, so the page keeps them itself.
+const WATCH = `
+  if (!window.__errors) {
+    window.__errors = [];
+    addEventListener('error', (event) => window.__errors.push(String(event.message || event.error)));
+    addEventListener('unhandledrejection', (event) => window.__errors.push(String(event.reason?.message || event.reason)));
+  }`;
+
+/** Opens `path`, waits for `selector` and returns the script errors seen after the page settled. */
+async function visit(session, path, selector, label) {
+  await wd('POST', `/session/${session}/url`, { url: `${base}${path}` });
+  await wd('POST', `/session/${session}/execute/sync`, { script: WATCH, args: [] });
+  await until(`${label}: ${selector}`, async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(arguments[0]);', args: [selector] }));
+  // Lazy modules load after the first paint; give them a moment.
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  const errors = await wd('POST', `/session/${session}/execute/sync`, { script: 'return window.__errors || [];', args: [] });
+  const shot = await wd('GET', `/session/${session}/screenshot`);
+  writeFileSync(join(results, `webkit-${label}.png`), Buffer.from(shot, 'base64'));
+  return errors;
+}
+
+async function main() {
+  startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
+  await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
+  await createOwner();
+  startProcess(children, 'WebKitWebDriver', [`--port=${driverPort}`], { env: process.env });
+  await until('the driver', async () => (await fetch(`${driver}/status`).catch(() => null))?.ok);
+  const created = await wd('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: miniBrowser, args: ['--automation'] } } } });
+  const session = created.sessionId;
+  const problems = [];
+  try {
+    await wd('POST', `/session/${session}/window/rect`, { width: 1280, height: 900 }).catch(() => {});
+    const pages = [
+      ['/', 'main', 'viewer'],
+      ['/clips', '#note', 'clips'],
+      ['/goals-overlay', '#goals[data-ready="true"]', 'goals-overlay'],
+      ['/votes-overlay', '#votes[data-ready="true"]', 'votes-overlay'],
+      ['/privacy', 'article[lang="uk"]', 'privacy'],
+    ];
+    for (const [path, selector, label] of pages) {
+      const errors = await visit(session, path, selector, label);
+      if (errors.length) problems.push(`${label}: ${errors.join('; ')}`);
+    }
+    // Signed in as the owner through the page itself, so the browser keeps its own session cookie.
+    const signedIn = await wd('POST', `/session/${session}/execute/async`, {
+      script: 'fetch("/api/v1/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: arguments[0] }) }).then((r) => arguments[1](r.status));',
+      args: [password],
+    });
+    check(signedIn === 200, `the owner's sign-in in WebKit: ${signedIn}`);
+    const errors = await visit(session, '/', 'button.account-button', 'signed-in');
+    if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
+    await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
+    await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
+    for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
+      const seen = await visit(session, path, selector, label);
+      if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
+    }
+  } finally {
+    await wd('DELETE', `/session/${session}`).catch(() => {});
+  }
+  check(problems.length === 0, `script errors in WebKit:\n${problems.join('\n')}`);
+  console.log('Сторінки сайту у WebKitGTK під X11: усе гаразд.');
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(`webkit smoke: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  for (const child of children) child.kill('SIGKILL');
+  rmSync(dataDir, { recursive: true, force: true });
+}
