@@ -34,6 +34,13 @@ of those who lost, regardless of how much they bet themselves. The share is roun
 was lost and there are five winners, each gets 1 point on top. If nobody guessed right, or you pressed **«Скасувати й
 повернути бали»** (Cancel and return the points), everyone gets their points back.
 
+## On the stream screen
+
+To let viewers on Twitch and YouTube see the poll and the bets, add `/votes-overlay` to OBS as a browser source (the
+address is in the «На екрані етеру» (On the stream screen) card). Each option gets its bar and share, with the time left
+and the site to vote on underneath. While nothing is running the page is empty and transparent; the results stay as long
+as the site shows them.
+
 ## Who can manage them
 
 The channel owner and everyone given the **«Керувати нагородами»** (Manage rewards) right in «Люди й ролі» (People and

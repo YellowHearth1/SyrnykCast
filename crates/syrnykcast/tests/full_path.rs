@@ -13161,6 +13161,13 @@ async fn channel_goals_count_followers_and_paid_subscribers() {
         .await
         .unwrap();
     assert!(page.contains("/assets/goals-overlay.js"), "{page}");
+    let page = Browser::new(&h.base)
+        .raw(reqwest::Method::GET, "/votes-overlay", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("/assets/votes-overlay.js"), "{page}");
 
     // Only the owner sets goals, and the site's word filter checks their titles.
     let goals = json!({"goals": [

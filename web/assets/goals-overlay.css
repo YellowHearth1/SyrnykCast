@@ -12,3 +12,9 @@ html.goals-overlay-root, html.goals-overlay-root body.goals-overlay-page { backg
 .go-goal.reached .go-fill { background: #3fb950; }
 .go-note { font-size: 16px; opacity: 0.9; }
 @media (prefers-reduced-motion: reduce) { .go-fill { transition: none; } }
+/* The poll and the prediction on the stream screen (/votes-overlay, В-473, В-474) use the same
+   plates; the winner and the answer in the lead stand out. */
+.go-goal h2 { margin: 0; font-size: 24px; overflow-wrap: anywhere; }
+.go-answer { display: grid; gap: 4px; }
+.go-answer.lead .go-fill, .go-answer.won .go-fill { background: #3fb950; }
+.go-answer.lost { opacity: 0.6; }

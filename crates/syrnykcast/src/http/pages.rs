@@ -39,6 +39,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
             get(|state| page(state, "chat-overlay.html")),
         )
         .route(
+            "/votes-overlay",
+            get(|state| page(state, "votes-overlay.html")),
+        )
+        .route(
             "/goals-overlay",
             get(|state| page(state, "goals-overlay.html")),
         )
