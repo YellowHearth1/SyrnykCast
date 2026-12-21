@@ -518,7 +518,11 @@ async function addFundGoal(target) {
   const { goalBlock } = await import('./fund-goal.js');
   const draw = async () => {
     const answer = await api('/api/v1/goal').catch(() => null);
-    const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency)) : null;
+    // A running goal says where to give: the Donatello page, or its collection when the goal counts one.
+    const give = answer?.goal && !answer.goal.reached && answer.donatello_url
+      ? el('a', { class: 'button primary support-button', href: answer.donatello_url, rel: 'noopener noreferrer', target: '_blank', text: answer.goal.donatello_goal ? t('goalDonateTo').replace('{name}', answer.goal.donatello_goal) : t('supportButton') })
+      : null;
+    const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency), give) : null;
     const old = target.querySelector('.fund-goal-card');
     if (old) { if (card) old.replaceWith(card); else old.remove(); return; }
     if (!card) return;

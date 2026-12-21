@@ -36,7 +36,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
 }
 
 /// Where people top their wallets up: the channel's Donatello page, when Donatello is connected.
-fn donatello_url(app: &App) -> Option<String> {
+pub(super) fn donatello_url(app: &App) -> Option<String> {
     crate::donatello::status(app)
         .filter(|status| !status.page.is_empty())
         .map(|status| format!("https://donatello.to/{}", status.page))

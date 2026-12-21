@@ -231,6 +231,8 @@ async fn goal(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "goal": crate::fund_goal::public(&app).await?,
         "currency": crate::wallet::settings(&app).await?,
+        // Where viewers give towards the goal: the channel's Donatello page, when it is known.
+        "donatello_url": super::subscriptions::donatello_url(&app),
     })))
 }
 

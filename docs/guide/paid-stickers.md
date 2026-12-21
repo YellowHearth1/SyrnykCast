@@ -70,9 +70,9 @@ your stickers and emoji become **free for everyone**, on your channel and on oth
 A goal makes sense when emoji or stickers are limited to «subscribers only»: otherwise it opens nothing, and the card
 warns about it.
 
-**What viewers see.** A «Fundraising goal» card with a bar appears under the stream: «420 coins of 1000 coins raised.
-Once it is reached, the channel's stickers and emoji become free for everyone». Viewers who cannot use them yet see the
-same bar in the sticker menu and in the emoji menu.
+**What viewers see.** A «Fundraising goal» card with a button to your Donatello page and a bar appears under the stream:
+«420 coins of 1000 coins raised. Once it is reached, the channel's stickers and emoji become free for everyone». Viewers
+who cannot use them yet see the same bar in the sticker menu and in the emoji menu.
 
 **What counts towards the goal:**
 

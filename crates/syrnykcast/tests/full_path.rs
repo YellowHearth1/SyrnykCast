@@ -12368,8 +12368,10 @@ async fn a_goal_tied_to_a_donatello_collection_counts_only_its_donations() {
         .await;
     }
     tokio::time::sleep(Duration::from_millis(700)).await;
-    let counted = owner.get("/api/v1/goal").await.1["goal"].clone();
-    assert_eq!(counted["raised"], 190, "{counted}");
+    let public = owner.get("/api/v1/goal").await.1;
+    assert_eq!(public["goal"]["raised"], 190, "{public}");
+    // The card under the stream says where to give.
+    assert_eq!(public["donatello_url"], "https://donatello.to/test-channel");
 }
 
 #[tokio::test(flavor = "multi_thread")]

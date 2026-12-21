@@ -191,6 +191,7 @@ export default {
   supportRecent: 'Останні донати',
   // Button: at most 23 characters.
   supportButton: 'Підтримати на Donatello',
+  goalDonateTo: 'Підтримати збір «{name}» на Donatello',
   // Plural forms of one word: viewersOne, viewersFew, viewersMany (see «Plural forms» at the top). The number stands before the word.
   viewersOne: 'глядач',
   viewersFew: 'глядачі',
