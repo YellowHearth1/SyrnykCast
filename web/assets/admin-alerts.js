@@ -50,7 +50,7 @@ const BLENDS = [
 const ALIGNS = [['center', 'По центру'], ['left', 'Ліворуч'], ['right', 'Праворуч']];
 const ICONS = ['heart-outline', 'heart', 'star-four-points-outline', 'star', 'star-outline', 'gift-outline', 'share-variant-outline', 'calendar-clock', 'calendar-heart', 'crown', 'fire', 'emoticon-happy-outline', 'video-outline'];
 /** Kinds whose number can have a threshold, and what the number means. */
-const THRESHOLDS = { resub: 'Від скількох місяців', gift: 'Від скількох подарунків', raid: 'Від скількох глядачів', milestone: 'Від скількох місяців' };
+const THRESHOLDS = { support: 'Від суми (ціле число, у валюті донату)', resub: 'Від скількох місяців', gift: 'Від скількох подарунків', raid: 'Від скількох глядачів', milestone: 'Від скількох місяців' };
 const SOUND_TYPES = 'audio/ogg,audio/mpeg,audio/wav,audio/flac,.ogg,.oga,.opus,.mp3,.wav,.flac';
 
 /** The built-in look; the same as `Look::default` in syrnyk-core/src/alerts.rs. */

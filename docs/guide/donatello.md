@@ -39,6 +39,12 @@ The Donatello API reads data and sends donations by callback; Donatello's own se
 **If Donatello's own widget stays in OBS**, untick the box that shows Donatello donations as our alerts: the donation
 does not appear on screen twice, and the line in the chat stays.
 
+**A different alert by amount.** In the «Підтримка» (Support) kind add a variant and fill in «Від суми» (From the
+amount), for example 500: a donation of 500 or more gets its own text, picture, sound or animation. What counts is the
+whole number of the amount in the donation's currency, without conversion, so 500 is 500 hryvnias for a donation in
+hryvnias and 500 dollars for a donation in dollars. Of several variants that fit, the one with the biggest number is
+taken. The same works for Super Chat and bits.
+
 ## Instant donations (callbacks)
 
 Without callbacks a donation appears through a check every 10 seconds. With callbacks Donatello itself sends it to the

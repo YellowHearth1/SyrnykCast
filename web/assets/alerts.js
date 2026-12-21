@@ -7,6 +7,7 @@
 // still narrow things down for one OBS source:
 //   /alerts?kinds=follow,raid&position=bottom&scale=1.5&duration=6&sound=0&demo=1
 import { t } from './i18n.js';
+import { amountCount } from './alert-amount.js';
 import {
   LEAVE_MS, SAMPLES, buildCard, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, shows, throwParticles, values,
 } from './alert-render.js';
@@ -83,7 +84,8 @@ function fromEvent(event) {
     const kinds = { follow: 'follow', gift: 'gift', raid: 'raid', support: 'support', membership: 'membership', milestone: 'milestone' };
     const kind = notice.kind === 'subscription' ? (notice.count > 1 ? 'resub' : 'subscription') : kinds[notice.kind];
     if (!kind) return;
-    const count = notice.count || 0;
+    // A support notice has no count: its variations go by the whole amount (В-278).
+    const count = kind === 'support' ? amountCount(notice.amount) : notice.count || 0;
     enqueue({ kind, platform, count, values: values({ name: author, count, amount: notice.amount, level: notice.level, platform, message: text }) });
   } else if (event.t === 'redemption') {
     const { redemption } = event;
