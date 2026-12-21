@@ -100,6 +100,10 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
         )
         .route("/api/v1/admin/monobank/jars", post(monobank_jars))
         .route(
+            "/api/v1/monobank/hook/{secret}",
+            get(monobank_hook_check).post(monobank_hook),
+        )
+        .route(
             "/api/v1/admin/donatello/callback",
             get(donatello_callback_setup)
                 .post(donatello_callback_on)
@@ -1217,6 +1221,43 @@ async fn monobank_connect(
         .await
         .map_err(monobank_refusal)?;
     Ok(Json(serde_json::to_value(status)?))
+}
+
+/// monobank checks the hook address with a plain request before it pushes anything.
+async fn monobank_hook_check(
+    State(app): State<Arc<App>>,
+    Path(secret): Path<String>,
+) -> ApiResult<Json<Value>> {
+    if crate::monobank::hook_known(&app, &secret).await? {
+        Ok(Json(json!({ "ok": true })))
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// A movement pushed by monobank. A wrong secret looks like an unknown address.
+async fn monobank_hook(
+    State(app): State<Arc<App>>,
+    Path(secret): Path<String>,
+    peer: Peer,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<Value>> {
+    limit(
+        &app,
+        "monobank_hook",
+        client_ip(&app, &headers, peer.0),
+        120,
+        MINUTE_MS,
+    )?;
+    match crate::monobank::receive_hook(&app, &secret, &body).await {
+        Ok(()) => Ok(Json(json!({ "ok": true }))),
+        Err(crate::monobank::HookError::Unknown) => Err(ApiError::NotFound),
+        Err(crate::monobank::HookError::Malformed) => {
+            Err(ApiError::BadRequest("Це не рух коштів monobank.".into()))
+        }
+        Err(crate::monobank::HookError::App(error)) => Err(error.into()),
+    }
 }
 
 async fn monobank_disconnect(

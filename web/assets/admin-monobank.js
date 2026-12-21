@@ -29,12 +29,13 @@ export async function monobankPanel(reload) {
   } }) : null;
   const state = status
     ? el('div', { class: 'list-row' }, el('b', { class: 'grow', text: `Банка: ${status.jar_title || 'без назви'}` }),
+      status.connected ? el('span', { class: 'note', text: status.instant ? 'одразу' : 'раз на хвилину' }) : null,
       el('span', { class: `pill ${status.connected ? 'ok' : status.error ? 'bad' : ''}`, text: status.connected ? 'працює' : status.error ? 'помилка' : 'перевіряю…' }))
     : el('p', { class: 'note', text: 'Ще не підключено.' });
   return [
     card('Банка monobank',
       el('p', { class: 'note', text: 'Кожне поповнення вашої банки з\'являється в чаті рядком «Підтримка» з коментарем донатера, а на Twitch і YouTube іде так само, як донати Donatello. Імені донатера в чаті немає: monobank показує його лише вам. Код гаманця SC-… у коментарі поповнює гаманець глядача, а кожне поповнення в гривнях іде в ціль збору.' }),
-      el('p', { class: 'note', text: 'monobank дозволяє читати банку раз на хвилину, тож рядок з\'являється до хвилини після поповнення. Поки сайт вимкнений, нічого не губиться: після запуску сервер дочитує пропущене за останній місяць, поповнює гаманці й ціль, але старих рядків у чат не пише.' }),
+      el('p', { class: 'note', text: 'Якщо сайт доступний з інтернету за HTTPS, monobank надсилає кожне поповнення одразу. Інакше сервер читає банку раз на хвилину, частіше monobank не дозволяє. Поки сайт вимкнений, нічого не губиться: після запуску сервер дочитує пропущене за останній місяць, поповнює гаманці й ціль, але старих рядків у чат не пише.' }),
       state, status?.error ? el('p', { class: 'err', text: status.error }) : null,
       status?.checked_at ? el('p', { class: 'note', text: `Остання вдала перевірка: ${formatTime(status.checked_at)}.` }) : null),
     card('Токен і банка',

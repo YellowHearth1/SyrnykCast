@@ -11,6 +11,12 @@
 //! for the streamer. After a pause the server reads what it missed, up to the 31 days monobank keeps,
 //! and credits wallets and the goal from it without filling the chat with old lines.
 //!
+//! When the site is reachable over HTTPS, the server also asks monobank to push every movement to
+//! a secret address on the site (`POST /personal/webhook`), so a top-up shows the same second; the
+//! once-a-minute read stays as the fallback and the same movement never counts twice. monobank signs
+//! nothing, so only the secret in the address tells its pushes from anyone else's, and it turns
+//! the push off after three failed deliveries, so the server asks again after every start.
+//!
 //! The API (`docs/RESEARCH.md`): `GET /personal/client-info` lists the jars, and
 //! `GET /personal/statement/{jar}/{from}` lists the jar's movements since `from` (Unix seconds),
 //! with the token in the `X-Token` header. Both answer once a minute per token.
@@ -49,6 +55,8 @@ const MAX_TOKEN_CHARS: usize = 100;
 const JARS_KEPT: Duration = Duration::from_secs(600);
 /// monobank's code of the hryvnia.
 const HRYVNIA: u16 = 980;
+/// Where monobank pushes movements; the secret follows as the last part of the address.
+pub const HOOK_PATH: &str = "/api/v1/monobank/hook";
 
 /// Reading monobank failed.
 #[derive(Debug, Error)]
@@ -80,11 +88,28 @@ pub enum MonobankError {
     App(#[from] AppError),
 }
 
+/// A push to the hook address was refused.
+#[derive(Debug, Error)]
+pub enum HookError {
+    /// No jar is connected, or the secret is not this site's: the address looks unknown.
+    #[error("unknown address")]
+    Unknown,
+    /// Not a movement monobank sends.
+    #[error("not a monobank movement")]
+    Malformed,
+    /// Internal failure.
+    #[error(transparent)]
+    App(#[from] AppError),
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoredKey {
     token: String,
     jar_id: String,
     jar_title: String,
+    /// The secret last part of the hook address.
+    #[serde(default)]
+    hook: String,
 }
 
 impl fmt::Debug for StoredKey {
@@ -104,6 +129,8 @@ pub struct MonobankStatus {
     pub checked_at: i64,
     /// What went wrong last time, for the owner.
     pub error: String,
+    /// monobank pushes each movement the same second.
+    pub instant: bool,
 }
 
 /// One jar the token sees.
@@ -128,6 +155,8 @@ pub struct MonobankState {
     task: Mutex<Option<JoinHandle<()>>>,
     /// The jars of the token last looked at, with when, so picking one needs no second call.
     jars: Mutex<Option<(String, Vec<Jar>, Instant)>>,
+    /// Movements already counted, shared by the reader and the hook.
+    seen: Mutex<VecDeque<String>>,
 }
 
 impl MonobankState {
@@ -155,6 +184,22 @@ impl MonobankState {
             old.abort();
         }
     }
+}
+
+/// What monobank pushes to the hook.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Push {
+    #[serde(rename = "type")]
+    kind: String,
+    data: PushData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushData {
+    account: String,
+    statement_item: Movement,
 }
 
 #[derive(Deserialize)]
@@ -262,9 +307,15 @@ pub async fn connect(
         token,
         jar_id: jar.id,
         jar_title: jar.title.clone(),
+        hook: crate::crypto::random_id().map_err(AppError::from)?,
     };
     app.save_setting(READ_UP_TO_KEY, &(now_ms() / 1000)).await?;
     app.save_setting(SEEN_KEY, &Vec::<String>::new()).await?;
+    app.monobank
+        .seen
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
     app.save_secret(SECRET_KEY.into(), &stored).await?;
     app.audit(actor, "monobank_connected", &jar.title, "")
         .await?;
@@ -273,9 +324,10 @@ pub async fn connect(
         jar_title: jar.title,
         checked_at: now_ms(),
         error: String::new(),
+        instant: false,
     };
     app.monobank.set_status(Some(status.clone()));
-    let task = tokio::spawn(watch(Arc::clone(app), stored, VecDeque::new()));
+    let task = tokio::spawn(watch(Arc::clone(app), stored));
     app.monobank.replace_task(Some(task));
     Ok(status)
 }
@@ -300,23 +352,36 @@ pub async fn resume(app: &Arc<App>) -> Result<(), AppError> {
         return Ok(());
     };
     let seen: Vec<String> = app.load_setting(SEEN_KEY).await?.unwrap_or_default();
+    *app.monobank
+        .seen
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = seen.into();
     app.monobank.set_status(Some(MonobankStatus {
         jar_title: stored.jar_title.clone(),
         ..MonobankStatus::default()
     }));
-    let task = tokio::spawn(watch(Arc::clone(app), stored, seen.into()));
+    let task = tokio::spawn(watch(Arc::clone(app), stored));
     app.monobank.replace_task(Some(task));
     Ok(())
 }
 
-/// Reads the jar until the token is removed or replaced.
-async fn watch(app: Arc<App>, stored: StoredKey, mut seen: VecDeque<String>) {
+/// Asks monobank to push movements to the site, then reads the jar until the token is removed or
+/// replaced.
+async fn watch(app: Arc<App>, stored: StoredKey) {
+    let instant = match set_hook(&app, &stored).await {
+        Ok(set) => set,
+        Err(error) => {
+            tracing::warn!(%error, "monobank would not push movements; reading once a minute");
+            false
+        }
+    };
+    app.monobank.update(|status| status.instant = instant);
     let every = app.endpoints.monobank_poll;
     let mut pause = every;
     loop {
         // monobank answers each request once a minute, and connecting has just asked for the jars.
         tokio::time::sleep(pause).await;
-        match check(&app, &stored, &mut seen).await {
+        match check(&app, &stored).await {
             Ok(()) => {
                 pause = every;
                 app.monobank.update(|status| {
@@ -338,12 +403,98 @@ async fn watch(app: Arc<App>, stored: StoredKey, mut seen: VecDeque<String>) {
     }
 }
 
+/// Asks monobank to push every movement to the site's hook address. Only a site reachable over
+/// HTTPS can be pushed to; otherwise the reader alone keeps up. Returns whether pushes are set.
+async fn set_hook(app: &App, stored: &StoredKey) -> Result<bool, MonobankError> {
+    let origin = app.config.origin();
+    if stored.hook.is_empty()
+        || !(origin.starts_with("https://") || app.endpoints.monobank_hook_anywhere)
+    {
+        return Ok(false);
+    }
+    let url = format!("{origin}{HOOK_PATH}/{}", stored.hook);
+    let response = app
+        .http
+        .post(format!("{}/personal/webhook", app.endpoints.monobank_api))
+        .header("X-Token", &stored.token)
+        .json(&serde_json::json!({ "webHookUrl": url }))
+        .send()
+        .await
+        .map_err(|_| MonobankError::Unreachable)?;
+    match response.status().as_u16() {
+        200..=299 => Ok(true),
+        401 | 403 => Err(MonobankError::Refused),
+        429 => Err(MonobankError::TooSoon),
+        other => Err(MonobankError::Unexpected(format!("webhook: {other}"))),
+    }
+}
+
+/// Whether `secret` is the hook address's secret of the connected jar. monobank checks the
+/// address with a plain request before it pushes anything.
+///
+/// # Errors
+/// Fails when the stored token cannot be read.
+pub async fn hook_known(app: &App, secret: &str) -> Result<bool, AppError> {
+    Ok(app
+        .load_secret::<StoredKey>(SECRET_KEY.into())
+        .await?
+        .is_some_and(|stored| {
+            !stored.hook.is_empty() && crate::crypto::secrets_equal(secret, &stored.hook)
+        }))
+}
+
+/// A movement monobank pushed to the hook address: counted at once when it is a new top-up of the
+/// connected jar. Movements of the owner's other accounts are dropped unread.
+///
+/// # Errors
+/// [`HookError::Unknown`] for an address that is not the connected jar's, [`HookError::Malformed`]
+/// for anything but a movement.
+pub async fn receive_hook(app: &App, secret: &str, body: &[u8]) -> Result<(), HookError> {
+    let Some(stored) = app.load_secret::<StoredKey>(SECRET_KEY.into()).await? else {
+        return Err(HookError::Unknown);
+    };
+    if stored.hook.is_empty() || !crate::crypto::secrets_equal(secret, &stored.hook) {
+        return Err(HookError::Unknown);
+    }
+    let push: Push = serde_json::from_slice(body).map_err(|_| HookError::Malformed)?;
+    if push.kind != "StatementItem" || push.data.account != stored.jar_id {
+        return Ok(());
+    }
+    take(app, &push.data.statement_item).await?;
+    Ok(())
+}
+
+/// Counts a top-up once, whether the reader or the hook brought it: a fresh one with a chat line,
+/// an old one only into wallets and the goal.
+async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
+    if movement.amount <= 0 {
+        return Ok(());
+    }
+    let remembered = {
+        let mut seen = app
+            .monobank
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if seen.contains(&movement.id) {
+            return Ok(());
+        }
+        seen.push_back(movement.id.clone());
+        while seen.len() > SEEN_LIMIT {
+            seen.pop_front();
+        }
+        Vec::from(seen.clone())
+    };
+    app.save_setting(SEEN_KEY, &remembered).await?;
+    if now_ms() - movement.time * 1000 <= FRESH_MS {
+        announce(app, movement).await
+    } else {
+        credit(app, movement).await
+    }
+}
+
 /// Counts the top-ups not seen before, oldest first.
-async fn check(
-    app: &App,
-    stored: &StoredKey,
-    seen: &mut VecDeque<String>,
-) -> Result<(), MonobankError> {
+async fn check(app: &App, stored: &StoredKey) -> Result<(), MonobankError> {
     let now_s = now_ms() / 1000;
     let read_up_to: i64 = app.load_setting(READ_UP_TO_KEY).await?.unwrap_or(now_s);
     let from = (read_up_to - OVERLAP_S).max(now_s - LONGEST_HISTORY_S);
@@ -352,21 +503,9 @@ async fn check(
     let mut movements: Vec<Movement> = serde_json::from_value(answer)
         .map_err(|error| MonobankError::Unexpected(format!("statement: {error}")))?;
     movements.sort_by_key(|movement| movement.time);
-    for movement in movements {
-        if movement.amount <= 0 || seen.contains(&movement.id) {
-            continue;
-        }
-        seen.push_back(movement.id.clone());
-        if now_ms() - movement.time * 1000 <= FRESH_MS {
-            announce(app, &movement).await?;
-        } else {
-            credit(app, &movement).await?;
-        }
+    for movement in &movements {
+        take(app, movement).await?;
     }
-    while seen.len() > SEEN_LIMIT {
-        seen.pop_front();
-    }
-    app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
     app.save_setting(READ_UP_TO_KEY, &now_s).await?;
     Ok(())
 }

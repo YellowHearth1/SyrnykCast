@@ -40,6 +40,8 @@ struct Mock {
     mono_statement: Vec<Value>,
     /// How many times the monobank client info was asked for.
     mono_info_calls: u32,
+    /// The address monobank was asked to push movements to.
+    mono_hook: Option<String>,
     twitch_bans: Vec<Value>,
     twitch_unbans: Vec<String>,
     webhook_bodies: Vec<(HeaderMap, String)>,
@@ -109,6 +111,19 @@ async fn mono_client_info(
          "balance": 500}
     ]}))
     .into_response()
+}
+
+/// monobank's «push movements here»: remembers the address.
+async fn mono_set_hook(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> StatusCode {
+    if headers.get("x-token").and_then(|value| value.to_str().ok()) != Some(MONO_TOKEN) {
+        return StatusCode::FORBIDDEN;
+    }
+    mock.lock().unwrap().mono_hook = body["webHookUrl"].as_str().map(str::to_owned);
+    StatusCode::OK
 }
 
 /// The jar's statement since `from`, newest first like monobank's.
@@ -855,6 +870,7 @@ async fn harness_blocking(
         .route("/helix/clips", any(helix_call))
         .route("/helix/channels/followers", get(twitch_followers))
         .route("/monobank/personal/client-info", get(mono_client_info))
+        .route("/monobank/personal/webhook", post(mono_set_hook))
         .route(
             "/monobank/personal/statement/{account}/{from}",
             get(mono_statement),
@@ -929,6 +945,7 @@ async fn harness_blocking(
         donatello_poll: Duration::from_millis(200),
         monobank_api: format!("{mock_base}/monobank"),
         monobank_poll: Duration::from_millis(200),
+        monobank_hook_anywhere: true,
         youtube_oembed: format!("{mock_base}/youtube/oembed"),
         wikidata_api: format!("{mock_base}/wikidata/api"),
         kitsu_api: format!("{mock_base}/kitsu"),
@@ -6057,10 +6074,60 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
         )
         .unwrap();
     assert_eq!(lines, 1);
+    let status = owner.get("/api/v1/admin/monobank").await.1;
     assert_eq!(
-        owner.get("/api/v1/admin/monobank").await.1["connected"],
-        true
+        (&status["connected"], &status["instant"]),
+        (&json!(true), &json!(true)),
+        "{status}"
     );
+
+    // monobank pushes a top-up to the secret address the server gave it: the line comes at once,
+    // and the same movement read again or pushed twice counts once.
+    let hook = h.mock.lock().unwrap().mono_hook.clone().unwrap();
+    let path = url::Url::parse(&hook).unwrap().path().to_owned();
+    assert!(path.starts_with("/api/v1/monobank/hook/"), "{path}");
+    let stranger = Browser::new(&h.base);
+    assert_eq!(
+        stranger.get(&path).await.0,
+        200,
+        "monobank's check of the address"
+    );
+    assert_eq!(stranger.get("/api/v1/monobank/hook/guess").await.0, 404);
+    let pushed = json!({"type": "StatementItem", "data": {"account": "jar-drone", "statementItem": {
+        "id": "m2", "time": now_s, "amount": 2000, "currencyCode": 980, "comment": "ще трохи"}}});
+    assert_eq!(
+        stranger
+            .post("/api/v1/monobank/hook/guess", pushed.clone())
+            .await
+            .0,
+        404
+    );
+    let other_account = json!({"type": "StatementItem", "data": {"account": "card-1", "statementItem": {
+        "id": "c1", "time": now_s, "amount": 99_900, "currencyCode": 980, "comment": "зарплата"}}});
+    assert_eq!(stranger.post(&path, other_account).await.0, 200);
+    for _ in 0..2 {
+        assert_eq!(stranger.post(&path, pushed.clone()).await.0, 200);
+    }
+    let second = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["detail"] == "monobank"
+    })
+    .await;
+    assert_eq!(second["message"]["text"], "ще трохи", "{second}");
+    h.mock
+        .lock()
+        .unwrap()
+        .mono_statement
+        .push(json!({"id": "m2", "time": now_s,
+        "amount": 2000, "currencyCode": 980, "comment": "ще трохи"}));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let lines: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE id LIKE 'mono-%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(lines, 2, "the other account and the repeats add nothing");
 
     assert_eq!(
         owner

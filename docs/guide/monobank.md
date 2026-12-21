@@ -28,14 +28,18 @@ the old one stops working.
   hryvnias counts towards the fundraising goal. A jar in another currency shows in the chat but tops up no wallets and
   no goal.
 
-## Why with a delay
+## How fast a top-up shows
 
-monobank allows reading a jar's statement once a minute, so the line appears within a minute of the top-up. While the
-site is off nothing is lost: after starting, the server reads what it missed over the last month (monobank keeps 31
-days), tops up wallets and the goal, but writes no old lines into the chat.
+If the site is reachable from the internet at your domain (HTTPS), the server asks monobank to send every top-up at once
+to a secret address of the site, and the line appears the same second. The panel then says «одразу» (at once). Without
+HTTPS, for example on a site only on the home network, the server reads the jar's statement once a minute, which is as
+often as monobank allows, so the line appears within a minute of the top-up. The same top-up never counts twice.
+
+monobank turns the sending off after three failed attempts, for example while the site was off. So after every start the
+server asks for it again and reads what it missed over the last month (monobank keeps 31 days) from the statement: it
+tops up wallets and the goal, but writes no old lines into the chat.
 
 ## Not there yet
 
-- Instant top-ups through monobank's webhook: for now the site reads the statement once a minute.
 - Someone else's jar, such as a volunteer's collection: monobank does not let anyone read other people's top-ups. For
   such a collection, add monobank's official jar widget to OBS.
