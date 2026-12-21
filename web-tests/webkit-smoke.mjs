@@ -61,6 +61,31 @@ async function visit(session, path, selector, label) {
   return errors;
 }
 
+/**
+ * «Часто вживані» in the emoji menu (В-638): an emoji counted three times through the page is on
+ * top of the menu after the page is opened again, ahead of the streamer's emoji and the standard
+ * ones.
+ */
+async function frequentEmoji(session) {
+  const counted = await wd('POST', `/session/${session}/execute/async`, {
+    script: `const pick = () => fetch("/api/v1/me/frequent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "emote", item: "u:🧀" }) });
+      pick().then(pick).then(pick).then((r) => arguments[0](r.status));`,
+    args: [],
+  });
+  check(counted === 200, `counting an emoji in WebKit: ${counted}`);
+  const errors = await visit(session, '/', '.emote-toggle', 'frequent-emoji');
+  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector(".emote-toggle").click();', args: [] });
+  await until('the emoji menu', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(".emote-menu .emote-section");', args: [] }));
+  const first = await wd('POST', `/session/${session}/execute/sync`, {
+    script: 'const section = document.querySelector(".emote-menu .emote-section:nth-of-type(2)"); return section ? [section.id, section.querySelector(".emoji-char")?.textContent || ""] : null;',
+    args: [],
+  });
+  check(first?.[0] === 'emote-section-frequent' && first?.[1] === '🧀', `the most used emoji on top of the menu: ${JSON.stringify(first)}`);
+  const shot = await wd('GET', `/session/${session}/screenshot`);
+  writeFileSync(join(results, 'webkit-frequent-emoji.png'), Buffer.from(shot, 'base64'));
+  if (errors.length) throw new Error(`frequent-emoji: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -91,6 +116,7 @@ async function main() {
     check(signedIn === 200, `the owner's sign-in in WebKit: ${signedIn}`);
     const errors = await visit(session, '/', 'button.account-button', 'signed-in');
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
+    await frequentEmoji(session);
     await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
     await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
