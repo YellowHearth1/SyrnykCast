@@ -148,6 +148,21 @@ is free there and how fast it writes. It does not create the data folder.
 syrnykcast check --config /etc/syrnykcast/config.toml
 ```
 
+## Free the computer for a stream
+
+If other services run in Docker on the same computer and the game and OBS need all its power, run this before the
+stream:
+
+```bash
+deploy/container/stream-mode.sh
+```
+
+The script stops every container except SyrnykCast and waits. After the stream press Enter (or Ctrl+C), and it starts
+exactly the containers it stopped. Say what else stays running like this: `--keep "caddy db"` (container names
+separated by spaces). Check without changes with `--dry-run`. If SyrnykCast is installed as a plain program, not in
+Docker, `--whole-docker` stops Docker itself too (it asks for the `sudo` password). If the computer shut down in the
+middle of a stream, `deploy/container/stream-mode.sh --restore` starts what was stopped.
+
 ## What next
 
 Open [the first run](first-run.md).

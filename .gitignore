@@ -6,6 +6,7 @@
 secret.key
 setup-code
 .env
+stream-mode.stopped
 syrnykcast.toml
 !deploy/syrnykcast.example.toml
 /web-tests/node_modules/
