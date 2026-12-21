@@ -546,6 +546,7 @@ impl YouTubeClient {
             | ModerationCommand::RemoveVip { .. }
             | ModerationCommand::Shoutout { .. }
             | ModerationCommand::ClearChat
+            | ModerationCommand::CreateClip { .. }
             | ModerationCommand::SetChatModes(_) => {
                 Err(BridgeError::Unavailable("YouTube цього не підтримує"))
             }

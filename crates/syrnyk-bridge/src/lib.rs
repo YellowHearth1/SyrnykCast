@@ -200,6 +200,12 @@ pub enum ModerationCommand {
     },
     /// Remove every message from the chat.
     ClearChat,
+    /// Make a clip of the last seconds of the stream (Twitch only, «!кліп», В-126); answers the
+    /// clip's id.
+    CreateClip {
+        /// Length, 5 to 60 seconds.
+        seconds: u32,
+    },
     /// Change who may write and how often.
     SetChatModes(ChatModes),
     /// Change the stream's title and category.

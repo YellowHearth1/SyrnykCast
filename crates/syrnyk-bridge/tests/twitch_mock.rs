@@ -21,6 +21,7 @@ use tokio::time::timeout;
 struct Recorded {
     sent: Vec<Value>,
     bans: Vec<Value>,
+    clips: Vec<HashMap<String, String>>,
     subscriptions: Vec<String>,
     refresh_calls: usize,
     /// The secret each refresh carried; a public application sends none.
@@ -62,6 +63,19 @@ async fn ban(
     assert_eq!(query["moderator_id"], "200");
     state.lock().unwrap().bans.push(body);
     Json(json!({"data": []}))
+}
+
+async fn clip(
+    State(state): State<Shared>,
+    Query(query): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    state.lock().unwrap().clips.push(query);
+    (
+        StatusCode::ACCEPTED,
+        Json(
+            json!({"data": [{"id": "SillyClip-1", "edit_url": "https://clips.twitch.tv/SillyClip-1/edit"}]}),
+        ),
+    )
 }
 
 async fn token(
@@ -124,6 +138,7 @@ async fn start_mock() -> (String, Shared) {
     let app = Router::new()
         .route("/helix/chat/messages", post(send_message))
         .route("/helix/moderation/bans", post(ban))
+        .route("/helix/clips", post(clip))
         .route("/helix/eventsub/subscriptions", post(subscribe))
         .route("/token", post(token))
         .route("/ws", any(eventsub))
@@ -217,6 +232,21 @@ async fn timeouts_are_clamped_to_the_twitch_maximum() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(state.lock().unwrap().bans[0]["data"]["duration"], 1_209_600);
+}
+
+#[tokio::test]
+async fn a_clip_is_asked_of_twitch_with_its_length_and_answers_its_id() {
+    let (address, state) = start_mock().await;
+    let (events, _received) = mpsc::channel(16);
+    let twitch = client(&address, events);
+    let made = twitch
+        .moderate(&ModerationCommand::CreateClip { seconds: 45 })
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(made.as_deref(), Some("SillyClip-1"));
+    let clips = state.lock().unwrap().clips.clone();
+    assert_eq!(clips[0]["broadcaster_id"], "100");
+    assert_eq!(clips[0]["duration"], "45");
 }
 
 #[tokio::test]

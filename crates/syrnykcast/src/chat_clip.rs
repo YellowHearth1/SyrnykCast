@@ -3,10 +3,21 @@
 //! their own, cut the same way as from the rewind panel (`recordings::clips`, docs/CLIPS.md). The
 //! command is not posted in the chat: only the person who asked sees that the clip is being made,
 //! and then its download link.
+//!
+//! On Twitch the same command asks Twitch to make its own clip (`POST /helix/clips` through the
+//! bot's account, permission `clips:edit`), and the bot answers in Twitch's chat with the link.
+//! Twitch keeps the clip; nothing lands on this site's disk.
 
-use crate::app::App;
+use crate::app::{App, AppError};
 use crate::recordings::clips::{self, Refusal, Source};
 use std::sync::Arc;
+use syrnyk_bridge::ModerationCommand;
+use syrnyk_core::chat::{ChatMessage, Platform};
+use syrnyk_core::pacing::SlidingWindow;
+
+/// One Twitch clip per this many milliseconds for the whole channel, so a crowd typing
+/// «!кліп» together makes one clip and Twitch does not limit the bot.
+const TWITCH_CLIP_GAP_MS: u64 = 30_000;
 
 /// Length of a clip when the command names none, seconds.
 pub const DEFAULT_SECONDS: u32 = 30;
@@ -82,6 +93,58 @@ pub async fn run(app: &Arc<App>, person: &str, seconds: u32) -> Answer {
     }
 }
 
+/// Answers «!кліп» written in Twitch's chat; true when the bot answered. Other chats are left to
+/// the ordinary commands.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn on_twitch(app: &App, message: &ChatMessage) -> Result<bool, AppError> {
+    if message.platform != Platform::Twitch {
+        return Ok(false);
+    }
+    let Some(asked) = parse(&message.text) else {
+        return Ok(false);
+    };
+    let key = "command:twitch:кліп";
+    let seconds = match asked {
+        Ok(seconds) => seconds,
+        Err(usage) => return crate::commands::deliver(app, message, &usage, key).await,
+    };
+    if !crate::lifecycle::public_status(app).live {
+        let words = "Кліп можна зробити лише під час етеру.";
+        return crate::commands::deliver(app, message, words, key).await;
+    }
+    if !crate::commands::allowed(
+        app,
+        "twitch-clip".into(),
+        SlidingWindow::new(1, TWITCH_CLIP_GAP_MS, 0),
+    ) {
+        return Ok(false);
+    }
+    let Some(bridge) = app.current_bridge() else {
+        return Ok(false);
+    };
+    let text = match bridge
+        .moderate(Platform::Twitch, ModerationCommand::CreateClip { seconds })
+        .await
+    {
+        Ok(Some(id)) => twitch_clip_answer(&id),
+        Ok(None) | Err(_) => "Twitch не зробив кліп. Якщо бота підключено давно, власник може \
+            перепідключити його в панелі: для кліпів потрібен новий дозвіл."
+            .to_owned(),
+    };
+    crate::commands::deliver(app, message, &text, key).await
+}
+
+/// The bot's answer with the clip's address; Twitch needs a few seconds before the page opens.
+fn twitch_clip_answer(id: &str) -> String {
+    let id: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    format!("Кліп буде за кілька секунд: https://clips.twitch.tv/{id}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +159,15 @@ mod tests {
         assert!(matches!(parse("!кліп 4"), Some(Err(_))));
         assert!(matches!(parse("!кліп півхвилини"), Some(Err(_))));
         assert!(matches!(parse("!кліп 30 будь ласка"), Some(Err(_))));
+    }
+
+    #[test]
+    fn a_twitch_clip_link_keeps_only_the_clips_own_letters() {
+        assert_eq!(
+            twitch_clip_answer("AwkwardHelplessSalamander-x8"),
+            "Кліп буде за кілька секунд: https://clips.twitch.tv/AwkwardHelplessSalamander-x8"
+        );
+        assert!(twitch_clip_answer("a b/../c?d").ends_with("/abcd"));
     }
 
     #[test]

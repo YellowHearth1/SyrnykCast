@@ -186,6 +186,9 @@ fn site_answer(app: &App, command: &ChatMessage, text: String) -> ChatMessage {
 /// # Errors
 /// Fails when the database fails.
 pub async fn respond(app: &App, message: &ChatMessage) -> Result<bool, AppError> {
+    if crate::chat_clip::on_twitch(app, message).await? {
+        return Ok(true);
+    }
     if commands::parse(&message.text).is_some() {
         answer(app, message).await
     } else {

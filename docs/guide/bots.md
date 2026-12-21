@@ -213,6 +213,13 @@ The answer passes the platform's word filter, and links and mentions are removed
 together the bot answers at most 20 times a minute, so that the platforms don't limit its account. If there is no stream,
 a command with `{uptime}` answers «Етер зараз не йде.» (The stream is not on now.).
 
+`!кліп` (or `!clip`, optionally with a length of 5–60 s, such as `!кліп 45`) is built in and is not in the list. On the
+site the site itself makes a clip of the last seconds and shows the link only to the person who asked
+([stream recordings](recordings.md)). On Twitch, during a stream, the bot asks Twitch to make a clip and answers with its
+link; one clip per 30 seconds for the whole channel. The bot needs the permission for clips for that: if the bot was
+connected earlier, press **«Замінити»** (Replace) next to «Twitch: акаунт бота» (Twitch: bot account). YouTube has no
+such command.
+
 ### Commands with a press on the site
 
 The site's viewers don't need to remember commands: the chat has a points button (a star with a number next to «Send»).

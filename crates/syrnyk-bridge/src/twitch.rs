@@ -21,7 +21,7 @@ pub const EVENTSUB_URL: &str = "wss://eventsub.wss.twitch.tv/ws";
 /// Production token endpoint.
 pub const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
 /// Scopes the bot account must grant.
-pub const BOT_SCOPES: &str = "user:read:chat user:write:chat user:bot moderator:manage:banned_users moderator:manage:chat_messages moderator:manage:announcements moderator:manage:shoutouts moderator:manage:warnings moderator:manage:chat_settings";
+pub const BOT_SCOPES: &str = "user:read:chat user:write:chat user:bot moderator:manage:banned_users moderator:manage:chat_messages moderator:manage:announcements moderator:manage:shoutouts moderator:manage:warnings moderator:manage:chat_settings clips:edit";
 /// Scopes the streamer's account must grant.
 pub const BROADCASTER_SCOPES: &str = "channel:bot channel:moderate channel:manage:moderators channel:manage:vips channel:manage:broadcast moderator:read:followers channel:read:stream_key";
 /// The permission to read the channel's stream key, for forwarding the broadcast (В-483).
@@ -971,6 +971,23 @@ impl TwitchClient {
             }
             ModerationCommand::UpdateStream { title, category } => {
                 return self.update_stream(title, category).await;
+            }
+            ModerationCommand::CreateClip { seconds } => {
+                let duration = seconds.to_string();
+                let query = [
+                    ("broadcaster_id", self.config.broadcaster_id.as_str()),
+                    ("duration", duration.as_str()),
+                ];
+                let answer: Value = self
+                    .helix(&self.bot, reqwest::Method::POST, "/clips", &query, None)
+                    .await?
+                    .json()
+                    .await?;
+                let id = answer["data"][0]["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or(BridgeError::Unavailable("Twitch не назвав кліп"))?;
+                return Ok(Some(id.to_owned()));
             }
         }
         Ok(None)

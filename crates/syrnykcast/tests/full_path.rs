@@ -797,6 +797,7 @@ async fn harness_blocking(
         .route("/helix/moderation/moderators", any(helix_call))
         .route("/helix/channels/vips", any(helix_call))
         .route("/helix/chat/shoutouts", any(helix_call))
+        .route("/helix/clips", any(helix_call))
         .route("/helix/chat/announcements", any(helix_call))
         .route("/helix/chat/settings", any(helix_call))
         .route("/helix/channels", any(helix_call))
@@ -7558,6 +7559,34 @@ async fn chat_commands_are_answered_where_they_were_written() {
         .find(|sent| sent["reply_parent_message_id"] == "tw-c1")
         .unwrap();
     assert_eq!(reply["message"], "Етер зараз не йде.");
+    // «!кліп» on Twitch asks Twitch for a clip only while the stream is on.
+    h.twitch_events
+        .send(twitch_chat("c9", "556", "Olha", "!кліп"))
+        .unwrap();
+    eventually("the clip answer on Twitch", || {
+        mock.lock()
+            .unwrap()
+            .twitch_sent
+            .iter()
+            .any(|sent| sent["reply_parent_message_id"] == "tw-c9")
+    })
+    .await;
+    {
+        let mock = mock.lock().unwrap();
+        let answer = mock
+            .twitch_sent
+            .iter()
+            .find(|sent| sent["reply_parent_message_id"] == "tw-c9")
+            .unwrap();
+        assert_eq!(answer["message"], "Кліп можна зробити лише під час етеру.");
+        assert!(
+            !mock
+                .helix_calls
+                .iter()
+                .any(|call| call.path.starts_with("/helix/clips")),
+            "no clip is asked for while offline"
+        );
+    }
     assert!(
         !sent
             .iter()
