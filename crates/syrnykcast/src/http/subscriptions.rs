@@ -55,14 +55,17 @@ fn refuse_on_free_site(app: &App) -> ApiResult<()> {
 async fn offer(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     let settings = subscriptions::settings(&app).await?;
     let url = donatello_url(&app);
+    // Wallets fill through Donatello or the streamer's monobank jar, by the code in the message.
+    let jar = crate::monobank::top_up_url(&app);
     Ok(Json(json!({
-        "enabled": settings.enabled && url.is_some(),
+        "enabled": settings.enabled && (url.is_some() || jar.is_some()),
         // Pages word their texts by it: on a free site nobody is called a subscriber (В-588).
         "free_site": app.site().free_site,
         "tiers": settings.tiers,
         "period_days": PERIOD_DAYS,
         "max_months": MAX_MONTHS,
         "donatello_url": url,
+        "monobank_url": jar,
         "badge_months": BADGE_MONTHS,
         "badge_images": settings.badge_images,
         "currency": wallet::settings(&app).await?,
@@ -183,7 +186,8 @@ async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<
         "settings": subscriptions::stored_settings(&app).await?,
         "free_site": app.site().free_site,
         "currency": wallet::settings(&app).await?,
-        "donatello_connected": crate::donatello::status(&app).is_some(),
+        "donatello_connected": crate::donatello::status(&app).is_some()
+            || crate::monobank::top_up_url(&app).is_some(),
         "subscribers": subscriptions::subscribers(&app).await?,
     })))
 }

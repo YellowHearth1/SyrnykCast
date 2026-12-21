@@ -6029,6 +6029,11 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
         "{jar}"
     );
     assert_eq!(jar["url"], "https://send.monobank.ua/jar/abc");
+    // The «Підписатися» window offers the jar for topping up a wallet with the code.
+    assert_eq!(
+        olena.get("/api/v1/subscriptions").await.1["monobank_url"],
+        "https://send.monobank.ua/jar/abc"
+    );
     let hide = json!({"shown": false});
     assert_eq!(
         olena

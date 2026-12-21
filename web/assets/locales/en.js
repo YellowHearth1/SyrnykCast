@@ -488,6 +488,8 @@ export default {
   topUpTitle: 'How to top up the wallet',
   topUpStep1: 'Copy your code:',
   topUpStep2: 'Press «Open Donatello», paste the code into the donation message and send any amount.',
+  topUpStep2Jar: 'Press «Top up the jar», paste the code into the comment and send any amount in hryvnias.',
+  topUpJarToo: "Or top up the streamer's monobank jar with the same code in the comment.",
   // {rate} is what one hryvnia buys, with the currency name, such as «10 coins».
   topUpStep3: 'Each hryvnia brings {rate}. The wallet fills up by itself within seconds, even when nobody is live.',
   topUpTransfer: 'A bank transfer works too: {details}. Write the code {code} in the payment purpose. The streamer credits such a transfer by hand, so the wallet fills up later.',

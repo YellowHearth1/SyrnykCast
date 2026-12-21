@@ -25,8 +25,9 @@ the old one stops working.
   comment does not reach the chat.
 - **An alert on screen** of the «Підтримка» (Support) kind, with your variants by amount (see [Donatello](donatello.md)).
 - **Wallet and goal.** A code `SC-…` in the comment tops up the viewer's wallet at your rate, and every top-up in
-  hryvnias counts towards the fundraising goal. A jar in another currency shows in the chat but tops up no wallets and
-  no goal.
+  hryvnias counts towards the fundraising goal. The «Підписатися» (Subscribe) window shows a «Поповнити банку» (Top up
+  the jar) button next to Donatello, and without Donatello the jar becomes the main way to top up a wallet. A jar in
+  another currency shows in the chat but tops up no wallets and no goal.
 
 ## The jar under the stream and on the stream screen
 

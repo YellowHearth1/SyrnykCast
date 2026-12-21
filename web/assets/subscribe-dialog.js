@@ -63,10 +63,13 @@ function walletSection(offer, mine, reload) {
     el('h3', { text: t('topUpTitle') }),
     el('ol', { class: 'plain-steps' },
       el('li', {}, t('topUpStep1'), ' ', code, ' ', copy),
-      el('li', { text: t('topUpStep2') }),
+      el('li', { text: offer.donatello_url ? t('topUpStep2') : t('topUpStep2Jar') }),
       el('li', { text: t('topUpStep3').replace('{rate}', rate) })),
     el('p', { class: 'note', text: t('subscribeNote') }),
-    el('a', { class: 'button primary support-button', href: offer.donatello_url, rel: 'noopener noreferrer', target: '_blank', text: t('openDonatello') }),
+    offer.donatello_url ? el('a', { class: 'button primary support-button', href: offer.donatello_url, rel: 'noopener noreferrer', target: '_blank', text: t('openDonatello') }) : null,
+    // The streamer's monobank jar takes the same code in the comment (В-626, В-654).
+    offer.monobank_url && offer.donatello_url ? el('p', { class: 'note', text: t('topUpJarToo') }) : null,
+    offer.monobank_url ? el('a', { class: 'button support-button', href: offer.monobank_url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null,
     // A bank transfer the streamer credits by hand (В-470), when they wrote where to send it.
     currency.transfer_details ? el('p', { class: 'note transfer-details' }, t('topUpTransfer').replace('{details}', currency.transfer_details).replace('{code}', mine.code)) : null,
     mine.history?.length

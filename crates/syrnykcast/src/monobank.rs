@@ -169,6 +169,9 @@ pub struct JarProgress {
     pub url: Option<String>,
     /// When monobank was last asked, Unix milliseconds.
     pub updated_at: i64,
+    /// The jar keeps hryvnias, so a code in a comment tops up a wallet.
+    #[serde(skip)]
+    hryvnias: bool,
 }
 
 impl JarProgress {
@@ -183,6 +186,7 @@ impl JarProgress {
             percent,
             url: jar.url.clone(),
             updated_at: now_ms(),
+            hryvnias: jar.hryvnias,
         }
     }
 }
@@ -512,6 +516,19 @@ pub async fn public_progress(app: &App) -> Result<Option<JarProgress>, AppError>
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone())
+}
+
+/// Where viewers top up their wallets through the jar: a jar in hryvnias with a page of its own,
+/// whether or not its progress is shown.
+#[must_use]
+pub fn top_up_url(app: &App) -> Option<String> {
+    app.monobank
+        .progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .filter(|progress| progress.hryvnias)
+        .and_then(|progress| progress.url.clone())
 }
 
 /// Whether viewers see the jar's progress; on until the streamer turns it off.
