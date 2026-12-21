@@ -13398,7 +13398,7 @@ async fn channel_goals_count_followers_and_paid_subscribers() {
     taras.oauth("/auth/start/github", "github", "taras").await;
     assert_eq!(
         olena.get("/api/v1/channel-goals").await.1,
-        json!({"goals": []})
+        json!({"goals": [], "chat": false})
     );
     // The OBS page for the goals is open to anyone, like the API it reads.
     let page = Browser::new(&h.base)
@@ -13525,14 +13525,21 @@ async fn channel_goals_count_followers_and_paid_subscribers() {
         (&json!(2), &json!(100), &json!(true))
     );
 
-    // An empty list ends the goals; both changes are in the journal.
+    // The streamer may show the goals above the chat too (В-539).
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["chat_goals"] = json!(true);
+    let (status, _) = owner.put("/api/v1/admin/settings", settings).await;
+    assert_eq!(status, 200);
+    assert_eq!(olena.get("/api/v1/channel-goals").await.1["chat"], true);
+
+    // An empty list ends the goals; both goal changes are in the journal.
     let (status, _) = owner
         .put("/api/v1/admin/channel-goals", json!({"goals": []}))
         .await;
     assert_eq!(status, 200);
     assert_eq!(
         olena.get("/api/v1/channel-goals").await.1,
-        json!({"goals": []})
+        json!({"goals": [], "chat": true})
     );
     let audit = owner.get("/api/v1/mod/audit").await.1.to_string();
     assert!(

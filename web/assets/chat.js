@@ -371,6 +371,7 @@ export class Chat {
     this.list = $('.messages', root);
     watchCapHeights();
     this.votesBox = $('.votes', root);
+    this.goalsBox = $('.chat-goals', root);
     this.below = $('.new-below', root);
     this.form = $('form', root);
     this.input = $('input', this.form);
@@ -536,6 +537,7 @@ export class Chat {
     this.connect();
     this.loadPoints();
     this.loadVotes();
+    this.loadGoals();
     // Points arrive for watching, so the balance on the button is refreshed now and then: only while
     // the channel has points and the tab is in view (В-706). Turning points on sends `rewards_changed`.
     if (this.viewer) {
@@ -680,12 +682,16 @@ export class Chat {
         if (node.dataset.link === event.url && !node.querySelector('.link-card')) node.append(linkCard(event.preview, node.dataset.linkHref || null));
       }
     }
-    else if (event.t === 'channel_goals_changed') document.dispatchEvent(new CustomEvent('channel-goals-changed'));
+    else if (event.t === 'channel_goals_changed') {
+      document.dispatchEvent(new CustomEvent('channel-goals-changed'));
+      this.loadGoals();
+    }
     else if (event.t === 'fund_goal_changed') {
       // A reached goal opens the streamer's emoji (В-746), so the list is read again too. Every
       // open page hears this at once, so each waits a moment of its own before asking.
       setTimeout(() => {
         this.loadEmotes().catch(() => {});
+        this.loadGoals();
         document.dispatchEvent(new CustomEvent('fund-goal-changed'));
       }, Math.random() * FUND_GOAL_SPREAD_MS);
     }
@@ -697,6 +703,31 @@ export class Chat {
       this.loadPoints();
       import('./rewards-menu.js').then((module) => module.refreshRewards()).catch(() => {});
     }
+  }
+
+  /**
+   * The channel's goals and the fundraising goal as a thin strip above the messages, when the
+   * streamer turned that on (В-539): a name, a bar and the count, nothing to press.
+   */
+  async loadGoals() {
+    if (!this.goalsBox) return;
+    const answer = await api('/api/v1/channel-goals').catch(() => null);
+    if (!answer?.chat) { this.goalsBox.replaceChildren(); this.goalsBox.hidden = true; return; }
+    const fund = await api('/api/v1/goal').catch(() => null);
+    const rows = answer.goals.map((goal) => ({
+      title: goal.title || t(goal.kind === 'subscribers' ? 'channelGoalSubscribers' : 'channelGoalFollowers'),
+      current: Math.min(goal.current, goal.target), target: goal.target, reached: goal.reached,
+      text: `${goal.current} / ${goal.target}`,
+    }));
+    if (fund?.goal && fund.currency) {
+      const raised = Math.max(0, Math.min(fund.goal.raised, fund.goal.target));
+      rows.push({ title: fund.goal.title || t('goalTitle'), current: raised, target: fund.goal.target, reached: fund.goal.reached, text: `${fund.goal.percent}%` });
+    }
+    this.goalsBox.replaceChildren(...rows.map((row) => el('div', { class: row.reached ? 'chat-goal reached' : 'chat-goal', role: 'group', 'aria-label': `${row.title}: ${row.text}` },
+      el('span', { class: 'chat-goal-title', text: row.title }),
+      el('progress', { class: 'goal-bar', max: String(row.target), value: String(row.current) }),
+      el('span', { class: 'chat-goal-count', text: row.text }))));
+    this.goalsBox.hidden = rows.length === 0;
   }
 
   /** Shows the running poll and prediction above the messages; the card's code loads only when one runs. */
@@ -1185,7 +1216,7 @@ const svg = (name) => `<svg class="icon" aria-hidden="true"><use href="/assets/i
 
 export function chatMarkup({ settings = false } = {}) {
   const gear = settings ? `<button class="icon-button chat-settings" type="button" title="${t('chatSettings')}" aria-label="${t('chatSettings')}">${svg('cog-outline')}</button>` : '';
-  return `<div class="votes" hidden></div><div class="messages" role="log" aria-live="polite"></div>
+  return `<div class="chat-goals" hidden></div><div class="votes" hidden></div><div class="messages" role="log" aria-live="polite"></div>
     <button class="new-below" type="button" hidden></button>
     <div class="composer"><div class="chat-error" role="alert" hidden></div><p class="note link-hint" role="status" hidden></p><p class="note char-count" hidden></p>
     <div class="replying" hidden><span></span><button type="button"></button></div>

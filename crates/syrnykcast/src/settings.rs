@@ -182,6 +182,8 @@ pub struct SiteSettings {
     pub social_links: Vec<SocialLink>,
     /// Announced start of the next broadcast, Unix milliseconds.
     pub next_stream_at_ms: Option<i64>,
+    /// The channel's goals and the fundraising goal shown as a strip above the chat (В-539).
+    pub chat_goals: bool,
     /// Announcement text.
     pub next_stream_note: String,
     /// Seconds between messages of one person; zero disables slow mode.
@@ -258,6 +260,7 @@ impl Default for SiteSettings {
             language_filter: LanguageFilter::default(),
             social_links: Vec::new(),
             next_stream_at_ms: None,
+            chat_goals: false,
             next_stream_note: String::new(),
             slow_mode_seconds: 0,
             chat_rules: String::new(),

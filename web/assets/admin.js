@@ -965,6 +965,13 @@ function channelPanel() {
       el('button', { class: 'primary', type: 'button', text: 'Зберегти панелі', onclick: () => saveSettings((next) => { next.panels = editors.map((node) => node.read()); }) }))];
 }
 
+/** The goals strip above the chat (В-539), saved at once with the site's settings. */
+function chatGoalsChoice() {
+  const choice = check('Показувати цілі й ціль збору тонкою смужкою вгорі чату', Boolean(data.settings.chat_goals));
+  choice.box.addEventListener('change', () => saveSettings((next) => { next.chat_goals = choice.box.checked; }));
+  return choice;
+}
+
 /** Channel goals, as on Twitch (В-571): one for followers and one for subscribers, each optional. */
 function channelGoalsCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
@@ -988,6 +995,7 @@ function channelGoalsCard() {
       copyRow('Усі цілі: адреса для OBS', `${location.origin}/goals-overlay`).node,
       ...kinds.filter(([kind]) => goals.some((item) => item.kind === kind)).map(([kind, label]) => copyRow(`Лише «${label}»: адреса для OBS`, `${location.origin}/goals-overlay?kind=${kind}`).node),
       copyRow('Лише ціль збору: адреса для OBS', `${location.origin}/goals-overlay?kind=fund`).node,
+      chatGoalsChoice(),
       el('button', { class: 'primary', type: 'button', text: 'Зберегти цілі', onclick: () => run(() => api('/api/v1/admin/channel-goals', { method: 'PUT', body: { goals: rows.map((row) => row.read()).filter(Boolean) } })).then((done) => { if (done) load(); }) }));
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   load();

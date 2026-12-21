@@ -997,6 +997,12 @@ ul.support-list { padding-left: 0; list-style: none; }
 .sticker-saved .sticker { width: 40px; height: 40px; object-fit: contain; }
 
 /* ---- Polls and predictions above the chat ------------------------------- */
+/* The goals strip above the chat (В-539): one thin line a goal. */
+.chat-goals { display: grid; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.chat-goal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4rem, 2fr) auto; align-items: center; gap: 8px; font-size: .85rem; }
+.chat-goal-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-goal-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chat-goal.reached .chat-goal-count { color: var(--text); }
 .votes { display: grid; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); max-height: 45%; overflow-y: auto; }
 .votes-card { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .votes-head { display: flex; align-items: center; gap: 6px; font-size: .85rem; }
