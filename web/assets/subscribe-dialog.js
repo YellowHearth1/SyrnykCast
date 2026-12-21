@@ -67,6 +67,8 @@ function walletSection(offer, mine, reload) {
       el('li', { text: t('topUpStep3').replace('{rate}', rate) })),
     el('p', { class: 'note', text: t('subscribeNote') }),
     el('a', { class: 'button primary support-button', href: offer.donatello_url, rel: 'noopener noreferrer', target: '_blank', text: t('openDonatello') }),
+    // A bank transfer the streamer credits by hand (В-470), when they wrote where to send it.
+    currency.transfer_details ? el('p', { class: 'note transfer-details' }, t('topUpTransfer').replace('{details}', currency.transfer_details).replace('{code}', mine.code)) : null,
     mine.history?.length
       ? el('details', { class: 'plain-question' }, el('summary', { text: t('walletHistory') }), el('ul', { class: 'wallet-history' }, ...mine.history.map((entry) => historyLine(entry, currency))))
       : null);

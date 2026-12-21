@@ -230,6 +230,13 @@ card. Find a person by name and press «Відкрити» (Open). In the card y
 - **credit or take away** currency for another reason: a gift, a refund, fixing a mistake;
 - **take away a subscription**: it ends now, the currency is not returned.
 
+Viewers can also top up their wallet by a transfer to a card or IBAN. Write the details in the currency card, in the
+**«Переказ на картку чи IBAN»** (Transfer to a card or IBAN) field: one line, up to 200 characters, such as the card
+number and the recipient. The «Підписатися» (Subscribe) window shows them with the viewer's personal code, which the
+viewer writes in the payment purpose. The bank tells the site nothing, so when the transfer arrives, type the code from
+the payment purpose into the search of the «Глядач: гаманець і підписка» card. It finds the viewer, and you credit the
+amount with «Зарахувати донат» (Credit the donation), giving «transfer» as the reason. An empty field shows nothing.
+
 ## «Люди й ролі» (People and roles)
 
 Searching for people, roles, permission to bypass the word filter and making your own roles.

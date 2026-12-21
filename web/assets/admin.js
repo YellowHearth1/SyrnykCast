@@ -1794,13 +1794,15 @@ function currencyCard(currency) {
   const names = [currency.name_one, currency.name_few, currency.name_many].map((name) => input(name, { maxLength: 30 }));
   const english = [currency.name_en_one, currency.name_en_other].map((name) => input(name, { maxLength: 30 }));
   const rate = input(currency.per_hryvnia, { type: 'number', min: 1, max: 1000, step: 1 });
+  const transfer = input(currency.transfer_details || '', { maxLength: 200, placeholder: 'Картка чи IBAN, отримувач' });
   let chosenIcon = currency.icon;
   const iconButtons = POINTS_ICONS.map((name) => {
     const button = el('button', { type: 'button', class: 'icon-choice', title: name, 'aria-pressed': String(name === chosenIcon) }, svgIcon(name));
     button.addEventListener('click', () => { chosenIcon = name; iconButtons.forEach((other) => other.setAttribute('aria-pressed', String(other === button))); });
     return button;
   });
-  const read = () => ({ name_one: names[0].value, name_few: names[1].value, name_many: names[2].value, name_en_one: english[0].value, name_en_other: english[1].value, per_hryvnia: Number(rate.value), icon: chosenIcon });
+  // Fields this card does not show keep their saved values.
+  const read = () => ({ ...currency, transfer_details: transfer.value, name_one: names[0].value, name_few: names[1].value, name_many: names[2].value, name_en_one: english[0].value, name_en_other: english[1].value, per_hryvnia: Number(rate.value), icon: chosenIcon });
   const preview = el('p', { class: 'note' });
   const showPreview = () => { const now = read(); preview.textContent = `Так це виглядатиме: ${[1, 3, 50].map((amount) => moneyText(amount, now)).join(' · ')}. Донат 100 грн дасть ${moneyText(100 * (now.per_hryvnia || 1), now)}.`; };
   for (const control of [...names, rate]) control.addEventListener('input', showPreview);
@@ -1812,6 +1814,7 @@ function currencyCard(currency) {
     el('div', { class: 'grid-2' }, field('Англійською після 1', english[0]), field('Англійською після інших чисел', english[1])),
     el('div', {}, el('span', { class: 'note', text: 'Значок валюти на кнопці «Підписатися» й у гаманці:' }), el('div', { class: 'icon-choices' }, ...iconButtons)),
     preview,
+    field('Переказ на картку чи IBAN (за бажанням)', transfer, 'Глядачі побачать це у вікні «Підписатися» разом зі своїм кодом для призначення платежу. Банк сайту нічого не повідомляє, тож такі гроші ви зараховуєте вручну в розділі людини. Порожнє поле нічого не показує.'),
     el('p', { class: 'note' }, 'Назву балів каналу (наприклад, «нано-сирник», «нано-сирники», «нано-сирників») змінюють у розділі ', el('a', { href: '#rewards', text: '«Нагороди»' }), '.'),
     el('button', { class: 'primary', type: 'button', text: 'Зберегти валюту', onclick: () => run(() => api('/api/v1/admin/currency', { method: 'PUT', body: read() }), 'Валюту збережено.') }));
 }
@@ -1891,7 +1894,7 @@ async function personTools(person, tiers, currency, target) {
 
 /** Search by name, then the person's tools. */
 function peopleTools(tiers, currency) {
-  const search = input('', { type: 'search', placeholder: 'Ім\'я глядача' });
+  const search = input('', { type: 'search', placeholder: 'Ім\'я глядача чи код SC-…' });
   const found = el('div', { class: 'stack-tight' });
   const chosen = el('div', {});
   const open = (person) => { found.replaceChildren(); personTools(person, tiers, currency, chosen).catch((error) => flash(error.message, true)); };

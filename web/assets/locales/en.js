@@ -482,6 +482,7 @@ export default {
   topUpStep2: 'Press «Open Donatello», paste the code into the donation message and send any amount.',
   // {rate} is what one hryvnia buys, with the currency name, such as «10 coins».
   topUpStep3: 'Each hryvnia brings {rate}. The wallet fills up by itself within seconds, even when nobody is live.',
+  topUpTransfer: 'A bank transfer works too: {details}. Write the code {code} in the payment purpose. The streamer credits such a transfer by hand, so the wallet fills up later.',
   walletHistory: 'Wallet history',
   entryDonation: 'Donation',
   entrySubscription: 'Subscription',

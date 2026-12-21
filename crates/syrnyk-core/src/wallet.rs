@@ -22,6 +22,8 @@ const MAX_NAME_CHARS: usize = 30;
 const MAX_RATE: u32 = 1_000;
 /// Highest price of one service; guards against a typo with extra zeros.
 const MAX_SERVICE_PRICE: u32 = 100_000;
+/// Longest bank transfer details, in characters.
+pub const MAX_TRANSFER_CHARS: usize = 200;
 /// Largest change the streamer makes by hand at once; guards against a typo with extra zeros.
 pub const MAX_ADJUST: i64 = 1_000_000;
 
@@ -49,6 +51,10 @@ pub struct CurrencySettings {
     pub minutes_price: u32,
     /// Price of one film ordered without a subscription's film.
     pub film_price: u32,
+    /// Where viewers may also send money by bank transfer (a card number or an IBAN with the
+    /// receiver's name), as the streamer writes it; empty shows no transfer (В-470). Such money is
+    /// credited by hand: no bank tells the site about it.
+    pub transfer_details: String,
 }
 
 impl Default for CurrencySettings {
@@ -64,6 +70,7 @@ impl Default for CurrencySettings {
             sticker_price: 2,
             minutes_price: 20,
             film_price: 300,
+            transfer_details: String::new(),
         }
     }
 }
@@ -137,6 +144,15 @@ pub fn normalize(mut settings: CurrencySettings) -> Result<CurrencySettings, Cur
     if !POINTS_ICONS.contains(&settings.icon.as_str()) {
         settings.icon = defaults.icon;
     }
+    settings.transfer_details = settings
+        .transfer_details
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TRANSFER_CHARS)
+        .collect();
     Ok(settings)
 }
 
@@ -240,5 +256,24 @@ mod tests {
             ..CurrencySettings::default()
         };
         assert_eq!(normalize(free), Err(CurrencyError::Rate));
+    }
+
+    #[test]
+    fn transfer_details_are_one_tidy_line() {
+        let tidy = normalize(CurrencySettings {
+            transfer_details: "  Картка 0000 0000\n0000 0000,\tотримувач  Олена ".into(),
+            ..CurrencySettings::default()
+        })
+        .expect("valid");
+        assert_eq!(
+            tidy.transfer_details,
+            "Картка 0000 0000 0000 0000, отримувач Олена"
+        );
+        let long = normalize(CurrencySettings {
+            transfer_details: "я".repeat(MAX_TRANSFER_CHARS + 50),
+            ..CurrencySettings::default()
+        })
+        .expect("valid");
+        assert_eq!(long.transfer_details.chars().count(), MAX_TRANSFER_CHARS);
     }
 }

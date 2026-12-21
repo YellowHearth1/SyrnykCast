@@ -482,6 +482,7 @@ export default {
   topUpStep2: 'Натисніть «Відкрити Donatello», вставте код у повідомлення до донату й надішліть будь-яку суму.',
   // {rate} is what one hryvnia buys, with the currency name, such as «10 coins».
   topUpStep3: 'За кожну гривню ви отримаєте {rate}. Гаманець поповниться сам за кілька секунд, навіть коли етеру немає.',
+  topUpTransfer: 'Можна й переказом: {details}. У призначенні платежу напишіть код {code}. Такий переказ стример зараховує вручну, тож гаманець поповниться не одразу.',
   walletHistory: 'Історія гаманця',
   entryDonation: 'Донат',
   entrySubscription: 'Підписка',

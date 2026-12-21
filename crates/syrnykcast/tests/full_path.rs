@@ -8097,8 +8097,18 @@ async fn donations_with_the_code_fill_the_wallet_and_it_buys_subscriptions() {
             .0,
         401
     );
+    currency["transfer_details"] = json!("  Картка 0000 0000 0000 0000,\n отримувач Олена ");
     assert_eq!(owner.put("/api/v1/admin/currency", currency).await.0, 200);
+    let saved = owner.get("/api/v1/admin/currency").await.1;
+    assert_eq!(
+        saved["transfer_details"],
+        "Картка 0000 0000 0000 0000, отримувач Олена"
+    );
     let offer = anonymous.get("/api/v1/subscriptions").await.1;
+    assert_eq!(
+        offer["currency"]["transfer_details"],
+        "Картка 0000 0000 0000 0000, отримувач Олена"
+    );
     assert_eq!(offer["enabled"], true);
     assert_eq!(offer["donatello_url"], "https://donatello.to/test-channel");
     assert_eq!(offer["currency"]["name_many"], "сирників");
@@ -8126,6 +8136,15 @@ async fn donations_with_the_code_fill_the_wallet_and_it_buys_subscriptions() {
     let me = viewer.get("/api/v1/me").await.1;
     let name = me["viewer"]["display_name"].as_str().unwrap().to_owned();
     let person = me["viewer"]["id"].as_str().unwrap().to_owned();
+    // A transfer's payment purpose carries the code: the streamer finds its owner by it.
+    let by_code = owner
+        .get(&format!(
+            "/api/v1/admin/people?q=topup%20{}",
+            code.to_lowercase()
+        ))
+        .await
+        .1;
+    assert_eq!(by_code[0]["id"], person.as_str(), "{by_code}");
 
     // Nobody is live here: donations with the code still fill the wallet, any sum, and the code
     // stays out of the chat.

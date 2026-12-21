@@ -1506,6 +1506,8 @@ async fn search_people(
 ) -> ApiResult<Json<Value>> {
     require_permission(&app, &headers, Permission::ManageRoles).await?;
     let pattern = format!("%{}%", query.q.replace(['%', '_'], ""));
+    // A wallet code from a transfer's payment purpose finds its owner too (requirement В-470).
+    let code = syrnyk_core::wallet::find_code(&query.q).unwrap_or_default();
     let rows: Vec<Value> = app
         .db
         .run(move |db| {
@@ -1513,9 +1515,12 @@ async fn search_people(
                 "SELECT p.id, p.display_name, p.filter_exempt,
                         (SELECT json_group_array(role_id) FROM person_roles WHERE person_id = p.id),
                         (SELECT json_group_array(provider || ':' || handle) FROM identities WHERE person_id = p.id)
-                 FROM people p WHERE p.display_name LIKE ?1 ORDER BY p.created_at DESC LIMIT ?2",
+                 FROM people p
+                 WHERE p.display_name LIKE ?1
+                    OR p.id = (SELECT person_id FROM wallet_codes WHERE code = ?3)
+                 ORDER BY p.created_at DESC LIMIT ?2",
             )?;
-            let rows = statement.query_map(params![pattern, MAX_SEARCH_RESULTS], |row| {
+            let rows = statement.query_map(params![pattern, MAX_SEARCH_RESULTS, code], |row| {
                 let roles: String = row.get(3)?;
                 let identities: String = row.get(4)?;
                 Ok(json!({
