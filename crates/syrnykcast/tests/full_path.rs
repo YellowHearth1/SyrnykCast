@@ -6308,7 +6308,7 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_kept_clip_goes_away_for_its_author_or_a_moderator_only() {
+async fn kept_clips_keep_to_the_limits_and_go_away_for_their_author_or_a_moderator() {
     let h = harness().await;
     let owner = owner(&h).await;
     configure_provider(&owner, "github").await;
@@ -6357,6 +6357,48 @@ async fn a_kept_clip_goes_away_for_its_author_or_a_moderator_only() {
         .await
         .unwrap();
     assert_eq!(left, 0);
+
+    // Before a clip is kept: a disk below the owner's floor refuses it, and so does the daily
+    // limit of a viewer, both before the clip itself is looked for.
+    let keep = json!({"title": "Третій"});
+    let mut settings = owner.get("/api/v1/admin/recordings").await.1["settings"].clone();
+    settings["min_free_gb"] = json!(100_000);
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/recordings", settings.clone())
+            .await
+            .0,
+        200
+    );
+    let (status, full) = olena.post("/api/v1/clips/77/keep", keep.clone()).await;
+    assert_eq!(status, 400);
+    assert!(full.to_string().contains("замало вільного місця"), "{full}");
+    settings["min_free_gb"] = json!(1);
+    settings["clips_per_day"] = json!(2);
+    assert_eq!(owner.put("/api/v1/admin/recordings", settings).await.0, 200);
+    let author = olena_id.clone();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let now = i64::try_from(now).unwrap();
+    h.app
+        .db
+        .run(move |db| {
+            for title in ["Сьогодні 1", "Сьогодні 2"] {
+                db.execute(
+                    "INSERT INTO kept_clips (person_id, title, duration_ms, bytes, created_at)
+                     VALUES (?1, ?2, 5000, 1000, ?3)",
+                    (&author, title, now),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, limited) = olena.post("/api/v1/clips/77/keep", keep).await;
+    assert_eq!(status, 400);
+    assert!(limited.to_string().contains("на добу (2)"), "{limited}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
