@@ -155,6 +155,26 @@ async function lookFromAccount(session) {
 }
 
 /**
+ * A poll above the chat folds away with «Пізніше» into one line with its time left, stays folded
+ * after a reload of the page, and opens again from that line (В-635…В-637).
+ */
+async function foldedPoll(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const started = await inPage(session, 'fetch("/api/v1/votes/poll", { method: "POST", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ question: 'Яку гру далі?', options: ['Hitman', 'Stalker'], duration_seconds: 120, extra_vote_cost: 0 })]);
+  check(started === 200, `starting a poll in WebKit: ${started}`);
+  let errors = await visit(session, '/', '.votes .votes-card', 'poll-open');
+  await js('document.querySelector(".votes-later").click();');
+  await until('the folded poll', async () => js('return !!document.querySelector(".votes .votes-chip") && !document.querySelector(".votes .votes-card");'));
+  errors = errors.concat(await visit(session, '/', '.votes .votes-chip', 'poll-folded'));
+  const line = await js('return document.querySelector(".votes-chip").textContent;');
+  check(/\d:\d\d/.test(line), `the folded poll's time left: ${line}`);
+  await js('document.querySelector(".votes-chip").click();');
+  await until('the poll opened again', async () => js('return !!document.querySelector(".votes .votes-card");'));
+  await inPage(session, 'fetch("/api/v1/votes/poll/end", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => arguments[0](r.status));', []);
+  if (errors.length) throw new Error(`folded poll: ${errors.join('; ')}`);
+}
+
+/**
  * Tomatoes (В-581): the owner turns them on in the panel's own card; offline the button stays
  * hidden, and a throw that arrives is drawn on the player where it was aimed, with the name.
  */
@@ -323,6 +343,7 @@ async function main() {
     await favouriteEmoji(session);
     await channelGoals(session);
     await lookFromAccount(session);
+    await foldedPoll(session);
     await tomatoes(session);
     await phoneWindows(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

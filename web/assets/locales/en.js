@@ -930,6 +930,8 @@ export default {
   peopleMany: 'people',
   voteSignIn: 'Sign in to vote or bet points.',
   voteEnded: 'The poll is over.',
+  voteLater: 'Later',
+  voteShow: 'Open',
   voteEndedShort: 'over',
   voteFree: 'Press an answer: the first vote is free.',
   // {cost} is the price of one extra vote, with its word.

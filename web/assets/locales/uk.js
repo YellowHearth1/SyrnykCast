@@ -930,6 +930,8 @@ export default {
   peopleMany: 'людей',
   voteSignIn: 'Увійдіть, щоб голосувати чи ставити бали.',
   voteEnded: 'Голосування завершено.',
+  voteLater: 'Пізніше',
+  voteShow: 'Відкрити',
   voteEndedShort: 'завершено',
   voteFree: 'Натисніть на варіант: перший голос безплатний.',
   // {cost} is the price of one extra vote, with its word.

@@ -1011,6 +1011,11 @@ ul.support-list { padding-left: 0; list-style: none; }
 .chat-goal-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .chat-goal.reached .chat-goal-count { color: var(--text); }
 .votes { display: grid; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); max-height: 45%; overflow-y: auto; }
+.votes.is-folded { padding: 4px 8px; }
+.votes-chip { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 0 10px; border-radius: var(--radius); background: var(--raised); font-size: .85rem; font-weight: 400; }
+.votes-chip .icon { width: 16px; height: 16px; color: var(--accent); }
+.votes-chip-open { color: var(--accent); font-weight: 600; }
+.votes-later { justify-self: end; min-height: 28px; padding: 0 10px; font-size: .85rem; }
 .votes-card { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .votes-head { display: flex; align-items: center; gap: 6px; font-size: .85rem; }
 .votes-head .icon { width: 16px; height: 16px; color: var(--accent); }

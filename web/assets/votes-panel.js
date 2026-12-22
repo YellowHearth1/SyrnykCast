@@ -109,13 +109,46 @@ function predictionCard(chat, prediction, reload) {
     status);
 }
 
+/** Where the viewer folded the choices away («Пізніше», В-635…В-637): kept for this tab only. */
+const FOLDED_KEY = 'syrnyk-votes-folded';
+
+/** Names what runs now, so a new poll or prediction unfolds again by itself. */
+function runningKey(data) {
+  return [data?.poll ? `p:${data.poll.question}:${data.poll.ends_at}` : '', data?.prediction ? `b:${data.prediction.title}:${data.prediction.locks_at}` : ''].join('|');
+}
+
+/** The folded choices: one line with what runs and its time left; pressing it opens them again. */
+function foldedChip(data, unfold) {
+  const poll = data.poll && !data.poll.ended && Date.now() < data.poll.ends_at ? data.poll : null;
+  const prediction = data.prediction?.state === 'open' && Date.now() < data.prediction.locks_at ? data.prediction : null;
+  const title = data.poll ? t('pollTitle') : t('predictionTitle');
+  const endsAt = poll?.ends_at ?? prediction?.locks_at;
+  return el('button', { type: 'button', class: 'votes-chip', 'aria-expanded': 'false', onclick: unfold },
+    icon(data.poll ? 'forum-outline' : 'star-four-points-outline'), el('b', { text: title }),
+    endsAt ? timer(endsAt, () => {}) : el('span', { class: 'votes-timer', text: t('voteEndedShort') }),
+    el('span', { class: 'votes-chip-open', text: t('voteShow') }));
+}
+
 /** Draws the running poll and prediction into the chat's box, or hides it when there is none. */
 export async function showVotes(chat) {
   const box = chat.votesBox;
   if (!box) return;
   const data = await api('/api/v1/votes').catch(() => null);
   const reload = () => showVotes(chat);
+  const key = runningKey(data);
+  const remember = (value) => { try { if (value) sessionStorage.setItem(FOLDED_KEY, value); else sessionStorage.removeItem(FOLDED_KEY); } catch { /* storage off */ } };
+  let folded = '';
+  try { folded = sessionStorage.getItem(FOLDED_KEY) || ''; } catch { folded = ''; }
   const cards = [data?.poll ? pollCard(chat, data.poll, reload) : null, data?.prediction ? predictionCard(chat, data.prediction, reload) : null].filter(Boolean);
-  box.replaceChildren(...cards);
   box.hidden = !cards.length;
+  if (!cards.length) { box.replaceChildren(); return; }
+  if (folded === key) {
+    box.replaceChildren(foldedChip(data, () => { remember(''); reload(); }));
+    box.classList.add('is-folded');
+    return;
+  }
+  box.classList.remove('is-folded');
+  // «Пізніше» folds every card into one line, so the chat keeps its room for the conversation.
+  const later = el('button', { type: 'button', class: 'votes-later', 'aria-expanded': 'true', text: t('voteLater'), onclick: () => { remember(key); reload(); } });
+  box.replaceChildren(...cards, later);
 }
