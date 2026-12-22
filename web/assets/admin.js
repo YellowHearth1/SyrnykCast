@@ -924,7 +924,7 @@ async function upload(path, file, mode, force = false) {
 
 const fileInput = () => el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
 function modeSelect() {
-  return el('select', {}, el('option', { value: 'auto', text: 'Стиснути автоматично (FFmpeg)' }), el('option', { value: 'manual', text: 'Мій файл уже оптимізовано' }));
+  return el('select', { 'aria-label': 'Стиснення файлу' }, el('option', { value: 'auto', text: 'Стиснути автоматично (FFmpeg)' }), el('option', { value: 'manual', text: 'Мій файл уже оптимізовано' }));
 }
 
 function imageCard(title, kind, hint, current) {
@@ -2014,7 +2014,7 @@ async function personTools(person, tiers, currency, target) {
 
 /** Search by name, then the person's tools. */
 function peopleTools(tiers, currency) {
-  const search = input('', { type: 'search', placeholder: 'Ім\'я глядача чи код SC-…' });
+  const search = input('', { type: 'search', placeholder: 'Ім\'я глядача чи код SC-…', 'aria-label': 'Пошук глядача' });
   const found = el('div', { class: 'stack-tight' });
   const chosen = el('div', {});
   const open = (person) => { found.replaceChildren(); personTools(person, tiers, currency, chosen).catch((error) => flash(error.message, true)); };
@@ -2304,7 +2304,7 @@ function holdersBox(item) {
     list.replaceChildren(...(holders.length ? holders.map((holder) => el('div', { class: 'list-row' }, el('span', { class: 'grow', text: `${holder.display_name} · ${formatTime(holder.earned_at)}` }),
       el('button', { type: 'button', text: 'Забрати', onclick: async () => { await run(() => api(`/api/v1/admin/achievements/${encodeURIComponent(item.id)}/revoke`, { method: 'POST', body: { person_id: holder.id } })); load(); } }))) : [el('p', { class: 'note', text: 'Ще ні в кого.' })]));
   };
-  const search = input('', { type: 'search', placeholder: 'Ім\'я людини' });
+  const search = input('', { type: 'search', placeholder: 'Ім\'я людини', 'aria-label': 'Пошук людини' });
   const found = el('div', {});
   search.addEventListener('input', () => {
     clearTimeout(search.timer);
@@ -2342,7 +2342,7 @@ async function achievementsPanel() {
 async function peoplePanel() {
   const roles = await api('/api/v1/admin/roles');
   const results = el('div', {});
-  const search = input('', { type: 'search', placeholder: 'Ім\'я' });
+  const search = input('', { type: 'search', placeholder: 'Ім\'я', 'aria-label': 'Пошук людини' });
   const load = async () => {
     const people = await api(`/api/v1/admin/people?q=${encodeURIComponent(search.value)}`);
     results.replaceChildren(...people.map((person) => {

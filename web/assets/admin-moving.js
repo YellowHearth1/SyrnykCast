@@ -100,7 +100,7 @@ export async function movingPanel() {
   const state = await api('/api/v1/admin/move');
   const status = el('p', { class: 'note', role: 'status' });
   const aiBox = el('div');
-  const file = el('input', { type: 'file', accept: '.tar,application/x-tar' });
+  const file = el('input', { type: 'file', accept: '.tar,application/x-tar', 'aria-label': 'Архів переїзду' });
   const send = el('button', { type: 'button', class: 'primary', text: 'Завантажити й перевірити', onclick: async () => {
     if (!file.files[0]) { flash('Виберіть файл архіву.', true); return; }
     if (!confirm('Після наступного запуску сервера дані цього сайту заміняться даними з архіву. Поточні дані не зникнуть: вони перейдуть у теку before-import-… поруч. Продовжити?')) return;

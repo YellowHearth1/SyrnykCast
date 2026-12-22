@@ -109,7 +109,7 @@ export function admissionPanel(settings, save) {
     return { radio, node: el('label', { class: 'check' }, radio, el('span', {}, el('b', { text: title }), el('br'), el('small', { text: hint }))) };
   });
   const mode = () => radios.find((item) => item.radio.checked)?.radio.value || 'rules';
-  const rules = el('textarea', { value: settings.chat_rules || '', maxLength: 4000, rows: 7, placeholder: RULES_EXAMPLE });
+  const rules = el('textarea', { value: settings.chat_rules || '', maxLength: 4000, rows: 7, placeholder: RULES_EXAMPLE, 'aria-label': 'Правила чату' });
   rules.style.fontFamily = 'inherit';
   const form = questionList(admission.form || [], formQuestion, FORM_EXAMPLE, 'Вставити приклад анкети');
   const quiz = questionList(admission.quiz || [], quizQuestion, QUIZ_EXAMPLE, 'Вставити приклад тесту');
