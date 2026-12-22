@@ -188,6 +188,10 @@ async function panelMarks(session) {
  */
 async function foldedPoll(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  // With nothing running, the page does not load the cards' code at all (В-706).
+  await visit(session, '/', '#share', 'no-poll');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  check(!(await js('return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith("/assets/votes-panel.js"));')), 'the poll code loads with no poll running');
   const started = await inPage(session, 'fetch("/api/v1/votes/poll", { method: "POST", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ question: 'Яку гру далі?', options: ['Hitman', 'Stalker'], duration_seconds: 120, extra_vote_cost: 0 })]);
   check(started === 200, `starting a poll in WebKit: ${started}`);
   let errors = await visit(session, '/', '.votes .votes-card', 'poll-open');
