@@ -21,6 +21,8 @@ const miniBrowser = process.env.MINIBROWSER || '/usr/lib/x86_64-linux-gnu/webkit
 const SIZES = { phone: [390, 844], computer: [1280, 900] };
 /** Other public pages, checked at the phone's width only. */
 const PAGES = ['/help', '/privacy', '/recordings', '/clips', '/qr', '/emotes', '/check'];
+/** Sections of the owner's panel checked on the phone, signed in; the panel is in Ukrainian. */
+const PANEL = ['#home', '#stream', '#subscriptions', '#monobank', '#privatbank', '#fluxer', '#emotes', '#people', '#site'];
 /** Pages for the streamer that are written in Ukrainian only, so their language is not checked. */
 const UKRAINIAN_ONLY = new Set(['/help', '/qr', '/check']);
 
@@ -119,6 +121,49 @@ async function language(code, driverPort) {
       }
       if (seen.lang && seen.lang !== code && !UKRAINIAN_ONLY.has(path)) problems.push(`${code} ${path}: the page is in «${seen.lang}»`);
       if (seen.errors.length) problems.push(`${code} ${path}: ${seen.errors.join('; ')}`);
+    }
+    // The owner's panel on the phone, once: it is the same in both languages.
+    if (code === 'uk') {
+      const signedIn = await wd(driver, 'POST', `/session/${sessionId}/execute/async`, {
+        script: 'fetch("/api/v1/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: arguments[0] }) }).then((r) => arguments[1](r.status));',
+        args: [password],
+      });
+      check(signedIn === 200, `the owner's sign-in: ${signedIn}`);
+      for (const hash of PANEL) {
+        await wd(driver, 'POST', `/session/${sessionId}/url`, { url: `${base}/admin${hash}` });
+        await run(WATCH);
+        await until(`the panel ${hash}`, async () => run('return !!document.querySelector(".card");'));
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        // What counts is whether the page itself moves sideways: a row that scrolls in its own box is fine.
+        const seen = await run(`scrollTo(10000, scrollY); const moved = scrollX; scrollTo(0, scrollY);
+          return { wide: moved, errors: window.__errors || [] };`);
+        if (seen.wide > 1) {
+          // Which top part of the page makes it wide: hide each in turn and measure again.
+          const parts = await run(`const found = [];
+            const wide = () => { scrollTo(10000, scrollY); const x = scrollX; scrollTo(0, scrollY); return x; };
+            const walk = (box, depth) => {
+              for (const child of box.children) {
+                const before = child.style.display;
+                child.style.display = 'none';
+                const narrow = wide() <= 1;
+                child.style.display = before;
+                if (narrow) {
+                  found.push(child.tagName.toLowerCase() + (typeof child.className === 'string' && child.className ? '.' + child.className.trim().split(/\\s+/).join('.') : '') + ' «' + (child.textContent || '').trim().slice(0, 30) + '»');
+                  if (depth < 8) walk(child, depth + 1);
+                  return;
+                }
+              }
+            };
+            walk(document.body, 0);
+            return found.join(' > ');`);
+          problems.push(`/admin${hash}: the part that makes it wide: ${parts}`);
+          await run('scrollTo(10000, scrollY);');
+          const shot = await wd(driver, 'GET', `/session/${sessionId}/screenshot`);
+          writeFileSync(join(results, `webkit-phone-admin-${hash.slice(1)}.png`), Buffer.from(shot, 'base64'));
+          problems.push(`/admin${hash}: ${seen.wide}px wider than the window`);
+        }
+        if (seen.errors.length) problems.push(`/admin${hash}: ${seen.errors.join('; ')}`);
+      }
     }
   } finally {
     await wd(driver, 'DELETE', `/session/${sessionId}`).catch(() => {});

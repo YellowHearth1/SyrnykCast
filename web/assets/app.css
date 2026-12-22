@@ -579,6 +579,9 @@ h3 { font-size: 1.07rem; font-weight: 700; }
 .tabs button[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 .card { margin-bottom: 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); }
 label.field { display: grid; gap: 4px; font-weight: 600; }
+/* WebKit counts the text of a long choice as overflow of the page even when the list itself fits,
+   so the page scrolled sideways on a phone; containing the list's painting keeps it inside. */
+select { contain: paint; }
 label.field small { color: var(--muted); font-weight: 400; }
 label.check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 label.check input { flex: none; width: 18px; min-height: 18px; }
