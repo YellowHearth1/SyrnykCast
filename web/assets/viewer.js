@@ -363,6 +363,21 @@ async function setupSubscribe(viewer) {
   await refresh();
 }
 
+/**
+ * The poll and the prediction over the video too (В-635…В-637), seen only when the chat is not:
+ * the chat hidden on a computer, or the video on the whole screen. The same cards as above the
+ * chat, so a vote or a bet works the same in both places, and «Пізніше» folds both.
+ */
+function watchVotesOverVideo(viewer, chat) {
+  const box = el('div', { class: 'votes player-votes', hidden: true });
+  $('#player').append(box);
+  const overVideo = { votesBox: box, viewer, loadPoints: () => chat.loadPoints?.() };
+  const draw = () => import('./votes-panel.js').then((module) => module.showVotes(overVideo)).catch(() => {});
+  document.addEventListener('syrnyk-votes-folded', () => { draw(); chat.loadVotes?.(); });
+  chat.onVotesChanged = draw;
+  draw();
+}
+
 /** «Замовити відео»: YouTube video and music requests, when the streamer opened them. */
 async function setupRequests(viewer) {
   const open = await api('/api/v1/requests').catch(() => null);
@@ -801,6 +816,7 @@ async function main() {
   const chat = new Chat({ root, viewer: me.viewer, onStatus: showStatus, rules: me.chat_rules, admission: me.chat_admission,
     onEvent: (event) => { if (event.t === 'tomato' || event.t === 'tomatoes_changed' || event.t === 'status') tomatoes.then((handler) => handler?.handle(event)); } });
   await chat.start();
+  watchVotesOverVideo(me.viewer, chat);
   offerSharedDesign();
   window.addEventListener('hashchange', offerSharedDesign);
   // A link to a shared pack (`/?pack=<id>`, В-463) opens the pack with «Додати собі».

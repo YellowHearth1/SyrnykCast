@@ -170,6 +170,17 @@ async function foldedPoll(session) {
   check(/\d:\d\d/.test(line), `the folded poll's time left: ${line}`);
   await js('document.querySelector(".votes-chip").click();');
   await until('the poll opened again', async () => js('return !!document.querySelector(".votes .votes-card");'));
+  // With the chat hidden, the same poll shows over the video, and folding it there folds both.
+  const overVideo = 'const box = document.querySelector("#player .player-votes"); return !!box && getComputedStyle(box).display !== "none" && !!box.querySelector(".votes-card");';
+  check(!(await js(overVideo)), 'the poll over the video while the chat is in sight');
+  await js('document.getElementById("chat-collapse").click();');
+  await until('the poll over the video', async () => js(overVideo));
+  writeFileSync(join(results, 'webkit-poll-over-video.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.querySelector("#player .votes-later").click();');
+  await until('both polls folded', async () => js('return !!document.querySelector("#player .votes-chip") && !!document.querySelector(".chat .votes .votes-chip");'));
+  await js('document.querySelector("#player .votes-chip").click();');
+  await until('both polls open', async () => js('return !!document.querySelector("#player .votes-card") && !!document.querySelector(".chat .votes .votes-card");'));
+  await js('document.getElementById("chat-expand").click();');
   await inPage(session, 'fetch("/api/v1/votes/poll/end", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => arguments[0](r.status));', []);
   if (errors.length) throw new Error(`folded poll: ${errors.join('; ')}`);
 }

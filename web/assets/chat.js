@@ -670,7 +670,7 @@ export class Chat {
       this.showQueue(event.open);
       import('./filter-queue.js').then((module) => module.refreshFilterQueue()).catch(() => {});
     }
-    else if (event.t === 'votes_changed') this.loadVotes();
+    else if (event.t === 'votes_changed') { this.loadVotes(); this.onVotesChanged?.(); }
     else if (event.t === 'free_site_changed') {
       // The owner made the site free or paid again (В-588): open pages follow without a reload.
       document.dispatchEvent(new CustomEvent('free-site-changed', { detail: { free: event.free_site } }));

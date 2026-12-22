@@ -143,12 +143,12 @@ export async function showVotes(chat) {
   box.hidden = !cards.length;
   if (!cards.length) { box.replaceChildren(); return; }
   if (folded === key) {
-    box.replaceChildren(foldedChip(data, () => { remember(''); reload(); }));
+    box.replaceChildren(foldedChip(data, () => { remember(''); reload(); document.dispatchEvent(new Event('syrnyk-votes-folded')); }));
     box.classList.add('is-folded');
     return;
   }
   box.classList.remove('is-folded');
   // «Пізніше» folds every card into one line, so the chat keeps its room for the conversation.
-  const later = el('button', { type: 'button', class: 'votes-later', 'aria-expanded': 'true', text: t('voteLater'), onclick: () => { remember(key); reload(); } });
+  const later = el('button', { type: 'button', class: 'votes-later', 'aria-expanded': 'true', text: t('voteLater'), onclick: () => { remember(key); reload(); document.dispatchEvent(new Event('syrnyk-votes-folded')); } });
   box.replaceChildren(...cards, later);
 }

@@ -497,6 +497,7 @@ body.keyboard-open .channel-row, body.keyboard-open .game-strip, body.keyboard-o
   .theatre-button { display: inline-flex; }
   html.chat-collapsed .side { display: none; }
   html.chat-collapsed .chat-expand { display: grid; }
+  html.chat-collapsed .player-votes:not([hidden]) { display: grid; }
   /* Theatre mode: only the video, the game strip and the chat stay, as on Twitch. */
   html.theatre .topbar, html.theatre .channel-row, html.theatre .desktop-about, html.theatre .viewer > .custom-slot, html.theatre .watch > .custom-slot { display: none !important; }
   html.theatre .watch { overflow: hidden; background: #000; }
@@ -1012,6 +1013,9 @@ ul.support-list { padding-left: 0; list-style: none; }
 .chat-goal.reached .chat-goal-count { color: var(--text); }
 .votes { display: grid; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); max-height: 45%; overflow-y: auto; }
 .votes.is-folded { padding: 4px 8px; }
+/* Over the video only when the chat is out of sight: hidden on a computer, or the video on the whole screen. */
+.player-votes { display: none; position: absolute; z-index: 5; left: 12px; bottom: 56px; width: min(360px, calc(100% - 24px)); max-height: calc(100% - 80px); border: 0; padding: 0; background: none; }
+.player:fullscreen .player-votes:not([hidden]) { display: grid; }
 .votes-chip { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 0 10px; border-radius: var(--radius); background: var(--raised); font-size: .85rem; font-weight: 400; }
 .votes-chip .icon { width: 16px; height: 16px; color: var(--accent); }
 .votes-chip-open { color: var(--accent); font-weight: 600; }
