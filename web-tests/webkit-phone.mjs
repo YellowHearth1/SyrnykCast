@@ -20,7 +20,7 @@ const password = 'довгий пароль для перевірки';
 const miniBrowser = process.env.MINIBROWSER || '/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser';
 const SIZES = { phone: [390, 844], computer: [1280, 900] };
 /** Other public pages, checked at the phone's width only. */
-const PAGES = ['/help', '/privacy', '/recordings', '/clips', '/qr', '/emotes', '/check'];
+const PAGES = ['/help', '/privacy', '/recordings', '/clips', '/qr', '/qr?for=envelope', '/emotes', '/check'];
 /** Every section of the owner's panel, checked on the phone, signed in; the panel is in Ukrainian. */
 const PANEL = [
   '#home', '#stats', '#alerts', '#chat_overlay', '#commands', '#friends', '#timers', '#auto_replies',
@@ -30,7 +30,7 @@ const PANEL = [
   '#achievements', '#webhooks', '#messaging', '#network',
 ];
 /** Pages for the streamer that are written in Ukrainian only, so their language is not checked. */
-const UKRAINIAN_ONLY = new Set(['/help', '/qr', '/check']);
+const UKRAINIAN_ONLY = new Set(['/help', '/check']);
 
 mkdirSync(results, { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-phone-'));
