@@ -287,6 +287,33 @@ async function foldedPoll(session) {
  * hidden, and a throw that arrives is drawn on the player where it was aimed, with the name.
  */
 /**
+ * «Ban sticker» in a message's menu (В-771): the owner sends a sticker of the channel to the chat,
+ * bans it from the message's menu, and the message shows «Sticker banned» in place of the picture.
+ */
+async function stickerBan(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const ready = await inPage(session, `const canvas = document.createElement('canvas'); canvas.width = 112; canvas.height = 112;
+    const paint = canvas.getContext('2d'); paint.fillStyle = '#3a7'; paint.fillRect(0, 0, 112, 112);
+    const done = arguments[0];
+    canvas.toBlob(async (blob) => {
+      const uploaded = await fetch('/api/v1/admin/stickers/kotyk?mode=manual', { method: 'POST', body: blob });
+      const saved = await fetch('/api/v1/admin/stickers', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true, price: 0 }) });
+      done([uploaded.status, saved.status]);
+    }, 'image/png');`, []);
+  check(ready[0] === 200 && ready[1] === 200, `a sticker for the chat: ${JSON.stringify(ready)}`);
+  const errors = await visit(session, '/', '.composer', 'sticker-ban');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  const sent = await inPage(session, 'fetch("/api/v1/me/stickers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "kotyk" }) }).then((r) => arguments[0](r.status));', []);
+  check(sent === 200, `sending the sticker: ${sent}`);
+  await until('the sticker in the chat', async () => js('return !!document.querySelector(".messages .msg img.sticker");'));
+  await js(`window.prompt = () => 'перевірка';
+    document.querySelector('.messages .msg img.sticker').closest('.msg').click();
+    [...document.querySelectorAll('.msg-actions button')].find((button) => button.textContent === 'Ban sticker').click();`);
+  await until('the banned sticker', async () => js('return !!document.querySelector(".messages .msg .sticker-banned") && !document.querySelector(".messages .msg img.sticker");'));
+  if (errors.length) throw new Error(`sticker ban: ${errors.join('; ')}`);
+}
+
+/**
  * «Донати й збори» (В-625): one list of every way to give. With the envelope added earlier and
  * nothing else connected, it counts one, and its button opens that source's own section.
  */
@@ -479,6 +506,7 @@ async function main() {
     await tomatoes(session);
     await phoneWindows(session);
     await donationSources(session);
+    await stickerBan(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
