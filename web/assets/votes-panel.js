@@ -139,7 +139,9 @@ export async function showVotes(chat) {
   const remember = (value) => { try { if (value) sessionStorage.setItem(FOLDED_KEY, value); else sessionStorage.removeItem(FOLDED_KEY); } catch { /* storage off */ } };
   let folded = '';
   try { folded = sessionStorage.getItem(FOLDED_KEY) || ''; } catch { folded = ''; }
-  const cards = [data?.poll ? pollCard(chat, data.poll, reload) : null, data?.prediction ? predictionCard(chat, data.prediction, reload) : null].filter(Boolean);
+  // The streamer chooses where the choice shows (В-636): above the chat, over the video, or both.
+  const shown = chat.votesOverVideo ? data?.place?.over_video !== false : data?.place?.above_chat !== false;
+  const cards = shown ? [data?.poll ? pollCard(chat, data.poll, reload) : null, data?.prediction ? predictionCard(chat, data.prediction, reload) : null].filter(Boolean) : [];
   box.hidden = !cards.length;
   if (!cards.length) { box.replaceChildren(); return; }
   if (folded === key) {

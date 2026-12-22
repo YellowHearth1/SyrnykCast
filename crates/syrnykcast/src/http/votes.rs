@@ -28,6 +28,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/votes/prediction/lock", post(lock))
         .route("/api/v1/votes/prediction/resolve", post(resolve))
         .route("/api/v1/votes/prediction/cancel", post(cancel))
+        .route("/api/v1/admin/votes-place", get(place).put(save_place))
 }
 
 impl From<VoteError> for ApiError {
@@ -43,7 +44,26 @@ impl From<VoteError> for ApiError {
 async fn current(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let viewer = current_viewer(&app, &headers).await?;
     let (poll, prediction) = votes::current(&app, viewer.map(|viewer| viewer.id)).await?;
-    Ok(Json(json!({ "poll": poll, "prediction": prediction })))
+    let place = votes::place(&app).await?;
+    Ok(Json(
+        json!({ "poll": poll, "prediction": prediction, "place": place }),
+    ))
+}
+
+async fn place(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<votes::Place>> {
+    require_permission(&app, &headers, MANAGE).await?;
+    Ok(Json(votes::place(&app).await?))
+}
+
+/// Where pages show the running poll and prediction (В-636).
+async fn save_place(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(place): Json<votes::Place>,
+) -> ApiResult<Json<votes::Place>> {
+    let actor = require_permission(&app, &headers, MANAGE).await?;
+    votes::save_place(&app, &actor.display_name, place).await?;
+    Ok(Json(place))
 }
 
 async fn start_poll(

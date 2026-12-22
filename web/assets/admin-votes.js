@@ -1,9 +1,21 @@
 // «Голосування й ставки» in the creator's panel (В-473 and В-474): start a poll
 // or a prediction, watch it fill, end it, lock bets, pick the winner or cancel.
 import { api, el } from './common.js';
-import { card, copyRow, field, input, run } from './admin-ui.js';
+import { card, check, copyRow, field, input, run } from './admin-ui.js';
 
 const DURATIONS = [[30, '30 секунд'], [60, '1 хвилина'], [120, '2 хвилини'], [300, '5 хвилин'], [600, '10 хвилин'], [1800, '30 хвилин']];
+
+/** Where the viewer's page shows the running choice (В-636); the bar for OBS has its own card. */
+function placeCard() {
+  const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
+  api('/api/v1/admin/votes-place').then((place) => {
+    const aboveChat = check('Над чатом на сайті й у студії', place.above_chat);
+    const overVideo = check('Поверх відео, коли чат приховано чи відео на весь екран', place.over_video);
+    box.replaceChildren(aboveChat, overVideo,
+      el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api('/api/v1/admin/votes-place', { method: 'PUT', body: { above_chat: aboveChat.box.checked, over_video: overVideo.box.checked } })) }));
+  }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
+  return card('Де видно на сайті', box);
+}
 
 /** Two to five answer fields with «Додати варіант». */
 function choicesEditor(placeholders) {
@@ -86,6 +98,7 @@ export async function votesPanel() {
       el('p', { text: 'Глядачі бачать голосування й ставки над чатом на сайті й натискають на варіант. Бот оголошує початок і результат у чаті, тож про них дізнаються й на Twitch та YouTube, хоча голосують лише на сайті.' }),
       el('p', { class: 'note', text: 'Ставки: глядачі ставлять бали каналу на один із варіантів. Коли ви оберете результат, переможці отримають свої бали назад і порівну поділять бали тих, хто програв; частка кожного округлюється вгору до цілого бала. Якщо ніхто не вгадав або ви скасуєте ставки, бали повернуться всім.' })),
     current,
+    placeCard(),
     card('На екрані етеру',
       el('p', { class: 'note', text: 'Щоб глядачі на Twitch і YouTube теж бачили голосування й ставки, додайте адресу в OBS як «Браузер» (Browser Source). Поки нічого не триває, сторінка порожня й прозора; під питанням написано, на якому сайті голосувати, і скільки часу лишилося.' }),
       copyRow('Адреса для OBS', `${location.origin}/votes-overlay`).node),

@@ -6308,6 +6308,39 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_streamer_chooses_where_pages_show_the_running_choice() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    // Both places until the streamer chooses (В-636).
+    assert_eq!(
+        olena.get("/api/v1/votes").await.1["place"],
+        json!({"above_chat": true, "over_video": true})
+    );
+    let only_video = json!({"above_chat": false, "over_video": true});
+    assert_eq!(
+        olena
+            .put("/api/v1/admin/votes-place", only_video.clone())
+            .await
+            .0,
+        403
+    );
+    let mut socket = olena.socket().await;
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/votes-place", only_video.clone())
+            .await
+            .0,
+        200
+    );
+    expect(&mut socket, |frame| frame["t"] == "votes_changed").await;
+    assert_eq!(olena.get("/api/v1/votes").await.1["place"], only_video);
+    assert_eq!(owner.get("/api/v1/admin/votes-place").await.1, only_video);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_tomato_costs_the_set_price_lands_where_aimed_and_waits_for_the_pause() {
     let h = harness().await;
     let owner = owner(&h).await;

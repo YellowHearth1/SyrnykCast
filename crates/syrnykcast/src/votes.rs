@@ -967,3 +967,43 @@ pub async fn current(
     }
     Ok((poll, prediction))
 }
+
+/// Settings key of where pages show the running poll and prediction (В-636).
+const PLACE_KEY: &str = "votes_place";
+
+/// Where the viewer's page shows the running poll and prediction (В-636). The bar for OBS is a
+/// separate address the streamer adds or not, so it is not here.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct Place {
+    /// Above the chat, on the site and in the studio.
+    pub above_chat: bool,
+    /// Over the video, while the chat is out of sight (hidden, or the video on the whole screen).
+    pub over_video: bool,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            above_chat: true,
+            over_video: true,
+        }
+    }
+}
+
+/// Where pages show the choice; both places until the streamer chooses.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn place(app: &App) -> Result<Place, AppError> {
+    Ok(app.load_setting(PLACE_KEY).await?.unwrap_or_default())
+}
+
+/// Saves where pages show the choice and tells open pages to draw it again.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn save_place(app: &App, actor: &str, place: Place) -> Result<(), AppError> {
+    app.save_setting(PLACE_KEY, &place).await?;
+    app.publish(ServerEvent::VotesChanged);
+    app.audit(actor, "votes_place_saved", "", "").await
+}

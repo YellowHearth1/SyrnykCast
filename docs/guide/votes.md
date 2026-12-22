@@ -34,6 +34,12 @@ of those who lost, regardless of how much they bet themselves. The share is roun
 was lost and there are five winners, each gets 1 point on top. If nobody guessed right, or you pressed **«Скасувати й
 повернути бали»** (Cancel and return the points), everyone gets their points back.
 
+## Where they show on the site
+
+Polls and bets stand above the chat. A viewer can fold them with «Later» into one line with the time left. When the
+chat is hidden or the video is on the whole screen, the same cards show over the video. In the «Де видно на сайті»
+(Where they show on the site) card you can keep only one of the two places.
+
 ## On the stream screen
 
 To let viewers on Twitch and YouTube see the poll and the bets, add `/votes-overlay` to OBS as a browser source (the

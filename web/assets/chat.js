@@ -734,7 +734,7 @@ export class Chat {
   loadVotes() {
     if (!this.votesBox) return;
     api('/api/v1/votes').then((data) => {
-      if (!data?.poll && !data?.prediction) { this.votesBox.replaceChildren(); this.votesBox.hidden = true; return; }
+      if ((!data?.poll && !data?.prediction) || data.place?.above_chat === false) { this.votesBox.replaceChildren(); this.votesBox.hidden = true; return; }
       import('./votes-panel.js').then((module) => module.showVotes(this)).catch(() => {});
     }).catch(() => {});
   }

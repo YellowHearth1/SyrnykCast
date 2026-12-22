@@ -213,6 +213,15 @@ async function foldedPoll(session) {
   await js('document.querySelector("#player .votes-chip").click();');
   await until('both polls open', async () => js('return !!document.querySelector("#player .votes-card") && !!document.querySelector(".chat .votes .votes-card");'));
   await js('document.getElementById("chat-expand").click();');
+  // The streamer keeps the choice off the chat (В-636): the box above the chat empties, and the
+  // card over the video still shows once the chat is hidden.
+  const saved = await inPage(session, 'fetch("/api/v1/admin/votes-place", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ above_chat: false, over_video: true })]);
+  check(saved === 200, `saving where the choice shows: ${saved}`);
+  await until('no poll above the chat', async () => js('const box = document.querySelector(".chat .votes"); return box.hidden && !box.querySelector(".votes-card");'));
+  await js('document.getElementById("chat-collapse").click();');
+  await until('the poll over the video only', async () => js(overVideo));
+  await js('document.getElementById("chat-expand").click();');
+  await inPage(session, 'fetch("/api/v1/admin/votes-place", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ above_chat: true, over_video: true })]);
   await inPage(session, 'fetch("/api/v1/votes/poll/end", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => arguments[0](r.status));', []);
   if (errors.length) throw new Error(`folded poll: ${errors.join('; ')}`);
 }
