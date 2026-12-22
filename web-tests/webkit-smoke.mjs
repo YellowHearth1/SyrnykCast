@@ -269,6 +269,16 @@ async function foldedPoll(session) {
   await js('document.querySelector("#player .votes-chip").click();');
   await until('both polls open', async () => js('return !!document.querySelector("#player .votes-card") && !!document.querySelector(".chat .votes .votes-card");'));
   await js('document.getElementById("chat-expand").click();');
+  // In full screen the chat is out of sight, so the card shows over the video too (В-637). The
+  // click comes through WebDriver, which counts as the viewer's own press.
+  check(!(await js(overVideo)), 'the poll over the video once the chat is back');
+  const button = await wd('POST', `/session/${session}/element`, { using: 'css selector', value: '#fullscreen' });
+  await wd('POST', `/session/${session}/element/${Object.values(button)[0]}/click`, {});
+  await until('the poll over the video in full screen', async () => js(`return document.fullscreenElement?.id === 'player' && (() => { ${overVideo} })();`));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  writeFileSync(join(results, 'webkit-poll-fullscreen.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.exitFullscreen();');
+  await until('full screen closed', async () => js('return !document.fullscreenElement;'));
   // The streamer keeps the choice off the chat (В-636): the box above the chat empties, and the
   // card over the video still shows once the chat is hidden.
   const saved = await inPage(session, 'fetch("/api/v1/admin/votes-place", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ above_chat: false, over_video: true })]);
