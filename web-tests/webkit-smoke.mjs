@@ -156,8 +156,9 @@ async function lookFromAccount(session) {
 
 /**
  * The viewer's windows on a narrow screen: the account, the look and the emoji menu must fit the
- * window and leave the page without sideways scrolling. «Subscribe» needs Donatello or a monobank
- * jar to open, which this test has not.
+ * window and leave the page without sideways scrolling. «Subscribe» opens only with Donatello, a
+ * monobank jar or a ПриватБанк account, which this test has not, so the page's own module opens it
+ * with the server's offer and a made-up Donatello page: only the layout is checked here.
  */
 async function phoneWindows(session) {
   await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
@@ -166,11 +167,20 @@ async function phoneWindows(session) {
     ['account', 'button.account-button', 'dialog[open]'],
     ['look', '#look-slot button', 'dialog#look[open]'],
     ['emoji', '.emote-toggle', '.emote-menu'],
+    ['subscribe', null, 'dialog#subscribe-dialog[open]'],
   ];
+  const openSubscribe = `const done = arguments[0];
+    Promise.all([fetch('/api/v1/subscriptions').then((r) => r.json()), fetch('/api/v1/me/subscription').then((r) => r.json()), import('/assets/subscribe-dialog.js')])
+      .then(([offer, mine, module]) => { module.openSubscribe({ ...offer, enabled: true, donatello_url: 'https://donatello.to/example' }, mine); done(true); })
+      .catch((error) => done(String(error)));`;
   try {
     for (const [label, opener, shown] of windows) {
-      const errors = await visit(session, '/', opener, `phone-${label}`);
-      await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector(arguments[0]).click();', args: [opener] });
+      const errors = await visit(session, '/', opener || 'button.account-button', `phone-${label}`);
+      if (opener) await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector(arguments[0]).click();', args: [opener] });
+      else {
+        const opened = await wd('POST', `/session/${session}/execute/async`, { script: openSubscribe, args: [] });
+        if (opened !== true) problems.push(`${label}: ${opened}`);
+      }
       await until(`the ${label} window`, async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(arguments[0]);', args: [shown] }));
       await new Promise((resolve) => setTimeout(resolve, 600));
       const seen = await wd('POST', `/session/${session}/execute/sync`, {
