@@ -1,6 +1,12 @@
 // Tests the site from a visitor's point of view; only an outside network proves the ports are open.
 import { el, $ } from './common.js';
 import { watchTerms } from './glossary.js';
+import { t } from './i18n.js';
+
+document.title = document.title.replace(/^[^·]+/, `${t('checkTitle')} `);
+$('h1').textContent = t('checkTitle');
+$('main > p.note').textContent = t('checkIntro');
+$('#again').textContent = t('checkAgain');
 
 // Technical words get explanations for newcomers (В-495, В-496).
 watchTerms();
@@ -9,7 +15,7 @@ const WAIT_MS = 8000;
 
 function row(title, ok, detail) {
   $('#results').append(el('div', { class: 'list-row' }, el('b', { class: 'grow', text: title }),
-    el('span', { class: `pill ${ok ? 'ok' : 'bad'}`, text: ok ? 'працює' : 'не працює' }), el('p', { class: 'note', text: detail })));
+    el('span', { class: `pill ${ok ? 'ok' : 'bad'}`, text: t(ok ? 'checkWorks' : 'checkFails') }), el('p', { class: 'note', text: detail })));
 }
 
 function checkSocket() {
@@ -44,17 +50,17 @@ async function checkVideoPort() {
 }
 
 async function run() {
-  $('#results').replaceChildren(el('p', { class: 'note', text: 'Перевіряю…' }));
+  $('#results').replaceChildren(el('p', { class: 'note', text: t('checkRunning') }));
   const https = location.protocol === 'https:';
   const socket = await checkSocket();
   const video = await checkVideoPort();
   $('#results').replaceChildren();
-  row('HTTPS', https, https ? 'Сертифікат отримано, сторінка захищена.' : 'Сторінка відкрита без HTTPS.');
-  row('Чат', socket, socket ? 'З\'єднання чату працює.' : 'Перевірте налаштування Caddy.');
+  row('HTTPS', https, t(https ? 'checkHttpsOk' : 'checkHttpsNo'));
+  row(t('checkChat'), socket, t(socket ? 'checkChatOk' : 'checkChatNo'));
   if (video === null) {
-    row('Порт відео', false, 'Цей браузер не вміє WebRTC, тож порт відео тут не перевірити. Відкрийте сторінку у Firefox, Chrome чи Safari.');
+    row(t('checkVideo'), false, t('checkVideoNoWebrtc'));
   } else {
-    row('Порт відео', video, video ? 'UDP-порт доступний ззовні.' : 'Відкрийте UDP-порт у брандмауері та на роутері, потім запустіть майстер ще раз.');
+    row(t('checkVideo'), video, t(video ? 'checkVideoOk' : 'checkVideoNo'));
   }
 }
 

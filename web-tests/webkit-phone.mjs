@@ -30,7 +30,7 @@ const PANEL = [
   '#achievements', '#webhooks', '#messaging', '#network',
 ];
 /** Pages for the streamer that are written in Ukrainian only, so their language is not checked. */
-const UKRAINIAN_ONLY = new Set(['/help', '/check']);
+const UKRAINIAN_ONLY = new Set(['/help']);
 
 mkdirSync(results, { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-phone-'));
