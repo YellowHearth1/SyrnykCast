@@ -38,7 +38,8 @@ pub struct SocialLink {
 pub struct ChannelPanel {
     /// Heading.
     pub title: String,
-    /// Plain text; line breaks are kept.
+    /// Text with line breaks and the owner's few marks (bold, links, line sizes; В-572), which
+    /// the page reads itself (`web/assets/panel-text.js`).
     pub text: String,
     /// Optional link.
     #[serde(default)]
@@ -46,6 +47,9 @@ pub struct ChannelPanel {
     /// Link caption.
     #[serde(default)]
     pub link_title: String,
+    /// Spans the whole width of the panels instead of one column (В-575).
+    #[serde(default)]
+    pub wide: bool,
 }
 
 /// What the bot does with messages detected as muscovite, per platform.
@@ -368,6 +372,7 @@ impl SiteSettings {
                     .collect(),
                 link_url: safe_link(&panel.link_url),
                 link_title: short(&panel.link_title, 60, "Перейти"),
+                wide: panel.wide,
             })
             .collect();
         self.social_links = self

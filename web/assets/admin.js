@@ -980,14 +980,19 @@ function textMarks(text) {
   return el('div', { class: 'stack-tight' }, bar, linkRow);
 }
 
-function panelEditor(panel, remove) {
+function panelEditor(panel, remove, move) {
   const title = input(panel.title, { maxLength: 80 });
   const text = el('textarea', { value: panel.text, maxLength: 4000, rows: 5 });
   const url = input(panel.link_url, { type: 'url', placeholder: 'https://' });
   const caption = input(panel.link_title, { maxLength: 60 });
+  // Where the panel stands among the others and how wide it is (В-575).
+  const wide = check('На всю ширину', Boolean(panel.wide));
+  const order = el('div', { class: 'row' }, wide,
+    el('button', { type: 'button', text: 'Вище', 'aria-label': 'Перемістити панель вище', onclick: () => move(-1) }),
+    el('button', { type: 'button', text: 'Нижче', 'aria-label': 'Перемістити панель нижче', onclick: () => move(1) }));
   const node = card('', field('Заголовок', title), textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
-    el('button', { class: 'danger', type: 'button', text: 'Прибрати панель', onclick: remove }));
-  node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value });
+    order, el('button', { class: 'danger', type: 'button', text: 'Прибрати панель', onclick: remove }));
+  node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked });
   return node;
 }
 
@@ -995,7 +1000,16 @@ function channelPanel() {
   let editors = [];
   const box = el('div', {});
   const draw = () => box.replaceChildren(...editors);
-  const add = (panel) => { const node = panelEditor(panel, () => { editors = editors.filter((item) => item !== node); draw(); }); editors.push(node); };
+  const add = (panel) => {
+    const node = panelEditor(panel, () => { editors = editors.filter((item) => item !== node); draw(); }, (step) => {
+      const from = editors.indexOf(node);
+      const to = from + step;
+      if (to < 0 || to >= editors.length) return;
+      [editors[from], editors[to]] = [editors[to], editors[from]];
+      draw();
+    });
+    editors.push(node);
+  };
   data.settings.panels.forEach(add);
   draw();
   const name = input(data.settings.site_name, { maxLength: 60 });

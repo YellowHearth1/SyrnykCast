@@ -728,7 +728,7 @@ function aboutContent(channel) {
   }
   if (aboutViewer.rules) cards.push(el('article', { class: 'panel about-rules' }, el('h3', { text: t('rulesTitle') }), el('p', {}, ...linkified(aboutViewer.rules))));
   for (const panel of channel.panels || []) {
-    cards.push(el('article', { class: 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, panelBody(panel.text || ''),
+    cards.push(el('article', { class: panel.wide ? 'panel is-wide' : 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, panelBody(panel.text || ''),
       panel.link_url ? el('a', { class: 'panel-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, linkIcon(panel.link_url), el('span', { text: panel.link_title || panel.link_url })) : null));
   }
   // The viewers' ratings: their own module, loaded only with the description.

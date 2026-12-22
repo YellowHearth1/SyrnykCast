@@ -173,12 +173,27 @@ async function panelMarks(session) {
     [...bar.querySelectorAll('button')].find((button) => button.textContent === 'Більший рядок').click();
     return area.value;`);
   check(value === '# Розклад\nГраю **щовечора** о 20:00', `the marks in the panel's text: ${JSON.stringify(value)}`);
+  // A second panel goes above the first, and the first spans the whole width (В-575).
+  await js(`const first = document.querySelector('.text-marks').closest('.card');
+    [...first.querySelectorAll('label')].find((label) => label.textContent.includes('На всю ширину')).querySelector('input').click();
+    [...document.querySelectorAll('button')].find((button) => button.textContent === 'Додати панель').click();`);
+  await until('the second panel', async () => js('return document.querySelectorAll(".text-marks").length === 2;'));
+  await js(`const second = [...document.querySelectorAll('.text-marks')][1].closest('.card');
+    const title = second.querySelector('input'); title.value = 'Друга'; title.dispatchEvent(new Event('input'));
+    second.querySelector('textarea').value = 'Текст другої';
+    [...second.querySelectorAll('button')].find((button) => button.textContent === 'Вище').click();`);
   await js('[...document.querySelectorAll("button")].find((button) => button.textContent === "Зберегти панелі").click();');
   await new Promise((resolve) => setTimeout(resolve, 800));
   errors = errors.concat(await visit(session, '/', '#about-desktop .panel .panel-big', 'panel-marks-shown'));
   const shown = await js(`const panel = document.querySelector('#about-desktop .panel-big').closest('.panel');
     return { big: panel.querySelector('.panel-big').textContent, bold: panel.querySelector('strong')?.textContent, text: panel.textContent };`);
   check(shown.big === 'Розклад' && shown.bold === 'щовечора' && !shown.text.includes('**') && !shown.text.includes('# '), `the panel on the page: ${JSON.stringify(shown)}`);
+  const layout = await js(`const panels = [...document.querySelectorAll('#about-desktop .panels > .panel')];
+    const wide = panels.find((panel) => panel.classList.contains('is-wide'));
+    const grid = wide?.parentElement.getBoundingClientRect();
+    return { order: panels.map((panel) => panel.querySelector('h3')?.textContent).filter((title) => title === 'Друга' || title === 'Про канал'),
+      wide: wide ? Math.round(wide.getBoundingClientRect().width) : 0, grid: grid ? Math.round(grid.width) : 0 };`);
+  check(layout.order[0] === 'Друга' && layout.wide > layout.grid * 0.8, `the panels' order and width: ${JSON.stringify(layout)}`);
   if (errors.length) throw new Error(`panel marks: ${errors.join('; ')}`);
 }
 

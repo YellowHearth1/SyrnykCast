@@ -209,6 +209,7 @@ code { font-family: ui-monospace, monospace; }
 .site-qr-card { order: 1; }
 .panel h3 { margin: 0 0 6px; font-size: 1.07rem; font-weight: 700; }
 .panel .panel-text { white-space: normal; }
+.panels .panel.is-wide { grid-column: 1 / -1; }
 .panel-line { display: block; min-height: 1.2em; white-space: pre-wrap; }
 .panel-big { color: var(--text); font-size: 1.15rem; font-weight: 700; }
 .panel-small { font-size: .82rem; }
