@@ -188,10 +188,13 @@ async function phoneWindows(session) {
   await until('the site QR card', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector("#about .site-qr-card details");', args: [] }));
   const siteQr = await wd('POST', `/session/${session}/execute/sync`, {
     script: `const card = document.querySelector('#about .site-qr-card'); card.querySelector('details').open = true; card.scrollIntoView();
-      const box = card.querySelector('svg.qr-code').getBoundingClientRect(); return { left: Math.round(box.left), right: Math.round(box.right), width: innerWidth };`,
+      const box = card.querySelector('svg.qr-code').getBoundingClientRect();
+      const last = [...card.parentElement.children].every((other) => other === card || other.getBoundingClientRect().top < card.getBoundingClientRect().top);
+      return { left: Math.round(box.left), right: Math.round(box.right), width: innerWidth, last };`,
     args: [],
   });
   writeFileSync(join(results, 'webkit-phone-site-qr.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  if (!siteQr.last) problems.push('site qr: the card is not the last one under the stream');
   if (siteQr.left < -1 || siteQr.right > siteQr.width + 1) problems.push(`site qr: the code spans ${siteQr.left}..${siteQr.right} of ${siteQr.width}px`);
   // The same envelope as a QR code for OBS.
   const qrErrors = await visit(session, '/qr?for=envelope', '#qr svg.qr-code', 'qr-envelope');
