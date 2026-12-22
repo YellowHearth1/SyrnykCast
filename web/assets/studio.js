@@ -194,7 +194,11 @@ async function main() {
     viewer: me.viewer,
     onStatus: showStatus,
     onConnection: (event) => { connections.set(event.platform, event); showConnections(); },
-    onEvent: (event) => { if (event.t === 'requests_changed') loadRequests(); },
+    onEvent: (event) => {
+      if (event.t === 'requests_changed') loadRequests();
+      // A tomato a viewer threw at the stream (В-581): the streamer sees who threw it here.
+      else if (event.t === 'tomato') chat.showNotice(`\u{1F345} Помідор від ${event.throw.name}`);
+    },
   });
   if (me.viewer.roles.includes('owner')) {
     const overview = await api('/api/v1/admin/overview').catch(() => null);

@@ -17,7 +17,7 @@ itself, not in OBS, so it shows neither in the stream on other platforms nor in 
 
 The button shows only during a stream, and only signed-in viewers throw. The price comes from the viewer's wallet; on
 a [free site](free-site.md), tomatoes are free. A viewer who may not write in the chat now (a timeout or a ban) cannot
-throw either. The wallet's history names each throw «Tomato».
+throw either. The wallet's history names each throw «Tomato». In the studio, the chat shows a short line with the name of whoever threw one.
 
 ## Common problems
 
