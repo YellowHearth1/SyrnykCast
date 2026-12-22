@@ -6308,6 +6308,58 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_kept_clip_goes_away_for_its_author_or_a_moderator_only() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (olena, olena_id) = signed_in_viewer(&h, "olena").await;
+    // The imitation of GitHub knows three people: Олена, a look-alike name and Тарас.
+    let (other, _) = signed_in_viewer(&h, "lookalike").await;
+    let (taras, taras_id) = signed_in_viewer(&h, "taras").await;
+    let roles = json!({"roles": ["moderator"], "filter_exempt": false});
+    assert_eq!(
+        owner
+            .put(&format!("/api/v1/admin/people/{taras_id}"), roles)
+            .await
+            .0,
+        200
+    );
+    // Two clips Олена kept; making a real one needs a stream, so the rows are written directly.
+    let author = olena_id.clone();
+    let ids: Vec<i64> = h
+        .app
+        .db
+        .run(move |db| {
+            let mut ids = Vec::new();
+            for title in ["Перший", "Другий"] {
+                db.execute(
+                    "INSERT INTO kept_clips (person_id, title, duration_ms, bytes, created_at)
+                     VALUES (?1, ?2, 5000, 1000, 1)",
+                    (&author, title),
+                )?;
+                ids.push(db.last_insert_rowid());
+            }
+            Ok(ids)
+        })
+        .await
+        .unwrap();
+    let path = |id: i64| format!("/api/v1/kept-clips/{id}");
+    let delete = reqwest::Method::DELETE;
+    // Another viewer may not delete it, the author may, a moderator may delete anyone's.
+    assert_eq!(other.json(delete.clone(), &path(ids[0]), None).await.0, 403);
+    assert_eq!(olena.json(delete.clone(), &path(ids[0]), None).await.0, 200);
+    assert_eq!(olena.json(delete.clone(), &path(ids[0]), None).await.0, 404);
+    assert_eq!(taras.json(delete, &path(ids[1]), None).await.0, 200);
+    let left: i64 = h
+        .app
+        .db
+        .run(|db| db.query_row("SELECT COUNT(*) FROM kept_clips", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_panel_keeps_its_picture_width_and_description() {
     let h = harness().await;
     let owner = owner(&h).await;
