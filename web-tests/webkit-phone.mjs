@@ -21,8 +21,14 @@ const miniBrowser = process.env.MINIBROWSER || '/usr/lib/x86_64-linux-gnu/webkit
 const SIZES = { phone: [390, 844], computer: [1280, 900] };
 /** Other public pages, checked at the phone's width only. */
 const PAGES = ['/help', '/privacy', '/recordings', '/clips', '/qr', '/emotes', '/check'];
-/** Sections of the owner's panel checked on the phone, signed in; the panel is in Ukrainian. */
-const PANEL = ['#home', '#stream', '#subscriptions', '#monobank', '#privatbank', '#fluxer', '#emotes', '#people', '#site'];
+/** Every section of the owner's panel, checked on the phone, signed in; the panel is in Ukrainian. */
+const PANEL = [
+  '#home', '#stats', '#alerts', '#chat_overlay', '#commands', '#friends', '#timers', '#auto_replies',
+  '#quotes', '#start', '#security', '#channel', '#stream', '#login', '#accounts', '#donatello', '#monobank',
+  '#fluxer', '#privatbank', '#kofi', '#buy_me_a_coffee', '#requests', '#cinema', '#votes', '#moving',
+  '#subscriptions', '#emotes', '#look', '#site', '#words', '#caught', '#admission', '#people', '#rewards',
+  '#achievements', '#webhooks', '#messaging', '#network',
+];
 /** Pages for the streamer that are written in Ukrainian only, so their language is not checked. */
 const UKRAINIAN_ONLY = new Set(['/help', '/qr', '/check']);
 
