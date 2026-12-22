@@ -42,7 +42,7 @@ export const card = (title, ...children) => el('section', { class: 'card stack' 
 
 /** A read-only value with a copy button. */
 export function copyRow(label, value, secret) {
-  const box = input(value, { readOnly: true, type: secret ? 'password' : 'text', autocomplete: 'off' });
+  const box = input(value, { readOnly: true, type: secret ? 'password' : 'text', autocomplete: 'off', 'aria-label': label });
   const row = el('div', { class: 'row' }, el('div', { class: 'grow' }, box),
     secret ? el('button', { type: 'button', text: 'Показати', onclick: () => { box.type = box.type === 'password' ? 'text' : 'password'; } }) : null,
     el('button', { type: 'button', text: 'Копіювати', onclick: () => navigator.clipboard?.writeText(box.value).then(() => flash('Скопійовано.')) }));
