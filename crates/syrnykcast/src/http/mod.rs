@@ -48,6 +48,7 @@ mod stats;
 mod stickers;
 mod subscriptions;
 mod timers;
+mod tomatoes;
 mod tools;
 mod transcoding;
 pub mod tunnel;
@@ -618,6 +619,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(my_data::routes())
         .merge(fluxer_community::routes())
         .merge(privatbank::routes())
+        .merge(tomatoes::routes())
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())

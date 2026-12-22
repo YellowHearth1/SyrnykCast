@@ -41,7 +41,7 @@ function tierCard(tier, index, status, currency) {
 
 /** One line of the wallet's history. */
 function historyLine(entry, currency) {
-  const labels = { donation: 'entryDonation', subscription: 'entrySubscription', owner: 'entryOwner', gift: 'entryGift', requests: 'entryRequests', film: 'entryFilm', sticker: 'entrySticker' };
+  const labels = { donation: 'entryDonation', subscription: 'entrySubscription', owner: 'entryOwner', gift: 'entryGift', requests: 'entryRequests', film: 'entryFilm', sticker: 'entrySticker', tomato: 'entryTomato' };
   const sign = entry.amount > 0 ? '+' : '−';
   const when = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(entry.at));
   return el('li', { class: 'wallet-entry' },

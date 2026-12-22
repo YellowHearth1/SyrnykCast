@@ -178,6 +178,8 @@ fn event_visible(event: &ServerEvent, staff: bool, viewer_id: Option<&str>) -> b
         | ServerEvent::Status { .. }
         | ServerEvent::Redemption { .. }
         | ServerEvent::RewardsChanged
+        | ServerEvent::Tomato { .. }
+        | ServerEvent::TomatoesChanged
         | ServerEvent::ChannelGoalsChanged
         | ServerEvent::FundGoalChanged
         | ServerEvent::AchievementEarned { .. }

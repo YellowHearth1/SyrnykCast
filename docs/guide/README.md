@@ -41,6 +41,7 @@ English gloss.
 31. [A monobank jar](monobank.md): top-ups of your jar in the chat, viewers' wallets and the fundraising goal; a read-only personal token.
 32. [A Fluxer community for subscribers](fluxer-community.md): a one-time invite and the subscriber role while the subscription lasts.
 33. [ПриватБанк](privatbank.md): an envelope with a link and a QR code for any card; for a sole-trader account, donation transfers in the chat, viewers' wallets and the goal.
+34. [Tomatoes thrown at the stream](tomatoes.md): for the channel's currency, on the spot of the picture a viewer aims at; everyone on the site sees it.
 
 ## Sign-in and platforms
 

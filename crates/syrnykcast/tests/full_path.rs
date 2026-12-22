@@ -6308,6 +6308,80 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_tomato_costs_the_set_price_lands_where_aimed_and_waits_for_the_pause() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    let person = olena.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(olena.get("/api/v1/tomatoes").await.1["enabled"], false);
+    let (status, closed) = olena
+        .post("/api/v1/tomatoes", json!({"x": 500, "y": 500}))
+        .await;
+    assert_eq!(status, 400);
+    assert!(closed.to_string().contains("не вмикав"), "{closed}");
+
+    // Only the owner sets them, within limits.
+    let on = json!({"enabled": true, "price": 5, "pause_seconds": 30});
+    assert_eq!(olena.put("/api/v1/admin/tomatoes", on.clone()).await.0, 403);
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/tomatoes",
+            json!({"enabled": true, "price": 20_000, "pause_seconds": 30}),
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("10 000"), "{refused}");
+    assert_eq!(owner.put("/api/v1/admin/tomatoes", on).await.0, 200);
+    let offer = olena.get("/api/v1/tomatoes").await.1;
+    assert_eq!(
+        (&offer["enabled"], &offer["price"]),
+        (&json!(true), &json!(5))
+    );
+
+    // Nobody is live in the test, so a throw through the page waits for a stream.
+    let (status, offline) = olena
+        .post("/api/v1/tomatoes", json!({"x": 500, "y": 500}))
+        .await;
+    assert_eq!(status, 400);
+    assert!(offline.to_string().contains("під час етеру"), "{offline}");
+
+    // During a stream: an empty wallet refuses, and the refusal does not start the pause.
+    let throw = || syrnykcast::tomatoes::throw(&h.app, &person, "Олена", 500, 1250, true);
+    let poor = throw().await.unwrap().unwrap_err();
+    assert!(poor.to_string().contains("помідор коштує 5"), "{poor}");
+    owner
+        .post(
+            "/api/v1/admin/wallet/adjust",
+            json!({"person_id": person, "amount": 12}),
+        )
+        .await;
+    let mut socket = olena.socket().await;
+    let thrown = throw().await.unwrap().unwrap();
+    assert_eq!(
+        (thrown.x, thrown.y),
+        (500, 1000),
+        "a spot past the edge stays on the picture"
+    );
+    let frame = expect(&mut socket, |frame| frame["t"] == "tomato").await;
+    assert_eq!(
+        (&frame["throw"]["name"], &frame["throw"]["x"]),
+        (&json!("Олена"), &json!(500))
+    );
+    let wallet = olena.get("/api/v1/me/subscription").await.1;
+    assert_eq!(wallet["balance"], 7, "{wallet}");
+    let soon = throw().await.unwrap().unwrap_err();
+    assert!(
+        matches!(soon, syrnykcast::tomatoes::ThrowRefusal::TooSoon(_)),
+        "{soon}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_privatbank_envelope_shows_its_link_qr_code_and_the_sums_the_owner_enters() {
     let h = harness().await;
     let owner = owner(&h).await;

@@ -1262,6 +1262,22 @@ function stickersCard() {
   return card('Наліпки', box);
 }
 
+/** Tomatoes thrown at the stream for the channel's currency (В-581). */
+function tomatoesCard() {
+  const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
+  api('/api/v1/admin/tomatoes').then((settings) => {
+    const enabled = check('Глядачі можуть кидати помідори в етер', settings.enabled);
+    const price = input(settings.price, { type: 'number', min: 0, max: 10000 });
+    const pause = input(settings.pause_seconds, { type: 'number', min: 1, max: 600 });
+    box.replaceChildren(
+      el('p', { class: 'note', text: 'Під час етеру глядач натискає «Кинути помідор» під відео й торкається місця на картинці. Помідор з іменем глядача бачать на тому самому місці всі, хто дивиться на сайті. Ціна береться з гаманця; на безплатному сайті помідори безплатні.' }),
+      enabled, field('Ціна одного помідора у валюті каналу', price, '0 — безплатно'),
+      field('Пауза між кидками однієї людини, секунд', pause, 'Від 1 до 600'),
+      el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api('/api/v1/admin/tomatoes', { method: 'PUT', body: { enabled: enabled.box.checked, price: Number(price.value) || 0, pause_seconds: Number(pause.value) || 10 } })) }));
+  }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
+  return card('Помідори в етер', box);
+}
+
 async function emotesPanel() {
   const { emotes, categories = [], limits } = await api('/api/v1/emotes');
   const kib = (bytes) => Math.ceil(bytes / 1024);
@@ -1297,6 +1313,7 @@ async function emotesPanel() {
     accessCard(),
     marksCard(),
     stickersCard(),
+    tomatoesCard(),
     nudityCard(),
     packsCard(),
     card(`Емоджі: ${emotes.length}`,

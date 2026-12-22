@@ -106,6 +106,13 @@ pub enum ServerEvent {
     },
     /// The reward list changed; open reward menus reload it.
     RewardsChanged,
+    /// A viewer threw a tomato at the stream (В-581); every page draws the splat.
+    Tomato {
+        /// Who threw it and where it lands.
+        throw: crate::tomatoes::Throw,
+    },
+    /// The streamer changed the tomatoes' settings; pages ask for the offer again.
+    TomatoesChanged,
     /// A channel goal (В-571) changed or the number it counts did; open pages reload the goals.
     ChannelGoalsChanged,
     /// The fundraising goal (В-746) started, ended or moved; open pages reload it.

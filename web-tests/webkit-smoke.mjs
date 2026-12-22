@@ -155,6 +155,44 @@ async function lookFromAccount(session) {
 }
 
 /**
+ * Tomatoes (В-581): the owner turns them on in the panel's own card; offline the button stays
+ * hidden, and a throw that arrives is drawn on the player where it was aimed, with the name.
+ */
+async function tomatoes(session) {
+  let errors = await visit(session, '/admin#emotes', '.card', 'admin-tomatoes');
+  const card = await wd('POST', `/session/${session}/execute/sync`, { script: 'return [...document.querySelectorAll(".card h2, .card h3, .card summary")].some((node) => node.textContent.includes("Помідори в етер"));', args: [] });
+  check(card, 'the tomatoes card in the panel');
+  const saved = await inPage(session, 'fetch("/api/v1/admin/tomatoes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: true, price: 2, pause_seconds: 10 })]);
+  check(saved === 200, `saving tomatoes in WebKit: ${saved}`);
+  errors = errors.concat(await visit(session, '/', '#share', 'tomatoes-offline'));
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  const seen = await inPage(session, `import('/assets/tomatoes.js').then((module) => {
+      module.showSplat({ name: 'Олена', x: 250, y: 750 });
+      const player = document.getElementById('player').getBoundingClientRect();
+      const splat = document.querySelector('#player .tomato-splat').getBoundingClientRect();
+      arguments[0]({ button: document.getElementById('tomato')?.hidden, name: document.querySelector('#player .tomato-name')?.textContent,
+        x: Math.round((splat.left + splat.width / 2 - player.left) / player.width * 1000), y: Math.round((splat.top + splat.height / 2 - player.top) / player.height * 1000) });
+    }).catch((error) => arguments[0]({ error: String(error) }));`, []);
+  const shot = await wd('GET', `/session/${session}/screenshot`);
+  writeFileSync(join(results, 'webkit-tomato.png'), Buffer.from(shot, 'base64'));
+  check(seen.button === true, `the tomato button offline: ${JSON.stringify(seen)}`);
+  check(seen.name === 'Олена' && Math.abs(seen.x - 250) < 40 && Math.abs(seen.y - 750) < 60, `the splat: ${JSON.stringify(seen)}`);
+  // Aiming: the page is told a stream is live, so the button shows; the server, which knows no
+  // stream is live, refuses the throw, and the page says why.
+  await wd('POST', `/session/${session}/execute/sync`, { script: `const real = window.fetch;
+    window.fetch = (input, init) => String(input) === '/api/v1/tomatoes' && (init?.method || 'GET') === 'GET'
+      ? real(input, init).then((r) => r.json()).then((offer) => new Response(JSON.stringify({ ...offer, live: true })))
+      : real(input, init);`, args: [] });
+  await inPage(session, 'fetch("/api/v1/admin/tomatoes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: true, price: 3, pause_seconds: 10 })]);
+  await until('the tomato button', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return document.getElementById("tomato")?.hidden === false;', args: [] }));
+  await wd('POST', `/session/${session}/execute/sync`, { script: `document.getElementById('tomato').click();
+    const box = document.getElementById('player').getBoundingClientRect();
+    document.getElementById('player').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));`, args: [] });
+  await until('the refusal under the stream', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return (document.querySelector(".tomato-note")?.textContent || "").includes("під час етеру");', args: [] }));
+  if (errors.length) throw new Error(`tomatoes: ${errors.join('; ')}`);
+}
+
+/**
  * The viewer's windows on a narrow screen: the account, the look and the emoji menu must fit the
  * window and leave the page without sideways scrolling. «Subscribe» opens only with Donatello, a
  * monobank jar or a ПриватБанк account, which this test has not, so the page's own module opens it
@@ -273,6 +311,7 @@ async function main() {
     await favouriteEmoji(session);
     await channelGoals(session);
     await lookFromAccount(session);
+    await tomatoes(session);
     await phoneWindows(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);

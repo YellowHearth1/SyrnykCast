@@ -96,6 +96,7 @@ pub mod streaks;
 pub mod subscriptions;
 pub mod support_banner;
 pub mod timers;
+pub mod tomatoes;
 pub mod transcoding;
 pub mod tunnel;
 pub mod twitch_device;

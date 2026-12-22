@@ -796,7 +796,10 @@ async function main() {
   const root = $('#chat');
   root.innerHTML = chatMarkup({ settings: true });
   $('.chat-settings', root).addEventListener('click', () => openLook($('#look')).catch(() => {}));
-  const chat = new Chat({ root, viewer: me.viewer, onStatus: showStatus, rules: me.chat_rules, admission: me.chat_admission });
+  // Tomatoes (В-581) load with the page but never hold it up; their events come through the chat.
+  const tomatoes = import('./tomatoes.js').then((module) => module.setupTomatoes(me.viewer, () => accountDialogs().then((dialogs) => dialogs.openLogin()))).catch(() => null);
+  const chat = new Chat({ root, viewer: me.viewer, onStatus: showStatus, rules: me.chat_rules, admission: me.chat_admission,
+    onEvent: (event) => { if (event.t === 'tomato' || event.t === 'tomatoes_changed' || event.t === 'status') tomatoes.then((handler) => handler?.handle(event)); } });
   await chat.start();
   offerSharedDesign();
   window.addEventListener('hashchange', offerSharedDesign);
