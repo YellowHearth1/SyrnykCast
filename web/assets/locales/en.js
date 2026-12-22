@@ -420,7 +420,7 @@ export default {
   chatLinkHint: "Do you write in Twitch or YouTube chat from an account you don't sign in with here? Link it with a code, and your messages there will carry your profile: badges, name colour and settings.",
   chatLinkButton: 'Link a chat',
   chatLinkCode: 'Write this in Twitch or YouTube chat during a stream: {command}. The code works for {minutes} min and only once.',
-  chatLinked: '{platform}: linked accounts — {count}',
+  chatLinked: '{platform}, linked accounts: {count}',
   privacyLink: 'What this site knows about you, and why it keeps no IP address',
   hideFromRatings: 'Do not show me in the ratings',
   myDataDownload: 'Download my data',
@@ -543,7 +543,7 @@ export default {
   giftOffline: 'Subscriptions can be gifted only during a stream.',
   // Button: at most 10 characters.
   giftButton: 'Gift',
-  giftDone: 'Gifted! Thank you.',
+  giftDone: 'Gifted. Thank you.',
   // {balance} is the wallet balance with the currency name.
   giftBalance: 'In your wallet: {balance}',
   perMonth: 'a month',
@@ -573,7 +573,7 @@ export default {
   requestOpenAt: 'Watch from this moment on YouTube',
   // Button: at most 8 characters.
   requestSend: 'Request',
-  requestSent: 'Requested! The video plays when its turn comes.',
+  requestSent: 'Requested. The video plays when its turn comes.',
   // {time} is the viewer's minutes in total (m:ss); {sub} is minutes from the subscription (m:ss); {bought} is minutes bought (m:ss).
   requestTimeLeft: 'Your minutes: {time} ({sub} from the subscription, {bought} bought)',
   requestFree: 'Requests are free on this channel: no minutes are counted.',
@@ -689,7 +689,7 @@ export default {
   // Button in the message menu (В-772): any signed-in viewer reports the message or the sticker to the moderators.
   complain: 'Report',
   complainAsk: 'Report the message from {name} to the moderators?',
-  complainSent: 'Report sent to the moderators. Thank you!',
+  complainSent: 'Report sent to the moderators. Thank you.',
   stickerBanned: 'Sticker banned',
   hidePackForMe: 'Hide this pack for me',
   blockForMe: 'Block for me',
@@ -1061,7 +1061,7 @@ export default {
   // Button: at most 12 characters.
   banEvasionKeep: 'Keep the ban',
   // Button: at most 29 characters.
-  banEvasionRelease: 'Another person — unban',
+  banEvasionRelease: 'Another person, unban',
   banEvasionReleaseHint: 'The ban is lifted, and the site will not ban this pair again',
   // Button: at most 9 characters.
   banEvasionAck: 'Got it',

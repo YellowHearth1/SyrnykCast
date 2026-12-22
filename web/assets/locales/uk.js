@@ -543,7 +543,7 @@ export default {
   giftOffline: 'Подарувати підписку можна лише під час етеру.',
   // Button: at most 10 characters.
   giftButton: 'Подарувати',
-  giftDone: 'Подаровано! Дякуємо.',
+  giftDone: 'Подаровано. Дякуємо.',
   // {balance} is the wallet balance with the currency name.
   giftBalance: 'У вашому гаманці: {balance}',
   perMonth: 'на місяць',
@@ -573,7 +573,7 @@ export default {
   requestOpenAt: 'Подивитися з цього моменту на YouTube',
   // Button: at most 8 characters.
   requestSend: 'Замовити',
-  requestSent: 'Замовлено! Відео заграє, коли до нього дійде черга.',
+  requestSent: 'Замовлено. Відео заграє, коли до нього дійде черга.',
   // {time} is the viewer's minutes in total (m:ss); {sub} is minutes from the subscription (m:ss); {bought} is minutes bought (m:ss).
   requestTimeLeft: 'Ваші хвилини: {time} (з підписки {sub}, докуплено {bought})',
   requestFree: 'Замовлення на цьому каналі безплатні: хвилини не рахуються.',
@@ -689,7 +689,7 @@ export default {
   // Button in the message menu (В-772): any signed-in viewer reports the message or the sticker to the moderators.
   complain: 'Поскаржитися',
   complainAsk: 'Надіслати модераторам скаргу на повідомлення від {name}?',
-  complainSent: 'Скаргу надіслано модераторам. Дякуємо!',
+  complainSent: 'Скаргу надіслано модераторам. Дякуємо.',
   stickerBanned: 'Наліпку заборонено',
   hidePackForMe: 'Приховати цей набір для мене',
   blockForMe: 'Заблокувати для себе',

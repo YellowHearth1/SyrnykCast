@@ -807,7 +807,7 @@ body.dashboard { min-height: 100dvh; }
 .comfort { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-lg, 12px); background: var(--raised); }
 /* «Команди бота»: variables to insert and the sample answer. */
 .command-variables .chip { padding: 2px 8px; border-radius: 999px; font: inherit; font-size: .85em; font-family: var(--mono, ui-monospace, monospace); }
-.command-preview { padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--raised); border-radius: var(--radius); }
+.command-preview { padding: 6px 10px; border: 1px solid var(--line); background: var(--raised); border-radius: var(--radius); }
 /* Programs asking to connect: the code is what the owner compares with the program's. */
 .code-box:empty { display: none; }
 .code-link { padding: 12px; border-radius: var(--radius); background: var(--raised); }
@@ -1049,7 +1049,7 @@ button.votes-answer:hover { background: color-mix(in srgb, var(--panel) 82%, var
 .rewards-menu > .rewards-status { grid-row: 5; }
 
 /* ---- Watch streak and instant playback in the points menu (В-501…В-503) -- */
-.streak-block { display: grid; gap: 4px; padding: 8px 10px; border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--raised); }
+.streak-block { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .streak-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .streak-head > .icon { color: var(--accent); }
 .streak-count { font-variant-numeric: tabular-nums; }
