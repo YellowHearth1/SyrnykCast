@@ -463,6 +463,7 @@ code { font-family: ui-monospace, monospace; }
 .caught-list { display: grid; gap: 10px; }
 .caught { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--raised); }
 .caught-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+/* The caught message is quoted, as a reply quotes. avoid-ai-design-ignore: K4 */
 .caught-text { margin: 0; padding: 8px 12px; border-left: 3px solid var(--danger); border-radius: var(--radius); background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
 .caught-actions { flex-wrap: wrap; }
 .caught-timeout { display: inline-flex; gap: 4px; }
@@ -665,6 +666,7 @@ th, td { padding: 6px 8px; border-top: 1px solid var(--line); text-align: left; 
 /* Card of the current game. */
 dialog.game-dialog { width: min(640px, calc(100vw - 16px)); padding: 0; overflow-y: auto; }
 dialog.game-dialog:focus-visible { outline: 0; }
+/* The edge takes the game source's own colour (taste.md: edges from data). avoid-ai-design-ignore: K4 */
 .gc { --gc-accent: var(--accent); position: relative; display: grid; gap: 16px; min-width: 0; padding: 18px; border-top: 3px solid var(--gc-accent); }
 .gc[data-source="itch"] { --gc-accent: #fa5c5c; }
 .gc[data-source="manual"] { --gc-accent: var(--muted); }
@@ -1144,8 +1146,9 @@ a.button.primary:hover { filter: brightness(1.06); }
 .cp-square:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cp-knob { position: absolute; width: 16px; height: 16px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / .6);
   transform: translate(-50%, -50%); pointer-events: none; }
+/* The hue strip shows every hue on purpose. */
 .cp-hue { appearance: none; width: 100%; height: 14px; border-radius: 7px;
-  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+  /* avoid-ai-design-ignore: C1 */ background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
 .cp-hue::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border: 2px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / .6); }
 .cp-hue::-moz-range-thumb { width: 14px; height: 14px; border: 2px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / .6); }
 .cp-swatch { width: 28px; height: 28px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .2); }

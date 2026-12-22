@@ -1,3 +1,4 @@
+// The emoji here are what an alert scatters on stream, not interface icons. avoid-ai-design-ignore-file: I2
 // «Сповіщення»: how each channel event looks and sounds on stream. The options follow what
 // streamers know from Streamlabs' Alert Box and Twitch alerts — text with variables, a picture or a
 // GIF, a sound, animations, effects, particles, thresholds, variations — and go further on the look
