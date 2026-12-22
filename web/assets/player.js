@@ -75,6 +75,9 @@ export class Player {
   }
 
   async connect() {
+    // A browser without WebRTC (some hardened or embedded ones) cannot play the live stream; it
+    // says so once instead of trying again forever. Recordings still play: they need no WebRTC.
+    if (typeof RTCPeerConnection === 'undefined') { this.show(t('noWebrtc')); return; }
     this.show(t('connecting'));
     const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
     this.pc = pc;

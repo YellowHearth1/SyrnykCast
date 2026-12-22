@@ -57,6 +57,7 @@ export default {
   waiting: 'Зараз не в етері. Сторінка підключиться сама, щойно трансляція почнеться.',
   // Shown in: chat, player, points menu.
   connecting: 'Підключення…',
+  noWebrtc: 'Цей браузер не вміє WebRTC, тож етер тут не показати. Відкрийте сторінку у Firefox, Chrome чи Safari. Записи етерів працюють і тут.',
   // Shown in: player, viewer page.
   high: 'Висока',
   // Shown in: «Cinema» window, player, «Subscribe» window, viewer page.

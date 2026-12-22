@@ -19,6 +19,10 @@ const base = `http://localhost:${port}`;
 const password = 'довгий пароль для перевірки';
 const miniBrowser = process.env.MINIBROWSER || '/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser';
 const SIZES = { phone: [390, 844], computer: [1280, 900] };
+/** Other public pages, checked at the phone's width only. */
+const PAGES = ['/help', '/privacy', '/recordings', '/clips', '/qr', '/emotes', '/check'];
+/** Pages for the streamer that are written in Ukrainian only, so their language is not checked. */
+const UKRAINIAN_ONLY = new Set(['/help', '/qr', '/check']);
 
 mkdirSync(results, { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-phone-'));
@@ -99,6 +103,22 @@ async function language(code, driverPort) {
       if (seen.errors.length) problems.push(`${code} ${size}: ${seen.errors.join('; ')}`);
       // The window manager may keep a window wider than asked; the report says what was tried.
       widths.push(`${code} ${size}: ${seen.width}px`);
+    }
+    // The other public pages on the phone: in the right language, no sideways scrolling, no errors.
+    await wd(driver, 'POST', `/session/${sessionId}/window/rect`, { width: SIZES.phone[0], height: SIZES.phone[1] });
+    for (const path of PAGES) {
+      await wd(driver, 'POST', `/session/${sessionId}/url`, { url: `${base}${path}` });
+      await run(WATCH);
+      await until(`${code} ${path}`, async () => run('return document.readyState === "complete";'));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      const seen = await run('return { lang: document.documentElement.lang, wide: document.documentElement.scrollWidth - innerWidth, errors: window.__errors || [] };');
+      if (seen.wide > 1) {
+        const shot = await wd(driver, 'GET', `/session/${sessionId}/screenshot`);
+        writeFileSync(join(results, `webkit-phone-${code}${path.replace('/', '-')}.png`), Buffer.from(shot, 'base64'));
+        problems.push(`${code} ${path}: ${seen.wide}px wider than the window`);
+      }
+      if (seen.lang && seen.lang !== code && !UKRAINIAN_ONLY.has(path)) problems.push(`${code} ${path}: the page is in «${seen.lang}»`);
+      if (seen.errors.length) problems.push(`${code} ${path}: ${seen.errors.join('; ')}`);
     }
   } finally {
     await wd(driver, 'DELETE', `/session/${sessionId}`).catch(() => {});

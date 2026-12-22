@@ -23,7 +23,9 @@ function checkSocket() {
   });
 }
 
+/** Whether the video port answers; `null` when this browser has no WebRTC to try it with. */
 async function checkVideoPort() {
+  if (typeof RTCPeerConnection === 'undefined') return null;
   const pc = new RTCPeerConnection();
   try {
     pc.addTransceiver('video', { direction: 'recvonly' });
@@ -49,7 +51,11 @@ async function run() {
   $('#results').replaceChildren();
   row('HTTPS', https, https ? 'Сертифікат отримано, сторінка захищена.' : 'Сторінка відкрита без HTTPS.');
   row('Чат', socket, socket ? 'З\'єднання чату працює.' : 'Перевірте налаштування Caddy.');
-  row('Порт відео', video, video ? 'UDP-порт доступний ззовні.' : 'Відкрийте UDP-порт у брандмауері та на роутері, потім запустіть майстер ще раз.');
+  if (video === null) {
+    row('Порт відео', false, 'Цей браузер не вміє WebRTC, тож порт відео тут не перевірити. Відкрийте сторінку у Firefox, Chrome чи Safari.');
+  } else {
+    row('Порт відео', video, video ? 'UDP-порт доступний ззовні.' : 'Відкрийте UDP-порт у брандмауері та на роутері, потім запустіть майстер ще раз.');
+  }
 }
 
 $('#again').addEventListener('click', run);
