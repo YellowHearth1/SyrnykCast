@@ -508,6 +508,8 @@ export default {
   // {rate} is what one hryvnia buys, with the currency name, such as «10 coins».
   topUpStep3: 'Each hryvnia brings {rate}. The wallet fills up by itself within seconds, even when nobody is live.',
   topUpTransfer: 'A bank transfer works too: {details}. Write the code {code} in the payment purpose. The streamer credits such a transfer by hand, so the wallet fills up later.',
+  topUpStep2Transfer: 'Send a transfer to the details below and write the code in the payment purpose.',
+  topUpTransferAuto: 'By transfer: {details}. Write the code {code} in the payment purpose: the wallet is topped up by itself within a few minutes.',
   walletHistory: 'Wallet history',
   entryDonation: 'Donation',
   entrySubscription: 'Subscription',

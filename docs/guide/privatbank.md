@@ -30,7 +30,8 @@ under the stream with a **«Top up the envelope»** button and a QR code for a p
    IBAN and press **«Підключити»** (Connect). A card number won't do: «Автоклієнт» sees only sole-trader accounts.
 4. So viewers know where to send money, enter the IBAN under **«Підписки» → «Валюта каналу» → «Переказ на картку чи
    IBAN»** (Subscriptions → Channel currency → Transfer to a card or IBAN). The «Subscribe» window shows it with the
-   viewer's personal code for the payment's purpose.
+   viewer's personal code for the payment's purpose. From then on viewers can buy subscriptions from their wallet even
+   without Donatello or a monobank jar: the server credits such transfers itself.
 
 The server keeps the token encrypted and shows it nowhere else. If the token leaked, delete it in Приват24 for business,
 create a new one and paste it here.

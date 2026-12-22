@@ -57,8 +57,14 @@ async fn offer(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     let url = donatello_url(&app);
     // Wallets fill through Donatello or the streamer's monobank jar, by the code in the message.
     let jar = crate::monobank::top_up_url(&app);
+    let currency = wallet::settings(&app).await?;
+    // Or by a transfer to the streamer's ПриватБанк sole-trader account, which the server reads
+    // itself, when the streamer wrote where to send it (В-628).
+    let transfer_auto =
+        crate::privatbank::status(&app).is_some() && !currency.transfer_details.is_empty();
     Ok(Json(json!({
-        "enabled": settings.enabled && (url.is_some() || jar.is_some()),
+        "enabled": settings.enabled && (url.is_some() || jar.is_some() || transfer_auto),
+        "transfer_auto": transfer_auto,
         // Pages word their texts by it: on a free site nobody is called a subscriber (В-588).
         "free_site": app.site().free_site,
         "tiers": settings.tiers,
@@ -68,7 +74,7 @@ async fn offer(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         "monobank_url": jar,
         "badge_months": BADGE_MONTHS,
         "badge_images": settings.badge_images,
-        "currency": wallet::settings(&app).await?,
+        "currency": currency,
         // Gifts happen live only (В-433, В-434).
         "gifts_open": crate::lifecycle::public_status(&app).live,
     })))
@@ -182,12 +188,16 @@ async fn refusal_text(app: &App, refusal: Refusal) -> ApiResult<String> {
 
 async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     require_owner(&app, &headers).await?;
+    let currency = wallet::settings(&app).await?;
     Ok(Json(json!({
         "settings": subscriptions::stored_settings(&app).await?,
         "free_site": app.site().free_site,
-        "currency": wallet::settings(&app).await?,
+        // Some way fills the wallets: Donatello, a monobank jar or the ПриватБанк sole-trader
+        // account with its details written for viewers.
         "donatello_connected": crate::donatello::status(&app).is_some()
-            || crate::monobank::top_up_url(&app).is_some(),
+            || crate::monobank::top_up_url(&app).is_some()
+            || (crate::privatbank::status(&app).is_some() && !currency.transfer_details.is_empty()),
+        "currency": currency,
         "subscribers": subscriptions::subscribers(&app).await?,
     })))
 }

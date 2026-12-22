@@ -508,6 +508,8 @@ export default {
   // {rate} is what one hryvnia buys, with the currency name, such as «10 coins».
   topUpStep3: 'За кожну гривню ви отримаєте {rate}. Гаманець поповниться сам за кілька секунд, навіть коли етеру немає.',
   topUpTransfer: 'Можна й переказом: {details}. У призначенні платежу напишіть код {code}. Такий переказ стример зараховує вручну, тож гаманець поповниться не одразу.',
+  topUpStep2Transfer: 'Переказуйте за реквізитами нижче й напишіть код у призначенні платежу.',
+  topUpTransferAuto: 'Переказом: {details}. У призначенні платежу напишіть код {code}: гаманець поповниться сам за кілька хвилин.',
   walletHistory: 'Історія гаманця',
   entryDonation: 'Донат',
   entrySubscription: 'Підписка',

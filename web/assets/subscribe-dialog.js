@@ -63,7 +63,7 @@ function walletSection(offer, mine, reload) {
     el('h3', { text: t('topUpTitle') }),
     el('ol', { class: 'plain-steps' },
       el('li', {}, t('topUpStep1'), ' ', code, ' ', copy),
-      el('li', { text: offer.donatello_url ? t('topUpStep2') : t('topUpStep2Jar') }),
+      el('li', { text: offer.donatello_url ? t('topUpStep2') : offer.monobank_url ? t('topUpStep2Jar') : t('topUpStep2Transfer') }),
       el('li', { text: t('topUpStep3').replace('{rate}', rate) })),
     el('p', { class: 'note', text: t('subscribeNote') }),
     offer.donatello_url ? el('a', { class: 'button primary support-button', href: offer.donatello_url, rel: 'noopener noreferrer', target: '_blank', text: t('openDonatello') }) : null,
@@ -71,7 +71,8 @@ function walletSection(offer, mine, reload) {
     offer.monobank_url && offer.donatello_url ? el('p', { class: 'note', text: t('topUpJarToo') }) : null,
     offer.monobank_url ? el('a', { class: 'button support-button', href: offer.monobank_url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null,
     // A bank transfer the streamer credits by hand (В-470), when they wrote where to send it.
-    currency.transfer_details ? el('p', { class: 'note transfer-details' }, t('topUpTransfer').replace('{details}', currency.transfer_details).replace('{code}', mine.code)) : null,
+    // With the streamer's ПриватБанк sole-trader account connected, the server credits it itself (В-628).
+    currency.transfer_details ? el('p', { class: 'note transfer-details' }, t(offer.transfer_auto ? 'topUpTransferAuto' : 'topUpTransfer').replace('{details}', currency.transfer_details).replace('{code}', mine.code)) : null,
     mine.history?.length
       ? el('details', { class: 'plain-question' }, el('summary', { text: t('walletHistory') }), el('ul', { class: 'wallet-history' }, ...mine.history.map((entry) => historyLine(entry, currency))))
       : null);

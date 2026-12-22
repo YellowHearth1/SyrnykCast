@@ -6415,6 +6415,21 @@ async fn transfers_to_a_privatbank_sole_trader_account_count_as_donations() {
     assert_eq!(status, 200, "{connected}");
     assert_eq!(connected["account_end"], "0001");
     assert!(!connected.to_string().contains(PRIVAT_TOKEN));
+    // With subscriptions on and the account's details written for viewers, the «Підписатися»
+    // window opens without Donatello or a jar: the server credits such transfers itself.
+    let mut tiers = owner.get("/api/v1/admin/subscriptions").await.1["settings"].clone();
+    tiers["enabled"] = json!(true);
+    assert_eq!(owner.put("/api/v1/admin/subscriptions", tiers).await.0, 200);
+    assert_eq!(olena.get("/api/v1/subscriptions").await.1["enabled"], false);
+    let mut currency = owner.get("/api/v1/admin/currency").await.1;
+    currency["transfer_details"] = json!("IBAN UA213052990000026000000000001, ФОП Олена");
+    assert_eq!(owner.put("/api/v1/admin/currency", currency).await.0, 200);
+    let offer = olena.get("/api/v1/subscriptions").await.1;
+    assert_eq!(
+        (&offer["enabled"], &offer["transfer_auto"]),
+        (&json!(true), &json!(true)),
+        "{offer}"
+    );
     eventually("the old donation in the wallet", || {
         h.mock.lock().unwrap().privat_statement.len() == 1
     })
