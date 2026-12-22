@@ -127,6 +127,15 @@ async function channelGoals(session) {
   check(archived === 'Новий мікрофон', `the ended goal in the archive: ${archived}`);
   const shot = await wd('GET', `/session/${session}/screenshot`);
   writeFileSync(join(results, 'webkit-goal-archive.png'), Buffer.from(shot, 'base64'));
+  // The ПриватБанк envelope (В-628): a link and a QR code under the stream.
+  const envelope = { title: 'Конверт на дрон', url: 'https://www.privat24.ua/send/abc123', raised: 1500, goal: 10000 };
+  const kept = await inPage(session, `fetch("/api/v1/admin/privat-envelope", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));`, [JSON.stringify(envelope)]);
+  check(kept === 200, `saving an envelope in WebKit: ${kept}`);
+  errors = errors.concat(await visit(session, '/', '.envelope-card svg.qr-code', 'envelope'));
+  const link = await wd('POST', `/session/${session}/execute/sync`, { script: 'const card = document.querySelector(".envelope-card"); card.scrollIntoView(); return card.querySelector("a.button").href;', args: [] });
+  check(link === envelope.url, `the envelope's button: ${link}`);
+  const card = await wd('GET', `/session/${session}/screenshot`);
+  writeFileSync(join(results, 'webkit-envelope.png'), Buffer.from(card, 'base64'));
   if (errors.length) throw new Error(`channel-goals: ${errors.join('; ')}`);
 }
 

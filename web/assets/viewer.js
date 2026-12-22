@@ -522,6 +522,21 @@ function jarCard(jar) {
     jar.url ? el('a', { class: 'button primary support-button', href: jar.url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null);
 }
 
+/** The streamer's ПриватБанк envelope (В-628): its link, a QR code for a phone and the sums they enter by hand. */
+async function envelopeCard(envelope) {
+  const { qrSvg } = await import('./qr-draw.js');
+  const hryvnias = (sum) => new Intl.NumberFormat(document.documentElement.lang).format(sum);
+  const sum = envelope.raised == null ? null
+    : envelope.goal ? t('jarProgress').replace('{raised}', hryvnias(envelope.raised)).replace('{goal}', hryvnias(envelope.goal))
+      : t('jarRaised').replace('{raised}', hryvnias(envelope.raised));
+  return el('article', { class: 'panel support-board envelope-card' },
+    el('h3', { text: envelope.title || t('envelopeTitle') }),
+    envelope.percent != null ? el('progress', { class: 'goal-bar', max: '100', value: String(envelope.percent), 'aria-label': sum }) : null,
+    sum ? el('small', { class: 'goal-sum', text: sum }) : null,
+    envelope.qr ? el('div', { class: 'envelope-qr' }, qrSvg(envelope.qr, { title: t('envelopeQr') })) : null,
+    el('a', { class: 'button primary support-button', href: envelope.url, rel: 'noopener noreferrer', target: '_blank', text: t('envelopeButton') }));
+}
+
 /** Earlier fundraising goals (В-629): what each raised, folded so it does not crowd the stream. */
 function archiveCard(archive, currency) {
   const date = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium' });
@@ -548,6 +563,7 @@ async function addFundGoal(target) {
     const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency), give) : null;
     place('.fund-goal-card', card);
     place('.jar-card', answer?.jar ? jarCard(answer.jar) : null);
+    place('.envelope-card', answer?.envelope ? await envelopeCard(answer.envelope) : null);
     place('.goal-archive-card', answer?.archive?.length ? archiveCard(answer.archive, answer.currency) : null);
   };
   // A card replaces its old self in place, so the panels under the stream do not jump around.

@@ -12,10 +12,56 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) fn routes() -> Router<Arc<App>> {
-    Router::new().route(
-        "/api/v1/admin/privatbank",
-        get(state).put(connect).delete(disconnect),
-    )
+    Router::new()
+        .route(
+            "/api/v1/admin/privatbank",
+            get(state).put(connect).delete(disconnect),
+        )
+        .route(
+            "/api/v1/admin/privat-envelope",
+            get(envelope).put(save_envelope).delete(remove_envelope),
+        )
+}
+
+async fn envelope(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(serde_json::to_value(
+        crate::privat_envelope::load(&app).await?,
+    )?))
+}
+
+#[derive(Deserialize)]
+struct EnvelopeBody {
+    #[serde(default)]
+    title: String,
+    url: String,
+    #[serde(default)]
+    raised: Option<i64>,
+    #[serde(default)]
+    goal: Option<i64>,
+}
+
+/// Saves the envelope: its title, link and, if the streamer wishes, the sums they update by hand.
+async fn save_envelope(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<EnvelopeBody>,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    let envelope =
+        crate::privat_envelope::Envelope::new(&body.title, &body.url, body.raised, body.goal)
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    crate::privat_envelope::save(&app, &owner.display_name, &envelope).await?;
+    Ok(Json(serde_json::to_value(envelope)?))
+}
+
+async fn remove_envelope(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    crate::privat_envelope::remove(&app, &owner.display_name).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn state(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {

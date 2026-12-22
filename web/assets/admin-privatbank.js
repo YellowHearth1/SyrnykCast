@@ -4,9 +4,37 @@
 import { api, el, formatTime } from './common.js';
 import { card, check, field, flash, input, outsideLink, run } from './admin-ui.js';
 
+/** «Конверт»: any card holder's envelope, with the sums the streamer enters by hand (В-628). */
+function envelopeCard(envelope, reload) {
+  const title = input(envelope?.title || '', { maxLength: 60, placeholder: 'На новий мікрофон' });
+  const url = input(envelope?.url || '', { type: 'url', spellcheck: false, placeholder: 'https://…privat24.ua/…' });
+  const raised = input(envelope?.raised ?? '', { type: 'number', min: 0, max: 100000000, step: 1 });
+  const goal = input(envelope?.goal ?? '', { type: 'number', min: 1, max: 100000000, step: 1 });
+  const number = (field) => (field.value.trim() === '' ? null : Number(field.value));
+  const save = el('button', { class: 'primary', type: 'button', text: envelope ? 'Зберегти' : 'Показати конверт', onclick: async () => {
+    const body = { title: title.value, url: url.value, raised: number(raised), goal: number(goal) };
+    if (await run(() => api('/api/v1/admin/privat-envelope', { method: 'PUT', body }), 'Конверт збережено.')) reload();
+  } });
+  const remove = envelope ? el('button', { class: 'danger', type: 'button', text: 'Прибрати', onclick: async () => {
+    if (!confirm('Прибрати конверт із сайту? Сам конверт у Приват24 лишиться.')) return;
+    if (await run(() => api('/api/v1/admin/privat-envelope', { method: 'DELETE' }), 'Конверт прибрано.')) reload();
+  } }) : null;
+  return card('Конверт ПриватБанку',
+    el('p', { class: 'note', text: 'Конверт може відкрити будь-хто з карткою ПриватБанку. Під етером з\'явиться картка з кнопкою «Поповнити конверт» і QR-кодом для телефона. ПриватБанк не дає API для конвертів, тож сайт не бачить поповнень: суму ви за бажання оновлюєте тут вручну, а донати з конверта не з\'являються в чаті.' }),
+    el('ol', {},
+      el('li', { text: 'У застосунку Приват24 відкрийте «Конверти», виберіть конверт і натисніть «Поділитися» → «Посилання для поповнення».' }),
+      el('li', { text: 'Вставте посилання сюди. Підходять лише посилання на privat24.ua чи privatbank.ua.' }),
+      el('li', { text: 'Щоб показати поступ на екрані етеру, створіть у Конвертах віджет для OBS і додайте його в OBS як «Браузер».' })),
+    field('Назва', title, 'Порожня показує «Конверт ПриватБанку».'),
+    field('Посилання для поповнення', url, ''),
+    el('div', { class: 'grid-2' }, field('Зібрано, грн (за бажанням)', raised, 'Порожнє поле ховає суму.'), field('Ціль, грн (за бажанням)', goal, 'Разом із сумою показує смужку.')),
+    envelope?.updated_at ? el('p', { class: 'note', text: `Оновлено: ${formatTime(envelope.updated_at)}.` }) : null,
+    el('div', { class: 'row' }, save, remove));
+}
+
 /** The section; `reload` draws it again after a change. */
 export async function privatbankPanel(reload) {
-  const status = await api('/api/v1/admin/privatbank');
+  const [status, envelope] = await Promise.all([api('/api/v1/admin/privatbank'), api('/api/v1/admin/privat-envelope')]);
   const li = (...parts) => el('li', {}, ...parts);
   const token = input('', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: status ? 'Збережено. Вставте новий, щоб замінити' : '' });
   const account = input('', { spellcheck: false, placeholder: status ? `Рахунок, що закінчується на ${status.account_end}` : 'UA…' });
@@ -27,6 +55,7 @@ export async function privatbankPanel(reload) {
       el('span', { class: `pill ${status.connected ? 'ok' : status.error ? 'bad' : ''}`, text: status.connected ? 'працює' : status.error ? 'помилка' : 'перевіряю…' }))
     : el('p', { class: 'note', text: 'Ще не підключено.' });
   return [
+    envelopeCard(envelope, reload),
     card('Рахунок ФОП у ПриватБанку',
       el('p', { class: 'note', text: 'Для звичайних карток ПриватБанк не дає API, а для рахунку ФОП є Автоклієнт: токен лише для читання балансів і виписок. Сервер читає виписку раз на хвилину. Переказ із кодом гаманця SC-… або словом «донат» у призначенні з\'являється в чаті рядком «Підтримка», поповнює гаманець глядача й іде в ціль збору.' }),
       el('p', { class: 'note', text: 'На рахунок ФОП приходять і оплати клієнтів, тому інші надходження сервер пропускає, якщо ви не позначите, що кожне надходження — донат. Ім\'я платника в чат не потрапляє, а призначення — лише якщо ви це ввімкнете: банк платника часто дописує туди ПІБ або номер договору.' }),

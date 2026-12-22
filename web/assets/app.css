@@ -1203,3 +1203,6 @@ a.button.primary { display: inline-flex; align-items: center; justify-self: star
 /* Earlier fundraising goals under the stream (В-629): folded, one line each. */
 .goal-archive { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .goal-archive-card summary { cursor: pointer; font-weight: 600; }
+/* The ПриватБанк envelope's QR code (В-628): small enough to sit in the card, large enough for a phone. */
+.envelope-qr { width: min(160px, 60%); justify-self: center; }
+.envelope-qr .qr-code { width: 100%; height: auto; }

@@ -6308,6 +6308,57 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_privatbank_envelope_shows_its_link_qr_code_and_the_sums_the_owner_enters() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    assert_eq!(olena.get("/api/v1/goal").await.1["envelope"], Value::Null);
+
+    // Only a link to the bank's own sites is taken, and only from the owner.
+    let look_alike = json!({"url": "https://privat24.ua.example.com/send/abc"});
+    let (status, refused) = owner.put("/api/v1/admin/privat-envelope", look_alike).await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("privat24.ua"), "{refused}");
+    let envelope = json!({"title": " На  дрон ", "url": "https://www.privat24.ua/send/abc123",
+        "raised": 1500, "goal": 10000});
+    assert_eq!(
+        olena
+            .put("/api/v1/admin/privat-envelope", envelope.clone())
+            .await
+            .0,
+        403
+    );
+    let (status, saved) = owner.put("/api/v1/admin/privat-envelope", envelope).await;
+    assert_eq!(status, 200, "{saved}");
+    let shown = olena.get("/api/v1/goal").await.1["envelope"].clone();
+    assert_eq!(
+        (&shown["title"], &shown["url"], &shown["percent"]),
+        (
+            &json!("На дрон"),
+            &json!("https://www.privat24.ua/send/abc123"),
+            &json!(15)
+        ),
+        "{shown}"
+    );
+    assert!(shown["qr"]["size"].as_u64().is_some_and(|size| size >= 21));
+
+    assert_eq!(
+        owner
+            .json(
+                reqwest::Method::DELETE,
+                "/api/v1/admin/privat-envelope",
+                None
+            )
+            .await
+            .0,
+        200
+    );
+    assert_eq!(olena.get("/api/v1/goal").await.1["envelope"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn transfers_to_a_privatbank_sole_trader_account_count_as_donations() {
     let h = harness().await;
     let owner = owner(&h).await;

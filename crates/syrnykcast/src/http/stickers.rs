@@ -241,7 +241,27 @@ async fn goal(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         "jar": crate::monobank::public_progress(&app).await?,
         // Earlier goals and what each raised (В-629).
         "archive": crate::fund_goal::archive(&app).await?,
+        // The streamer's ПриватБанк envelope, with a QR code of its link (В-628).
+        "envelope": envelope_view(&app).await?,
     })))
+}
+
+/// The envelope as viewers see it; none on a free site, which takes no money.
+async fn envelope_view(app: &App) -> ApiResult<Option<Value>> {
+    if app.site().free_site {
+        return Ok(None);
+    }
+    Ok(crate::privat_envelope::load(app).await?.map(|envelope| {
+        json!({
+            "title": envelope.title,
+            "url": envelope.url,
+            "raised": envelope.raised,
+            "goal": envelope.goal,
+            "percent": envelope.percent(),
+            "updated_at": envelope.updated_at,
+            "qr": crate::qr::code(&envelope.url),
+        })
+    }))
 }
 
 /// Takes an earlier goal out of the archive.
