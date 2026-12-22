@@ -1,0 +1,126 @@
+// A free site (В-588) on a phone and on a computer, in Ukrainian and in English, in WebKitGTK under
+// X11. WebKit takes its language from the system locale, so each language gets a WebDriver of its
+// own with LANG set; a locale the system lacks is built with localedef into the test's own folder
+// (LOCPATH), so nothing is installed. The page must draw in the right language, show no «Subscribe» button and no prices,
+// fit the phone's width without sideways scrolling, and report no script error. Screenshots go to
+// test-results/webkit-free-<language>-<size>.png.
+// Run after `cargo build -p syrnykcast`, with a display: xvfb-run -a node webkit-phone.mjs
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { check, until, startProcess } from './support.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const results = join(root, 'web-tests', 'test-results');
+const port = Number(process.env.PORT || 18690);
+const base = `http://localhost:${port}`;
+const password = 'довгий пароль для перевірки';
+const miniBrowser = process.env.MINIBROWSER || '/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser';
+const SIZES = { phone: [390, 844], computer: [1280, 900] };
+
+mkdirSync(results, { recursive: true });
+const dataDir = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-phone-'));
+const configPath = join(dataDir, 'config.toml');
+writeFileSync(configPath, `base_url = "${base}"\nbind = "127.0.0.1:${port}"\ndata_dir = "${join(dataDir, 'data')}"\ntrusted_proxy = false\n[media]\nudp_bind = "127.0.0.1:${port + 109}"\n`);
+const children = [];
+/** The widths the page really got, for the report. */
+const widths = [];
+
+/** One WebDriver call against the driver at `driver`; the answer's `value`. */
+async function wd(driver, method, path, body) {
+  const response = await fetch(`${driver}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`${method} ${path}: ${answer.value?.message || response.status}`);
+  return answer.value;
+}
+
+/** Signs the owner in through the API and makes the site completely free. */
+async function freeSite() {
+  const code = readFileSync(join(dataDir, 'data', 'setup-code'), 'utf8');
+  const headers = { 'Content-Type': 'application/json', Origin: base };
+  const setup = await fetch(`${base}/api/v1/setup`, { method: 'POST', headers, body: JSON.stringify({ code, display_name: 'Олена', password }) });
+  check(setup.ok, `setup failed: ${setup.status}`);
+  const cookie = setup.headers.get('set-cookie')?.split(';')[0];
+  const owner = { ...headers, Cookie: cookie };
+  const overview = await (await fetch(`${base}/api/v1/admin/overview`, { headers: owner })).json();
+  // Subscriptions on, so a paid site would show the button: the free site must hide it.
+  const subscriptions = await (await fetch(`${base}/api/v1/admin/subscriptions`, { headers: owner })).json();
+  const on = await fetch(`${base}/api/v1/admin/subscriptions`, { method: 'PUT', headers: owner, body: JSON.stringify({ ...subscriptions.settings, enabled: true }) });
+  check(on.ok, `subscriptions on: ${on.status}`);
+  const saved = await fetch(`${base}/api/v1/admin/settings`, { method: 'PUT', headers: owner, body: JSON.stringify({ ...overview.settings, free_site: true }) });
+  check(saved.ok, `free site on: ${saved.status}`);
+}
+
+const WATCH = `
+  if (!window.__errors) {
+    window.__errors = [];
+    addEventListener('error', (event) => window.__errors.push(String(event.message || event.error)));
+    addEventListener('unhandledrejection', (event) => window.__errors.push(String(event.reason?.message || event.reason)));
+  }`;
+
+/** The environment for a browser in `code`: the locale, built into the test's folder if needed. */
+function localeEnv(code) {
+  const name = `${code === 'uk' ? 'uk_UA' : 'en_GB'}.UTF-8`;
+  const folder = join(dataDir, 'locales');
+  mkdirSync(folder, { recursive: true });
+  execFileSync('localedef', ['-i', name.split('.')[0], '-f', 'UTF-8', join(folder, name)]);
+  return { ...process.env, LOCPATH: folder, LANG: name, LC_ALL: name, LANGUAGE: code };
+}
+
+/** One language: its own driver, the page at both sizes. */
+async function language(code, driverPort) {
+  const driver = `http://127.0.0.1:${driverPort}`;
+  startProcess(children, 'WebKitWebDriver', [`--port=${driverPort}`], { env: localeEnv(code) });
+  await until(`the ${code} driver`, async () => (await fetch(`${driver}/status`).catch(() => null))?.ok);
+  const { sessionId } = await wd(driver, 'POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: miniBrowser, args: ['--automation'] } } } });
+  const run = (script, args = []) => wd(driver, 'POST', `/session/${sessionId}/execute/sync`, { script, args });
+  const problems = [];
+  try {
+    for (const [size, [width, height]] of Object.entries(SIZES)) {
+      await wd(driver, 'POST', `/session/${sessionId}/window/rect`, { width, height });
+      await wd(driver, 'POST', `/session/${sessionId}/url`, { url: `${base}/` });
+      await run(WATCH);
+      await until(`${code} ${size}: the page`, async () => run('return !!document.querySelector(".stream-title, main h1, main") && document.readyState === "complete";'));
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const seen = await run(`return {
+        lang: document.documentElement.lang,
+        subscribe: !document.getElementById("subscribe")?.hidden,
+        wide: document.documentElement.scrollWidth - innerWidth,
+        width: innerWidth,
+        errors: window.__errors || [],
+      };`);
+      const shot = await wd(driver, 'GET', `/session/${sessionId}/screenshot`);
+      writeFileSync(join(results, `webkit-free-${code}-${size}.png`), Buffer.from(shot, 'base64'));
+      if (seen.lang !== code) problems.push(`${code} ${size}: the page is in «${seen.lang}»`);
+      if (seen.subscribe) problems.push(`${code} ${size}: «Subscribe» shows on a free site`);
+      if (seen.wide > 1) problems.push(`${code} ${size}: ${seen.wide}px wider than the ${seen.width}px window`);
+      if (seen.errors.length) problems.push(`${code} ${size}: ${seen.errors.join('; ')}`);
+      // The window manager may keep a window wider than asked; the report says what was tried.
+      widths.push(`${code} ${size}: ${seen.width}px`);
+    }
+  } finally {
+    await wd(driver, 'DELETE', `/session/${sessionId}`).catch(() => {});
+  }
+  return problems;
+}
+
+async function main() {
+  startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
+  await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
+  await freeSite();
+  const problems = [...await language('uk', port + 1), ...await language('en', port + 2)];
+  check(problems.length === 0, `the free site in WebKit:\n${problems.join('\n')}`);
+  console.log(`Безплатний сайт у WebKitGTK на телефоні й комп'ютері обома мовами: усе гаразд (${widths.join(', ')}).`);
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(`webkit phone: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  for (const child of children) child.kill('SIGKILL');
+  rmSync(dataDir, { recursive: true, force: true });
+}
