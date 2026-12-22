@@ -163,6 +163,25 @@ async function lookFromAccount(session) {
 async function phoneWindows(session) {
   await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
   const problems = [];
+  // The ПриватБанк envelope's card with its QR code, under the stream on the phone.
+  const saved = await wd('POST', `/session/${session}/execute/async`, {
+    script: 'fetch("/api/v1/admin/privat-envelope", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "На дрон", url: "https://www.privat24.ua/send/example", raised: 1500, goal: 10000 }) }).then((r) => arguments[0](r.status));',
+    args: [],
+  });
+  check(saved === 200, `the envelope: ${saved}`);
+  // On a phone the description and its cards sit in the «Про канал» tab, drawn when it opens.
+  const envelopeErrors = await visit(session, '/', '#tab-about', 'phone-envelope');
+  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.getElementById("tab-about").click();', args: [] });
+  await until('the envelope card in the tab', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector("#about .envelope-card .envelope-qr svg");', args: [] }));
+  const card = await wd('POST', `/session/${session}/execute/sync`, {
+    script: `const card = document.querySelector('#about .envelope-card'); card.scrollIntoView(); const box = card.getBoundingClientRect();
+      return { left: Math.round(box.left), right: Math.round(box.right), width: innerWidth, href: card.querySelector('a.button')?.getAttribute('href'), errors: window.__errors || [] };`,
+    args: [],
+  });
+  writeFileSync(join(results, 'webkit-phone-envelope.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  if (card.left < -1 || card.right > card.width + 1) problems.push(`envelope: the card spans ${card.left}..${card.right} of ${card.width}px`);
+  if (card.href !== 'https://www.privat24.ua/send/example') problems.push(`envelope: the button leads to ${card.href}`);
+  if (envelopeErrors.length || card.errors.length) problems.push(`envelope: ${[...envelopeErrors, ...card.errors].join('; ')}`);
   const windows = [
     ['account', 'button.account-button', 'dialog[open]'],
     ['look', '#look-slot button', 'dialog#look[open]'],

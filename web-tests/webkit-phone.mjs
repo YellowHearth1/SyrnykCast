@@ -63,6 +63,9 @@ async function freeSite() {
   check(on.ok, `subscriptions on: ${on.status}`);
   const saved = await fetch(`${base}/api/v1/admin/settings`, { method: 'PUT', headers: owner, body: JSON.stringify({ ...overview.settings, free_site: true }) });
   check(saved.ok, `free site on: ${saved.status}`);
+  // A ПриватБанк envelope: a free site takes no money, so its card must not show.
+  const envelope = await fetch(`${base}/api/v1/admin/privat-envelope`, { method: 'PUT', headers: owner, body: JSON.stringify({ title: 'На дрон', url: 'https://www.privat24.ua/send/example', raised: 1500, goal: 10000 }) });
+  check(envelope.ok, `the envelope: ${envelope.status}`);
 }
 
 const WATCH = `
@@ -101,6 +104,7 @@ async function language(code, driverPort) {
         subscribe: !document.getElementById("subscribe")?.hidden,
         wide: document.documentElement.scrollWidth - innerWidth,
         width: innerWidth,
+        envelope: !!document.querySelector(".envelope-card"),
         errors: window.__errors || [],
       };`);
       const shot = await wd(driver, 'GET', `/session/${sessionId}/screenshot`);
@@ -108,6 +112,7 @@ async function language(code, driverPort) {
       if (seen.lang !== code) problems.push(`${code} ${size}: the page is in «${seen.lang}»`);
       if (seen.subscribe) problems.push(`${code} ${size}: «Subscribe» shows on a free site`);
       if (seen.wide > 1) problems.push(`${code} ${size}: ${seen.wide}px wider than the ${seen.width}px window`);
+      if (seen.envelope) problems.push(`${code} ${size}: the ПриватБанк envelope shows on a free site`);
       if (seen.errors.length) problems.push(`${code} ${size}: ${seen.errors.join('; ')}`);
       // The window manager may keep a window wider than asked; the report says what was tried.
       widths.push(`${code} ${size}: ${seen.width}px`);
