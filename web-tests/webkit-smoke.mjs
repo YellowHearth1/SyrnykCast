@@ -310,6 +310,33 @@ async function stickerBan(session) {
     document.querySelector('.messages .msg img.sticker').closest('.msg').click();
     [...document.querySelectorAll('.msg-actions button')].find((button) => button.textContent === 'Ban sticker').click();`);
   await until('the banned sticker', async () => js('return !!document.querySelector(".messages .msg .sticker-banned") && !document.querySelector(".messages .msg img.sticker");'));
+  // «Ban sticker set» (В-771): a sticker from the owner's own pack names its pack, so the whole
+  // pack goes at once.
+  const packed = await inPage(session, `const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 128;
+    const paint = canvas.getContext('2d'); paint.fillStyle = '#c53'; paint.fillRect(0, 0, 128, 128);
+    const done = arguments[0];
+    const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    canvas.toBlob(async (blob) => {
+      const on = await fetch('/api/v1/admin/packs', json('PUT', { enabled: true, review: false }));
+      // Own packs come with a subscription, so the owner grants one to themselves.
+      const me = (await (await fetch('/api/v1/me')).json()).viewer.id;
+      const grant = await fetch('/api/v1/admin/subscriptions/grant', json('POST', { person_id: me, tier: 1, months: 1 }));
+      if (grant.status !== 200) return done(['grant', grant.status, await grant.text()]);
+      const made = await fetch('/api/v1/me/packs', json('POST', { name: 'Котики', kind: 'stickers' }));
+      if (made.status !== 200) return done(['pack', made.status, await made.text()]);
+      const pack = (await made.json()).id;
+      const item = await fetch('/api/v1/me/packs/' + pack + '/items/mur?mode=manual', { method: 'POST', body: blob });
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const sent = await fetch('/api/v1/me/stickers', json('POST', { name: 'mur', pack }));
+      done([on.status, made.status, item.status, sent.status, pack]);
+    }, 'image/png');`, []);
+  check(packed.slice(0, 4).every((status) => status === 200), `a sticker from an own pack: ${JSON.stringify(packed)}`);
+  await until('the pack sticker in the chat', async () => js('return !!document.querySelector(".messages .msg img.sticker");'));
+  await js(`document.querySelector('.messages .msg img.sticker').closest('.msg').click();
+    [...document.querySelectorAll('.msg-actions button')].find((button) => button.textContent === 'Ban sticker set').click();`);
+  await until('the banned pack', async () => js('return document.querySelectorAll(".messages .msg .sticker-banned").length >= 2 && !document.querySelector(".messages .msg img.sticker");'));
+  const bans = await inPage(session, 'fetch("/api/v1/mod/sticker-bans").then((r) => r.json()).then(arguments[0], (error) => arguments[0]({ error: String(error) }));', []);
+  check(JSON.stringify(bans).includes('Котики'), `the pack in the bans list: ${JSON.stringify(bans).slice(0, 300)}`);
   if (errors.length) throw new Error(`sticker ban: ${errors.join('; ')}`);
 }
 
