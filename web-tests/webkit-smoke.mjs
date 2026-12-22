@@ -136,6 +136,7 @@ async function channelGoals(session) {
   check(link === envelope.url, `the envelope's button: ${link}`);
   const card = await wd('GET', `/session/${session}/screenshot`);
   writeFileSync(join(results, 'webkit-envelope.png'), Buffer.from(card, 'base64'));
+  errors = errors.concat(await visit(session, '/qr?for=envelope', '#qr svg.qr-code', 'qr-envelope'));
   if (errors.length) throw new Error(`channel-goals: ${errors.join('; ')}`);
 }
 

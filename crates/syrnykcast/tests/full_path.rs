@@ -6343,6 +6343,12 @@ async fn a_privatbank_envelope_shows_its_link_qr_code_and_the_sums_the_owner_ent
         "{shown}"
     );
     assert!(shown["qr"]["size"].as_u64().is_some_and(|size| size >= 21));
+    // The same code for the stream screen, at /qr?for=envelope.
+    let codes = olena.get("/api/v1/qr").await.1;
+    assert_eq!(
+        codes["envelope"]["url"],
+        "https://www.privat24.ua/send/abc123"
+    );
 
     assert_eq!(
         owner

@@ -84,10 +84,11 @@ Safeguards:
 ## A QR code on the stream screen
 
 A viewer points the phone's camera at the code and opens your donation page or the site itself. In the **Donatello**
-section, the card with QR codes for the stream screen shows both codes and the addresses for OBS:
+section, the card with QR codes for the stream screen shows the codes and the addresses for OBS:
 
 - `/qr` — the code of your site;
-- `/qr?for=donatello` — the code of the donatello.to page; it appears when Donatello is connected.
+- `/qr?for=donatello` — the code of the donatello.to page; it appears when Donatello is connected;
+- `/qr?for=envelope` — the code of the ПриватБанк envelope; it appears once you add the envelope ([ПриватБанк](privatbank.md)).
 
 In OBS: **Sources → + → Browser**, paste the address, for example width 300 and height 340. The code fills the source's
 height and stays square, so the size is set by the source itself. The background is transparent, the code is on a white

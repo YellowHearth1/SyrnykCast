@@ -2024,7 +2024,7 @@ async function donatelloPanel() {
 /** QR codes for the stream screen (В-580): the site and the Donatello page, each as its own OBS page. */
 async function qrCodesCard() {
   const codes = await api('/api/v1/qr');
-  const shown = [['site', 'Сайт'], ['donatello', 'Donatello']].filter(([key]) => codes[key]);
+  const shown = [['site', 'Сайт'], ['donatello', 'Donatello'], ['envelope', 'Конверт ПриватБанку']].filter(([key]) => codes[key]);
   return card('QR-коди для екрана етеру',
     el('p', { class: 'note', text: 'Глядач наводить камеру телефона на код і відкриває ваш сайт чи сторінку донатів. Додайте адресу в OBS як «Браузер» (Browser Source): код заповнює висоту джерела, тож розмір задається самим джерелом. Фон прозорий, код на білій картці з адресою під ним.' }),
     el('div', { class: 'qr-previews' }, ...shown.map(([key, name]) => qrSvg(codes[key], { label: codes[key].label, title: `${name}: ${codes[key].url}` }))),

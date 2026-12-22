@@ -20,7 +20,7 @@ pub fn code(text: &str) -> Option<Value> {
 }
 
 /// A code with its address and the short text printed under it: the address without `https://`.
-fn labelled(url: &str) -> Option<Value> {
+pub(crate) fn labelled(url: &str) -> Option<Value> {
     let mut value = code(url)?;
     let label = url
         .trim_start_matches("https://")

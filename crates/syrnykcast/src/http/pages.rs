@@ -88,9 +88,19 @@ async fn setup_page(state: State<Arc<App>>) -> Response {
     page(state, name).await
 }
 
-/// The QR codes for the stream screen (В-580): public, like the addresses they hold.
+/// The QR codes for the stream screen (В-580): public, like the addresses they hold. The
+/// ПриватБанк envelope's code is there too while the streamer shows the envelope (В-628).
 async fn qr_codes(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
-    Json(crate::qr::public_codes(&app))
+    let mut codes = crate::qr::public_codes(&app);
+    let envelope = if app.site().free_site {
+        None
+    } else {
+        crate::privat_envelope::load(&app).await.ok().flatten()
+    };
+    codes["envelope"] = envelope
+        .and_then(|envelope| crate::qr::labelled(&envelope.url))
+        .unwrap_or_default();
+    Json(codes)
 }
 
 async fn page(State(app): State<Arc<App>>, name: &'static str) -> Response {
