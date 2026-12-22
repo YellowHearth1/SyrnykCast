@@ -150,6 +150,43 @@ async function lookFromAccount(session) {
   if (errors.length) throw new Error(`look-from-account: ${errors.join('; ')}`);
 }
 
+/**
+ * The viewer's windows on a narrow screen: the account, the look and the emoji menu must fit the
+ * window and leave the page without sideways scrolling. «Subscribe» needs Donatello or a monobank
+ * jar to open, which this test has not.
+ */
+async function phoneWindows(session) {
+  await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
+  const problems = [];
+  const windows = [
+    ['account', 'button.account-button', 'dialog[open]'],
+    ['look', '#look-slot button', 'dialog#look[open]'],
+    ['emoji', '.emote-toggle', '.emote-menu'],
+  ];
+  try {
+    for (const [label, opener, shown] of windows) {
+      const errors = await visit(session, '/', opener, `phone-${label}`);
+      await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector(arguments[0]).click();', args: [opener] });
+      await until(`the ${label} window`, async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(arguments[0]);', args: [shown] }));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const seen = await wd('POST', `/session/${session}/execute/sync`, {
+        script: `const box = document.querySelector(arguments[0]).getBoundingClientRect();
+          scrollTo(10000, scrollY); const moved = scrollX; scrollTo(0, scrollY);
+          return { left: Math.round(box.left), right: Math.round(box.right), width: innerWidth, moved, errors: window.__errors || [] };`,
+        args: [shown],
+      });
+      const shot = await wd('GET', `/session/${session}/screenshot`);
+      writeFileSync(join(results, `webkit-phone-${label}.png`), Buffer.from(shot, 'base64'));
+      if (seen.left < -1 || seen.right > seen.width + 1) problems.push(`${label}: the window spans ${seen.left}..${seen.right} of ${seen.width}px`);
+      if (seen.moved > 1) problems.push(`${label}: the page scrolls ${seen.moved}px sideways`);
+      if (errors.length || seen.errors.length) problems.push(`${label}: ${[...errors, ...seen.errors].join('; ')}`);
+    }
+  } finally {
+    await wd('POST', `/session/${session}/window/rect`, { width: 1280, height: 900 });
+  }
+  check(problems.length === 0, `the viewer's windows on a narrow screen:\n${problems.join('\n')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -186,6 +223,7 @@ async function main() {
     await favouriteEmoji(session);
     await channelGoals(session);
     await lookFromAccount(session);
+    await phoneWindows(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
