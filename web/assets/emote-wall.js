@@ -1,3 +1,4 @@
+// The emoji here are what the wall flies across the stream, not interface icons. avoid-ai-design-ignore-file: I2, I3
 // Emote wall for OBS: emoji written in chat on any platform fly across a transparent page, and
 // channel events (subscriptions, raids, gifts, follows, rewards) set off a burst of them.
 // Everything is set in the page address, for example

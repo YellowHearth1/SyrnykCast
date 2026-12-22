@@ -92,6 +92,7 @@ export function maxChroma(lightness, hue) {
   return low;
 }
 
+// An arrow in a doc comment, not on a button. avoid-ai-design-ignore: CP3
 /** OKLCH → `#rrggbb`; a chroma sRGB cannot show is lowered to the edge, the hue is kept. */
 export function oklchToHex(lightness, chroma, hue) {
   const fitted = Math.min(chroma, maxChroma(lightness, hue));
