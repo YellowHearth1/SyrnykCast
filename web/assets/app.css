@@ -210,6 +210,9 @@ code { font-family: ui-monospace, monospace; }
 .panel h3 { margin: 0 0 6px; font-size: 1.07rem; font-weight: 700; }
 .panel .panel-text { white-space: normal; }
 .panels .panel.is-wide { grid-column: 1 / -1; }
+.panel-picture { display: block; max-width: 100%; height: auto; margin: 0 0 8px; border-radius: var(--radius); }
+.panel-picture-link { display: block; }
+.panel-picture-preview { display: block; max-width: 240px; height: auto; border-radius: var(--radius); }
 .panel-line { display: block; min-height: 1.2em; white-space: pre-wrap; }
 .panel-big { color: var(--text); font-size: 1.15rem; font-weight: 700; }
 .panel-small { font-size: .82rem; }

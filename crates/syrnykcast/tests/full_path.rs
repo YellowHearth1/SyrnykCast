@@ -6308,6 +6308,53 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_panel_keeps_its_picture_width_and_description() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let uploaded: Value = owner
+        .client
+        .post(format!(
+            "{}/api/v1/admin/channel-image/panel?mode=manual",
+            h.base
+        ))
+        .header("Origin", &h.base)
+        .header("Cookie", owner.cookie_header())
+        .body(png_file(320, 160))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let hash = uploaded["hash"].as_str().unwrap().to_owned();
+    // A panel's picture changes neither the channel's picture nor its banner (В-572).
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    assert_ne!(settings["channel_avatar"], json!(hash));
+    settings["panels"] = json!([
+        {"title": "Розклад", "text": "# Щовечора", "link_url": "https://example.org/plan",
+         "link_title": "", "wide": true, "image": hash, "image_alt": " Таблиця етерів "},
+        {"title": "Друга", "text": "", "link_url": "", "link_title": "", "image": "../secret.key"}
+    ]);
+    let (status, body) = owner.put("/api/v1/admin/settings", settings).await;
+    assert_eq!(status, 200, "{body}");
+    let panels = Browser::new(&h.base).get("/api/v1/channel").await.1["panels"].clone();
+    assert_eq!(
+        (
+            &panels[0]["image"],
+            &panels[0]["image_alt"],
+            &panels[0]["wide"]
+        ),
+        (&json!(hash), &json!("Таблиця етерів"), &json!(true))
+    );
+    assert_eq!(
+        panels[1]["image"],
+        Value::Null,
+        "only a stored picture's hash is kept"
+    );
+    assert_eq!(panels[1]["wide"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_streamer_chooses_where_pages_show_the_running_choice() {
     let h = harness().await;
     let owner = owner(&h).await;

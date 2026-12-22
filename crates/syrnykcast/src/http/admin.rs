@@ -631,9 +631,14 @@ async fn upload_channel_image(
     let image_kind = match kind.as_str() {
         "avatar" => ImageKind::Avatar,
         "banner" => ImageKind::Banner,
+        "panel" => ImageKind::Panel,
         _ => return Err(ApiError::NotFound),
     };
     let (hash, _, size) = store_upload(&app, image_kind, &query.mode, body.to_vec()).await?;
+    // A panel's picture is saved with its panel, when the owner saves the panels (В-572).
+    if image_kind == ImageKind::Panel {
+        return Ok(Json(json!({ "hash": hash, "bytes": size })));
+    }
     let mut settings = (*app.site()).clone();
     if image_kind == ImageKind::Avatar {
         settings.channel_avatar = Some(hash.clone());

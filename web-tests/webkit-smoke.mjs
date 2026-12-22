@@ -198,6 +198,31 @@ async function panelMarks(session) {
 }
 
 /**
+ * A panel's picture (В-572): uploaded as the panel's own picture and saved with the panel, it shows
+ * on the viewer's page with its description and leads where the panel's link does.
+ */
+async function panelPicture(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const saved = await inPage(session, `const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 160;
+    const paint = canvas.getContext('2d'); paint.fillStyle = '#c9822b'; paint.fillRect(0, 0, 320, 160);
+    const done = arguments[0];
+    canvas.toBlob(async (blob) => {
+      const uploaded = await (await fetch('/api/v1/admin/channel-image/panel?mode=manual', { method: 'POST', body: blob })).json();
+      const overview = await (await fetch('/api/v1/admin/overview')).json();
+      const settings = overview.settings;
+      settings.panels = [{ ...settings.panels[0], image: uploaded.hash, image_alt: 'Таблиця етерів', link_url: 'https://example.org/plan' }, ...settings.panels.slice(1)];
+      const response = await fetch('/api/v1/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
+      done(response.status);
+    }, 'image/png');`, []);
+  check(saved === 200, `saving a panel's picture: ${saved}`);
+  const errors = await visit(session, '/', '#about-desktop .panel-picture-link img.panel-picture', 'panel-picture');
+  await until('the panel picture loaded', async () => js('const image = document.querySelector("#about-desktop img.panel-picture"); return image.complete && image.naturalWidth === 320;'));
+  const seen = await js('const image = document.querySelector("#about-desktop img.panel-picture"); return { alt: image.alt, href: image.closest("a").getAttribute("href") };');
+  check(seen.alt === 'Таблиця етерів' && seen.href.includes('example.org'), `the panel's picture: ${JSON.stringify(seen)}`);
+  if (errors.length) throw new Error(`panel picture: ${errors.join('; ')}`);
+}
+
+/**
  * A poll above the chat folds away with «Пізніше» into one line with its time left, stays folded
  * after a reload of the page, and opens again from that line (В-635…В-637).
  */
@@ -433,6 +458,7 @@ async function main() {
     await channelGoals(session);
     await lookFromAccount(session);
     await panelMarks(session);
+    await panelPicture(session);
     await foldedPoll(session);
     await tomatoes(session);
     await phoneWindows(session);

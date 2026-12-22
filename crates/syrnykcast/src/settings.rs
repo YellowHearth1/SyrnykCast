@@ -50,6 +50,12 @@ pub struct ChannelPanel {
     /// Spans the whole width of the panels instead of one column (В-575).
     #[serde(default)]
     pub wide: bool,
+    /// The panel's picture, by its content hash (В-572); it leads to the link when there is one.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// What the picture shows, for screen readers.
+    #[serde(default)]
+    pub image_alt: String,
 }
 
 /// What the bot does with messages detected as muscovite, per platform.
@@ -373,6 +379,8 @@ impl SiteSettings {
                 link_url: safe_link(&panel.link_url),
                 link_title: short(&panel.link_title, 60, "Перейти"),
                 wide: panel.wide,
+                image: panel.image.clone().filter(|hash| is_content_hash(hash)),
+                image_alt: short(&panel.image_alt, 160, ""),
             })
             .collect();
         self.social_links = self

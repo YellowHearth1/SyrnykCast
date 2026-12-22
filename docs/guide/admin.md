@@ -50,7 +50,7 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
   messages too (В-539).
 - **Avatar:** cropped to a 256×256 square.
 - **Banner:** 1600×400, shown when there is no stream and above the channel description.
-- **Panels under the stream:** a heading, text and a link. The buttons over the text make the selected words bold or a link, and the line with the cursor larger or smaller. «Вище» and «Нижче» (Up, Down) change the panels' order, and «На всю ширину» (Full width) stretches a panel across the whole row.
+- **Panels under the stream:** a heading, text and a link. The buttons over the text make the selected words bold or a link, and the line with the cursor larger or smaller. «Вище» and «Нижче» (Up, Down) change the panels' order, and «На всю ширину» (Full width) stretches a panel across the whole row. A panel can have a picture with a description for screen readers; pressing the picture opens the panel's link.
 
 The «Стиснути автоматично» (Compress automatically) mode shrinks the file with FFmpeg itself. «Мій файл уже
 оптимізовано» (My file is already optimized) keeps the file as it is if it fits the limits.

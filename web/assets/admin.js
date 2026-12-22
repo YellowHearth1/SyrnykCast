@@ -985,14 +985,33 @@ function panelEditor(panel, remove, move) {
   const text = el('textarea', { value: panel.text, maxLength: 4000, rows: 5 });
   const url = input(panel.link_url, { type: 'url', placeholder: 'https://' });
   const caption = input(panel.link_title, { maxLength: 60 });
+  // The panel's picture (В-572): uploaded now, kept with the panel when the panels are saved.
+  let image = panel.image || null;
+  const picture = el('img', { class: 'panel-picture-preview', alt: '', hidden: !image, src: image ? `/avatars/${image}` : '' });
+  const pictureFile = fileInput();
+  const pictureMode = modeSelect();
+  const alt = input(panel.image_alt || '', { maxLength: 160 });
+  const dropPicture = el('button', { type: 'button', text: 'Прибрати картинку', hidden: !image, onclick: () => { image = null; picture.hidden = true; dropPicture.hidden = true; } });
+  const pictureBox = el('div', { class: 'stack-tight' }, picture,
+    el('div', { class: 'grid-2' }, field('Картинка', pictureFile, 'Ширина до 960 пікселів; посилання панелі відкривається й з картинки.'), field('Обробка', pictureMode)),
+    field('Що на картинці', alt, 'Для тих, хто слухає сторінку читачем екрана.'),
+    el('div', { class: 'row' }, el('button', { type: 'button', text: 'Завантажити картинку', onclick: async () => {
+      if (!pictureFile.files[0]) { flash('Виберіть файл.', true); return; }
+      const result = await run(() => upload('/api/v1/admin/channel-image/panel', pictureFile.files[0], pictureMode.value), 'Картинку завантажено. Натисніть «Зберегти панелі».');
+      if (!result) return;
+      image = result.hash;
+      picture.src = `/avatars/${image}`;
+      picture.hidden = false;
+      dropPicture.hidden = false;
+    } }), dropPicture));
   // Where the panel stands among the others and how wide it is (В-575).
   const wide = check('На всю ширину', Boolean(panel.wide));
   const order = el('div', { class: 'row' }, wide,
     el('button', { type: 'button', text: 'Вище', 'aria-label': 'Перемістити панель вище', onclick: () => move(-1) }),
     el('button', { type: 'button', text: 'Нижче', 'aria-label': 'Перемістити панель нижче', onclick: () => move(1) }));
-  const node = card('', field('Заголовок', title), textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
+  const node = card('', field('Заголовок', title), pictureBox, textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
     order, el('button', { class: 'danger', type: 'button', text: 'Прибрати панель', onclick: remove }));
-  node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked });
+  node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked, image, image_alt: alt.value });
   return node;
 }
 

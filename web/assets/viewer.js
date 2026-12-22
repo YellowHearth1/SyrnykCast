@@ -728,7 +728,10 @@ function aboutContent(channel) {
   }
   if (aboutViewer.rules) cards.push(el('article', { class: 'panel about-rules' }, el('h3', { text: t('rulesTitle') }), el('p', {}, ...linkified(aboutViewer.rules))));
   for (const panel of channel.panels || []) {
-    cards.push(el('article', { class: panel.wide ? 'panel is-wide' : 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, panelBody(panel.text || ''),
+    // The picture leads where the panel's link does, as on Twitch (В-572).
+    const picture = panel.image ? el('img', { class: 'panel-picture', src: `/avatars/${panel.image}`, alt: panel.image_alt || '', loading: 'lazy' }) : null;
+    const linkedPicture = picture && panel.link_url ? el('a', { class: 'panel-picture-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, picture) : picture;
+    cards.push(el('article', { class: panel.wide ? 'panel is-wide' : 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, linkedPicture, panelBody(panel.text || ''),
       panel.link_url ? el('a', { class: 'panel-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, linkIcon(panel.link_url), el('span', { text: panel.link_title || panel.link_url })) : null));
   }
   // The viewers' ratings: their own module, loaded only with the description.

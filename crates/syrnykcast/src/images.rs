@@ -77,6 +77,8 @@ pub enum ImageKind {
     Sticker,
     /// The picture of a link preview in chat, kept small (В-461).
     Preview,
+    /// The picture of a panel under the stream (В-572), kept in its own shape.
+    Panel,
 }
 
 /// Limits of one kind of picture, also shown to people who prepare files themselves.
@@ -142,6 +144,13 @@ impl ImageKind {
                 height: 512,
                 static_bytes: 512 * 1024,
                 animated_bytes: 2 * 1024 * 1024,
+            },
+            // A panel is about 320 pixels wide, or the whole row when it is wide; 960 stays sharp.
+            Self::Panel => ImageLimits {
+                width: 960,
+                height: 960,
+                static_bytes: 256 * 1024,
+                animated_bytes: 256 * 1024,
             },
         }
     }
@@ -523,8 +532,8 @@ fn filter(kind: ImageKind, attempt: Attempt, animated: bool, retime: bool) -> St
         ImageKind::Sticker | ImageKind::Preview => format!(
             "{frames}scale='min({width},iw)':'min({height},ih)':force_original_aspect_ratio=decrease:flags=lanczos"
         ),
-        // Covers and alert pictures keep their whole picture and their own shape.
-        ImageKind::Cover | ImageKind::Alert => format!(
+        // Covers, alert and panel pictures keep their whole picture and their own shape.
+        ImageKind::Cover | ImageKind::Alert | ImageKind::Panel => format!(
             "{frames}scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos"
         ),
         // Avatars and banners fill their frame.
