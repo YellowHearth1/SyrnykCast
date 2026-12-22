@@ -182,6 +182,9 @@ async function phoneWindows(session) {
   if (card.left < -1 || card.right > card.width + 1) problems.push(`envelope: the card spans ${card.left}..${card.right} of ${card.width}px`);
   if (card.href !== 'https://www.privat24.ua/send/example') problems.push(`envelope: the button leads to ${card.href}`);
   if (envelopeErrors.length || card.errors.length) problems.push(`envelope: ${[...envelopeErrors, ...card.errors].join('; ')}`);
+  // The same envelope as a QR code for OBS.
+  const qrErrors = await visit(session, '/qr?for=envelope', '#qr svg.qr-code', 'qr-envelope');
+  if (qrErrors.length) problems.push(`qr envelope: ${qrErrors.join('; ')}`);
   const windows = [
     ['account', 'button.account-button', 'dialog[open]'],
     ['look', '#look-slot button', 'dialog#look[open]'],
