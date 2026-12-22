@@ -218,13 +218,19 @@ async function foldedPoll(session) {
  * hidden, and a throw that arrives is drawn on the player where it was aimed, with the name.
  */
 async function tomatoes(session) {
-  let errors = await visit(session, '/admin#emotes', '.card', 'admin-tomatoes');
+  // Off by default, so the page does not even load their code (В-706).
+  const loaded = 'return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith("/assets/tomatoes.js"));';
+  let errors = await visit(session, '/', '#share', 'tomatoes-off');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  check(!(await wd('POST', `/session/${session}/execute/sync`, { script: loaded, args: [] })), 'the tomatoes code loads while they are off');
+  errors = errors.concat(await visit(session, '/admin#emotes', '.card', 'admin-tomatoes'));
   const card = await wd('POST', `/session/${session}/execute/sync`, { script: 'return [...document.querySelectorAll(".card h2, .card h3, .card summary")].some((node) => node.textContent.includes("Помідори в етер"));', args: [] });
   check(card, 'the tomatoes card in the panel');
   const saved = await inPage(session, 'fetch("/api/v1/admin/tomatoes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: true, price: 2, pause_seconds: 10 })]);
   check(saved === 200, `saving tomatoes in WebKit: ${saved}`);
   errors = errors.concat(await visit(session, '/', '#share', 'tomatoes-offline'));
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  await until('the tomatoes code once they are on', async () => wd('POST', `/session/${session}/execute/sync`, { script: loaded, args: [] }));
+  await new Promise((resolve) => setTimeout(resolve, 500));
   const seen = await inPage(session, `import('/assets/tomatoes.js').then((module) => {
       module.showSplat({ name: 'Олена', x: 250, y: 750 });
       const player = document.getElementById('player').getBoundingClientRect();

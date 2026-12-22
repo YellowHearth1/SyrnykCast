@@ -822,9 +822,25 @@ async function main() {
   root.innerHTML = chatMarkup({ settings: true });
   $('.chat-settings', root).addEventListener('click', () => openLook($('#look')).catch(() => {}));
   // Tomatoes (В-581) load with the page but never hold it up; their events come through the chat.
-  const tomatoes = import('./tomatoes.js').then((module) => module.setupTomatoes(me.viewer, () => accountDialogs().then((dialogs) => dialogs.openLogin()))).catch(() => null);
+  // Their code loads only once the streamer turns them on (В-706), and never holds the page up.
+  let tomatoes = null;
+  let checking = null;
+  const loadTomatoes = () => {
+    if (tomatoes) return tomatoes;
+    checking ??= api('/api/v1/tomatoes').catch(() => null).then((offer) => {
+      checking = null;
+      if (!offer?.enabled) return null;
+      tomatoes ??= import('./tomatoes.js').then((module) => module.setupTomatoes(me.viewer, () => accountDialogs().then((dialogs) => dialogs.openLogin()))).catch(() => null);
+      return tomatoes;
+    });
+    return checking;
+  };
+  loadTomatoes();
   const chat = new Chat({ root, viewer: me.viewer, onStatus: showStatus, rules: me.chat_rules, admission: me.chat_admission,
-    onEvent: (event) => { if (event.t === 'tomato' || event.t === 'tomatoes_changed' || event.t === 'status') tomatoes.then((handler) => handler?.handle(event)); } });
+    onEvent: (event) => {
+      if (event.t === 'tomato' || event.t === 'tomatoes_changed') loadTomatoes().then((handler) => handler?.handle(event));
+      else if (event.t === 'status') tomatoes?.then((handler) => handler?.handle(event));
+    } });
   await chat.start();
   watchVotesOverVideo(me.viewer, chat);
   offerSharedDesign();
