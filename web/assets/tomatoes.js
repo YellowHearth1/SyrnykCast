@@ -27,18 +27,28 @@ export async function setupTomatoes(viewer, openLogin) {
   const anchor = $('#share');
   if (!player || !anchor) return { handle: () => {} };
   const label = el('span', {});
+  // The mark is not a span: on a phone the buttons under the stream keep only their picture.
   const button = el('button', { class: 'share-button tomato-button', id: 'tomato', type: 'button', hidden: true },
-    el('span', { class: 'tomato-mark', 'aria-hidden': 'true', text: '\u{1F345}' }), label);
-  const note = el('span', { class: 'note tomato-note', role: 'status', hidden: true });
-  anchor.before(button, note);
+    el('b', { class: 'tomato-mark', 'aria-hidden': 'true', text: '\u{1F345}' }), label);
+  // Why a throw failed shows on the video, where the viewer is looking, and goes away by itself.
+  const note = el('p', { class: 'tomato-note', role: 'status', hidden: true });
+  anchor.before(button);
+  player.append(note);
+  let noteTimer = 0;
   let offer = null;
   let aiming = false;
-  const say = (text) => { note.textContent = text; note.hidden = !text; };
+  const say = (text) => {
+    note.textContent = text;
+    note.hidden = !text;
+    clearTimeout(noteTimer);
+    if (text) noteTimer = setTimeout(() => { note.hidden = true; }, 5000);
+  };
   const stopAiming = () => {
     aiming = false;
     player.classList.remove('tomato-aiming');
     button.setAttribute('aria-pressed', 'false');
     label.textContent = t('tomatoThrow');
+    button.setAttribute('aria-label', t('tomatoThrow'));
   };
   const refresh = async () => {
     offer = await api('/api/v1/tomatoes').catch(() => null);
@@ -53,6 +63,7 @@ export async function setupTomatoes(viewer, openLogin) {
     player.classList.add('tomato-aiming');
     button.setAttribute('aria-pressed', 'true');
     label.textContent = t('tomatoAim');
+    button.setAttribute('aria-label', t('tomatoAim'));
     say('');
   });
   // The aim is the spot of the picture under the pointer or the finger.

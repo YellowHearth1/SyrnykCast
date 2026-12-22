@@ -1217,6 +1217,7 @@ a.button.primary { display: inline-flex; align-items: center; justify-self: star
 .tomato-splat { position: absolute; z-index: 4; display: grid; justify-items: center; gap: 2px; transform: translate(-50%, -50%); pointer-events: none; animation: tomato-splat 2.6s ease-out forwards; }
 .tomato-splat .tomato-mark { font-size: 2.6rem; line-height: 1; filter: drop-shadow(0 2px 3px rgb(0 0 0 / .5)); }
 .tomato-name { padding: 1px 6px; border-radius: 4px; background: rgb(0 0 0 / .6); color: #fff; font-size: .78rem; font-weight: 600; white-space: nowrap; }
-.tomato-button .tomato-mark { font-size: 1.05rem; line-height: 1; }
+.tomato-button .tomato-mark { font-size: 1.05rem; font-weight: 400; line-height: 1; }
+.tomato-note { position: absolute; z-index: 5; left: 12px; right: 12px; bottom: 56px; margin: 0; padding: 8px 10px; border-radius: var(--radius); background: rgba(0, 0, 0, .8); color: #fff; font-size: .9rem; }
 @keyframes tomato-splat { 0% { opacity: 0; scale: 1.8; } 12% { opacity: 1; scale: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .tomato-splat { animation: none; } }

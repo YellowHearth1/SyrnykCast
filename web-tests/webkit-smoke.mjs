@@ -189,6 +189,18 @@ async function tomatoes(session) {
     const box = document.getElementById('player').getBoundingClientRect();
     document.getElementById('player').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));`, args: [] });
   await until('the refusal under the stream', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return (document.querySelector(".tomato-note")?.textContent || "").includes("під час етеру");', args: [] }));
+  // The button and its note fit a phone too.
+  await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const phone = await wd('POST', `/session/${session}/execute/sync`, { script: `document.getElementById('tomato').scrollIntoView({ block: 'center' });
+      scrollTo(10000, scrollY); const moved = scrollX; scrollTo(0, scrollY); const box = document.getElementById('tomato').getBoundingClientRect();
+      return { moved, right: Math.round(box.right), width: innerWidth };`, args: [] });
+    writeFileSync(join(results, 'webkit-phone-tomato.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+    check(phone.moved <= 1 && phone.right <= phone.width + 1, `the tomato button on a phone: ${JSON.stringify(phone)}`);
+  } finally {
+    await wd('POST', `/session/${session}/window/rect`, { width: 1280, height: 900 });
+  }
   if (errors.length) throw new Error(`tomatoes: ${errors.join('; ')}`);
 }
 
