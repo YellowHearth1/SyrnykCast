@@ -351,6 +351,21 @@ async function stickerBan(session) {
 }
 
 /**
+ * Every button a person can see has a name a screen reader says: its text, aria-label or title.
+ * An icon alone tells a blind viewer nothing.
+ */
+async function namedButtons(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const nameless = 'return [...document.querySelectorAll("button")].filter((button) => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden" && !button.textContent.trim() && !button.getAttribute("aria-label") && !button.title && !button.getAttribute("aria-labelledby")).map((button) => button.id || button.className || button.outerHTML.slice(0, 80));';
+  for (const [path, selector] of [['/', '#share'], ['/admin', '.card'], ['/studio', '.studio-main'], ['/help', 'h1']]) {
+    await visit(session, path, selector, `named-${path.slice(1) || 'home'}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const found = await js(nameless);
+    check(!found.length, `buttons with no name on ${path}: ${JSON.stringify(found)}`);
+  }
+}
+
+/**
  * «Донати й збори» (В-625): one list of every way to give. With the envelope added earlier and
  * nothing else connected, it counts one, and its button opens that source's own section.
  */
@@ -544,6 +559,7 @@ async function main() {
     await phoneWindows(session);
     await donationSources(session);
     await stickerBan(session);
+    await namedButtons(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
