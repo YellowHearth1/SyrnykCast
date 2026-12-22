@@ -1,6 +1,16 @@
 import { el, $ } from './common.js';
 import { watchTerms } from './glossary.js';
 import { PROMPTS, buildPrompt } from './prompts.js';
+import { language, t } from './i18n.js';
+
+// The page itself is still in Ukrainian; a reader in another language is pointed to the guide,
+// which has an English version of every page. The page keeps lang="uk" for its own text.
+document.documentElement.lang = 'uk';
+if (language !== 'uk') {
+  const note = el('p', { class: 'note', lang: language }, `${t('helpOnlyUkrainian')} `,
+    el('a', { href: 'https://github.com/YellowHearth1/SyrnykCast/blob/main/docs/guide/README.md', rel: 'noopener noreferrer', text: t('helpGuide') }), '.');
+  $('h1').after(note);
+}
 
 // Technical words get explanations for newcomers (В-495, В-496).
 watchTerms();

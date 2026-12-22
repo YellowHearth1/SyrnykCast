@@ -173,6 +173,8 @@ export default {
   checkVideoNoWebrtc: 'This browser has no WebRTC, so the video port cannot be checked here. Open the page in Firefox, Chrome or Safari.',
   checkVideoOk: 'The UDP port is reachable from outside.',
   checkVideoNo: 'Open the UDP port in the firewall and on the router, then run the setup wizard again.',
+  helpOnlyUkrainian: 'This help page is in Ukrainian for now. The owner\'s guide in English:',
+  helpGuide: 'the SyrnykCast guide',
   qrTitle: 'QR code',
   qrNoEnvelope: 'No ПриватБанк envelope has been added, so there is no code yet. Add it in the owner\'s panel, section «ПриватБанк».',
   qrNoDonatello: 'Donatello is not connected, so the donation page has no code yet. Connect it in the owner\'s panel, section «Donatello».',

@@ -124,7 +124,9 @@ async function language(code, driverPort) {
       await run(WATCH);
       await until(`${code} ${path}`, async () => run('return document.readyState === "complete";'));
       await new Promise((resolve) => setTimeout(resolve, 900));
-      const seen = await run('return { lang: document.documentElement.lang, wide: document.documentElement.scrollWidth - innerWidth, errors: window.__errors || [] };');
+      const seen = await run('return { lang: document.documentElement.lang, wide: document.documentElement.scrollWidth - innerWidth, guide: !!document.querySelector("main > p.note[lang] a[href*=\'docs/guide\']"), errors: window.__errors || [] };');
+      // The help page is still in Ukrainian: a reader in another language gets a link to the guide.
+      if (path === '/help' && seen.guide !== (code !== 'uk')) problems.push(`${code} /help: the note about the English guide is ${seen.guide ? 'shown' : 'missing'}`);
       if (seen.wide > 1) {
         const shot = await wd(driver, 'GET', `/session/${sessionId}/screenshot`);
         writeFileSync(join(results, `webkit-phone-${code}${path.replace('/', '-')}.png`), Buffer.from(shot, 'base64'));
