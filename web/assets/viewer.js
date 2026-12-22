@@ -685,13 +685,32 @@ function linkified(text) {
   return nodes;
 }
 
-/** A panel's text with the owner's marks: bold, links, larger and smaller lines (В-572). */
+/** The channel's emoji by name, read once and only for a panel that names one. */
+let panelEmotes = null;
+
+/** Puts the channel's emoji in place of their names; a name the channel has no emoji for stays text. */
+function fillPanelEmotes(box) {
+  const named = [...box.querySelectorAll('.panel-emote')];
+  if (!named.length) return;
+  panelEmotes ??= api('/api/v1/emotes').then((answer) => new Map((answer?.emotes || []).map((emote) => [emote.name, emote]))).catch(() => new Map());
+  panelEmotes.then((emotes) => {
+    for (const node of named) {
+      const emote = emotes.get(node.dataset.emote);
+      if (emote) node.replaceWith(el('img', { class: 'emote', src: `/avatars/${emote.hash}`, alt: node.textContent, title: node.dataset.emote, loading: 'lazy', height: 26 }));
+    }
+  });
+}
+
+/** A panel's text with the owner's marks: bold, links, larger and smaller lines, emoji (В-572). */
 function panelBody(text) {
   const lines = parsePanelText(text).map(({ size, parts }) => el('span', { class: `panel-line ${size === 'normal' ? '' : `panel-${size}`}`.trim() },
     ...parts.map((part) => part.kind === 'bold' ? el('strong', { text: part.text })
       : part.kind === 'link' ? el('a', { href: outsideHref(part.url), text: part.text, rel: 'noopener noreferrer nofollow ugc', target: '_blank' })
-        : document.createTextNode(part.text))));
-  return el('p', { class: 'panel-text' }, ...lines);
+        : part.kind === 'emote' ? el('span', { class: 'panel-emote', 'data-emote': part.name, text: part.text })
+          : document.createTextNode(part.text))));
+  const body = el('p', { class: 'panel-text' }, ...lines);
+  fillPanelEmotes(body);
+  return body;
 }
 
 function nextStreamText(channel) {

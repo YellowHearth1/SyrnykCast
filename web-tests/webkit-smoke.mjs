@@ -208,9 +208,13 @@ async function panelPicture(session) {
     const done = arguments[0];
     canvas.toBlob(async (blob) => {
       const uploaded = await (await fetch('/api/v1/admin/channel-image/panel?mode=manual', { method: 'POST', body: blob })).json();
+      const small = document.createElement('canvas'); small.width = 112; small.height = 112;
+      small.getContext('2d').fillRect(0, 0, 112, 112);
+      const emote = await new Promise((resolve) => small.toBlob(resolve, 'image/png'));
+      await fetch('/api/v1/admin/emotes/syrnyk?mode=manual', { method: 'POST', body: emote });
       const overview = await (await fetch('/api/v1/admin/overview')).json();
       const settings = overview.settings;
-      settings.panels = [{ ...settings.panels[0], image: uploaded.hash, image_alt: 'Таблиця етерів', link_url: 'https://example.org/plan' }, ...settings.panels.slice(1)];
+      settings.panels = [{ ...settings.panels[0], image: uploaded.hash, image_alt: 'Таблиця етерів', link_url: 'https://example.org/plan', text: 'Привіт :syrnyk: о 20:00' }, ...settings.panels.slice(1)];
       const response = await fetch('/api/v1/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
       done(response.status);
     }, 'image/png');`, []);
@@ -219,6 +223,18 @@ async function panelPicture(session) {
   await until('the panel picture loaded', async () => js('const image = document.querySelector("#about-desktop img.panel-picture"); return image.complete && image.naturalWidth === 320;'));
   const seen = await js('const image = document.querySelector("#about-desktop img.panel-picture"); return { alt: image.alt, href: image.closest("a").getAttribute("href") };');
   check(seen.alt === 'Таблиця етерів' && seen.href.includes('example.org'), `the panel's picture: ${JSON.stringify(seen)}`);
+  // The channel's emoji by name in the panel's text, the same picture as in the chat.
+  await until('the emoji in the panel', async () => js('const panel = document.querySelector("#about-desktop img.panel-picture").closest(".panel"); const emoji = panel.querySelector(".panel-text img.emote"); return !!emoji && emoji.alt === ":syrnyk:" && panel.textContent.includes("о 20:00");'));
+  const size = await js('const emoji = document.querySelector("#about-desktop .panel-text img.emote"); return Math.round(emoji.getBoundingClientRect().height);');
+  check(size > 10 && size < 60, `the emoji's height in the panel: ${size}`);
+  // The «Емоджі» button in the panel editor puts the emoji's name at the cursor.
+  errors.push(...await visit(session, '/admin#channel', '.text-marks', 'panel-emoji-button'));
+  await js(`const bar = document.querySelector('.text-marks'); const area = bar.closest('.card').querySelector('textarea');
+    area.focus(); area.setSelectionRange(0, 0); [...bar.querySelectorAll('button')].find((button) => button.textContent === 'Емоджі').click();`);
+  await until('the emoji in the editor', async () => js('return !!document.querySelector(".panel-emoji-row button[aria-label=\'syrnyk\']");'));
+  const typed = await js(`document.querySelector('.panel-emoji-row button[aria-label="syrnyk"]').click();
+    return document.querySelector('.text-marks').closest('.card').querySelector('textarea').value;`);
+  check(typed.startsWith(':syrnyk: '), `the emoji put in the panel's text: ${JSON.stringify(typed)}`);
   if (errors.length) throw new Error(`panel picture: ${errors.join('; ')}`);
 }
 

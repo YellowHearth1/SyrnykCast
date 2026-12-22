@@ -2,7 +2,7 @@
 import { api, el, $, formatTime } from './common.js';
 import { watchTerms } from './glossary.js';
 import { donationsPanel } from './admin-donations.js';
-import { wrapSelection } from './panel-text.js';
+import { insertText, wrapSelection } from './panel-text.js';
 import { card, check, commandRow, copyRow, field, flash, input, outsideLink, run } from './admin-ui.js';
 import { startPanel } from './admin-start.js';
 import { loginPanel } from './admin-login.js';
@@ -965,7 +965,22 @@ function textMarks(text) {
     linkRow.hidden = true;
   } });
   const linkRow = el('div', { class: 'row', hidden: true }, address, add);
-  const bar = el('div', { class: 'row text-marks', role: 'toolbar', 'aria-label': 'Оформлення тексту' }, bold, link,
+  // The channel's own emoji, put at the cursor by name, as in the chat.
+  const emojiRow = el('div', { class: 'row panel-emoji-row', hidden: true });
+  const emoji = el('button', { type: 'button', text: 'Емоджі', 'aria-expanded': 'false', onclick: async () => {
+    emojiRow.hidden = !emojiRow.hidden;
+    emoji.setAttribute('aria-expanded', String(!emojiRow.hidden));
+    if (emojiRow.hidden || emojiRow.childElementCount) return;
+    const { emotes = [] } = await api('/api/v1/emotes').catch(() => ({}));
+    emojiRow.replaceChildren(...(emotes.length ? emotes.map((emote) => el('button', { type: 'button', class: 'icon-button', title: emote.name, 'aria-label': emote.name, onclick: () => {
+      const next = insertText(text.value, text.selectionStart, text.selectionEnd, `:${emote.name}: `);
+      if (next.text.length > text.maxLength) { flash('Текст панелі — до 4000 знаків.', true); return; }
+      text.value = next.text;
+      text.focus();
+      text.setSelectionRange(next.start, next.end);
+    } }, el('img', { src: `/avatars/${emote.hash}`, alt: '', height: 24 }))) : [el('span', { class: 'note', text: 'Емоджі каналу ще немає: додайте їх у розділі «Емоджі».' })]));
+  } });
+  const bar = el('div', { class: 'row text-marks', role: 'toolbar', 'aria-label': 'Оформлення тексту' }, bold, link, emoji,
     el('button', { type: 'button', text: 'Більший рядок', onclick: () => apply('big') }),
     el('button', { type: 'button', text: 'Менший рядок', onclick: () => apply('small') }));
   // Bold and a link need selected words; the line sizes act on the line with the cursor too.
@@ -977,7 +992,7 @@ function textMarks(text) {
   };
   for (const name of ['select', 'keyup', 'mouseup', 'input', 'focus']) text.addEventListener(name, sync);
   sync();
-  return el('div', { class: 'stack-tight' }, bar, linkRow);
+  return el('div', { class: 'stack-tight' }, bar, linkRow, emojiRow);
 }
 
 function panelEditor(panel, remove, move) {

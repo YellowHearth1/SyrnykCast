@@ -1,19 +1,21 @@
 // The text of a panel under the stream (В-572): a few marks the owner adds with the buttons over
 // the selected text, and nothing else. `**жирний**` is bold, `[текст](https://…)` is a link, a line
 // that starts with `# ` is larger and one that starts with `-# ` is smaller. Bare addresses become
-// links as before. Everything else stays plain text, so no mark can bring in markup of its own.
+// links as before, and `:name:` is the channel's emoji of that name, as in the chat. Everything
+// else stays plain text, so no mark can bring in markup of its own.
 
 /** Only these addresses become links; the page sends outside ones through its warning first. */
 const LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)<>"«»]{1,500})\)/;
 const BOLD = /\*\*([^*\n]{1,500})\*\*/;
 const BARE = /https?:\/\/[^\s<>"«»]+/;
+const EMOTE = /:(\p{L}[\p{L}\p{N}_]{1,31}):/u;
 
 /** Splits one line into plain, bold and link parts, in order. */
 function lineParts(line) {
   const parts = [];
   let rest = line;
   while (rest) {
-    const found = [LINK, BOLD, BARE]
+    const found = [LINK, BOLD, BARE, EMOTE]
       .map((pattern, order) => ({ order, match: rest.match(pattern) }))
       .filter(({ match }) => match)
       .sort((a, b) => a.match.index - b.match.index || a.order - b.order)[0];
@@ -23,6 +25,7 @@ function lineParts(line) {
     let used = match[0];
     if (order === 0) parts.push({ kind: 'link', text: match[1], url: match[2] });
     else if (order === 1) parts.push({ kind: 'bold', text: match[1] });
+    else if (order === 3) parts.push({ kind: 'emote', name: match[1], text: match[0] });
     else {
       // A full stop or bracket right after an address belongs to the sentence.
       used = match[0].replace(/[.,;:!?)\]]+$/, '');
@@ -65,4 +68,11 @@ export function wrapSelection(value, start, end, mark, url = '') {
   const block = lines.join('\n');
   const text = `${value.slice(0, lineStart)}${block}${value.slice(lineEnd)}`;
   return { text, start: lineStart, end: lineStart + block.length };
+}
+
+/** Puts `insert` in place of the selection, with the cursor after it. */
+export function insertText(value, start, end, insert) {
+  const text = `${value.slice(0, start)}${insert}${value.slice(end)}`;
+  const at = start + insert.length;
+  return { text, start: at, end: at };
 }
