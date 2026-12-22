@@ -208,6 +208,10 @@ code { font-family: ui-monospace, monospace; }
 /* The site's own QR code stays last, whichever card loads first. */
 .site-qr-card { order: 1; }
 .panel h3 { margin: 0 0 6px; font-size: 1.07rem; font-weight: 700; }
+.panel .panel-text { white-space: normal; }
+.panel-line { display: block; min-height: 1.2em; white-space: pre-wrap; }
+.panel-big { color: var(--text); font-size: 1.15rem; font-weight: 700; }
+.panel-small { font-size: .82rem; }
 .panel p { margin: 0 0 8px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .panel p a, .panel-link { color: var(--accent); }
 .panel-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }

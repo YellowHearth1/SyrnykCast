@@ -38,7 +38,7 @@ step "Значки чату збігаються з генератором"
 node scripts/badges.mjs --check
 
 step "Код часу для тесту затримки"
-node --test web-tests/latency-code.test.mjs web-tests/name-plate.test.mjs web-tests/name-colors.test.mjs web-tests/sub-steps.test.mjs web-tests/frequent.test.mjs web-tests/look-sync.test.mjs web-tests/favourites-sync.test.mjs web-tests/hidden-packs.test.mjs web-tests/blocked-people.test.mjs web-tests/alert-amount.test.mjs
+node --test web-tests/panel-text.test.mjs web-tests/latency-code.test.mjs web-tests/name-plate.test.mjs web-tests/name-colors.test.mjs web-tests/sub-steps.test.mjs web-tests/frequent.test.mjs web-tests/look-sync.test.mjs web-tests/favourites-sync.test.mjs web-tests/hidden-packs.test.mjs web-tests/blocked-people.test.mjs web-tests/alert-amount.test.mjs
 
 step "Скрипти оболонки"
 for file in scripts/*.sh scripts/login/*.sh scripts/bot/*.sh scripts/lib/*.sh deploy/container/*.sh; do bash -n "$file"; done

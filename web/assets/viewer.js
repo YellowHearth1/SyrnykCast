@@ -6,6 +6,7 @@ import { Player } from './player.js';
 import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
 import { guardRegion } from './region-gate.js';
 import { outsideHref } from './trusted-domains.js';
+import { parsePanelText } from './panel-text.js';
 
 // A browser set to the muscovite language is refused first (В-648).
 guardRegion();
@@ -679,6 +680,15 @@ function linkified(text) {
   return nodes;
 }
 
+/** A panel's text with the owner's marks: bold, links, larger and smaller lines (В-572). */
+function panelBody(text) {
+  const lines = parsePanelText(text).map(({ size, parts }) => el('span', { class: `panel-line ${size === 'normal' ? '' : `panel-${size}`}`.trim() },
+    ...parts.map((part) => part.kind === 'bold' ? el('strong', { text: part.text })
+      : part.kind === 'link' ? el('a', { href: outsideHref(part.url), text: part.text, rel: 'noopener noreferrer nofollow ugc', target: '_blank' })
+        : document.createTextNode(part.text))));
+  return el('p', { class: 'panel-text' }, ...lines);
+}
+
 function nextStreamText(channel) {
   if (!channel.next_stream_at_ms && !channel.next_stream_note) return '';
   const when = channel.next_stream_at_ms ? new Intl.DateTimeFormat(document.documentElement.lang, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(channel.next_stream_at_ms)) : '';
@@ -713,7 +723,7 @@ function aboutContent(channel) {
   }
   if (aboutViewer.rules) cards.push(el('article', { class: 'panel about-rules' }, el('h3', { text: t('rulesTitle') }), el('p', {}, ...linkified(aboutViewer.rules))));
   for (const panel of channel.panels || []) {
-    cards.push(el('article', { class: 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, el('p', {}, ...linkified(panel.text || '')),
+    cards.push(el('article', { class: 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, panelBody(panel.text || ''),
       panel.link_url ? el('a', { class: 'panel-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, linkIcon(panel.link_url), el('span', { text: panel.link_title || panel.link_url })) : null));
   }
   // The viewers' ratings: their own module, loaded only with the description.

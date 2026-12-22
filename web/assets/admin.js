@@ -1,6 +1,7 @@
 // Owner settings. Secrets are never displayed back except the stream key and webhook secret.
 import { api, el, $, formatTime } from './common.js';
 import { watchTerms } from './glossary.js';
+import { wrapSelection } from './panel-text.js';
 import { card, check, commandRow, copyRow, field, flash, input, outsideLink, run } from './admin-ui.js';
 import { startPanel } from './admin-start.js';
 import { loginPanel } from './admin-login.js';
@@ -940,12 +941,50 @@ function imageCard(title, kind, hint, current) {
     } }));
 }
 
+/**
+ * Buttons over a panel's text (В-572): bold and a link for the selected words, a larger or smaller
+ * line for the lines the selection touches. The marks are plain characters the page reads back.
+ */
+function textMarks(text) {
+  const address = input('', { type: 'url', placeholder: 'https://', 'aria-label': 'Адреса посилання' });
+  const apply = (mark, url = '') => {
+    const next = wrapSelection(text.value, text.selectionStart, text.selectionEnd, mark, url);
+    if (next.text.length > text.maxLength) { flash('Текст панелі — до 4000 знаків.', true); return; }
+    text.value = next.text;
+    text.focus();
+    text.setSelectionRange(next.start, next.end);
+    sync();
+  };
+  const bold = el('button', { type: 'button', text: 'Жирний', onclick: () => apply('bold') });
+  const link = el('button', { type: 'button', text: 'Посилання', onclick: () => { linkRow.hidden = false; address.focus(); } });
+  const add = el('button', { type: 'button', text: 'Додати посилання', onclick: () => {
+    if (!/^https?:\/\/\S+$/.test(address.value.trim())) { flash('Вставте адресу, що починається з https://', true); return; }
+    apply('link', address.value.trim());
+    address.value = '';
+    linkRow.hidden = true;
+  } });
+  const linkRow = el('div', { class: 'row', hidden: true }, address, add);
+  const bar = el('div', { class: 'row text-marks', role: 'toolbar', 'aria-label': 'Оформлення тексту' }, bold, link,
+    el('button', { type: 'button', text: 'Більший рядок', onclick: () => apply('big') }),
+    el('button', { type: 'button', text: 'Менший рядок', onclick: () => apply('small') }));
+  // Bold and a link need selected words; the line sizes act on the line with the cursor too.
+  const sync = () => {
+    const chosen = text.selectionEnd > text.selectionStart;
+    bold.disabled = !chosen;
+    link.disabled = !chosen;
+    if (!chosen && document.activeElement !== address) linkRow.hidden = true;
+  };
+  for (const name of ['select', 'keyup', 'mouseup', 'input', 'focus']) text.addEventListener(name, sync);
+  sync();
+  return el('div', { class: 'stack-tight' }, bar, linkRow);
+}
+
 function panelEditor(panel, remove) {
   const title = input(panel.title, { maxLength: 80 });
   const text = el('textarea', { value: panel.text, maxLength: 4000, rows: 5 });
   const url = input(panel.link_url, { type: 'url', placeholder: 'https://' });
   const caption = input(panel.link_title, { maxLength: 60 });
-  const node = card('', field('Заголовок', title), field('Текст', text), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
+  const node = card('', field('Заголовок', title), textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
     el('button', { class: 'danger', type: 'button', text: 'Прибрати панель', onclick: remove }));
   node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value });
   return node;

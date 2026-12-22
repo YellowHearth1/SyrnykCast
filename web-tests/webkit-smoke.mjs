@@ -155,6 +155,34 @@ async function lookFromAccount(session) {
 }
 
 /**
+ * The buttons over a panel's text (В-572): «Жирний» and «Більший рядок» mark the selected words in
+ * the owner's panel, and the viewer's page shows them bold and larger, with no marks left over.
+ */
+async function panelMarks(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  let errors = await visit(session, '/admin#channel', '.card', 'panel-marks');
+  await until('the button that adds a panel', async () => js('return [...document.querySelectorAll("button")].some((button) => button.textContent === "Додати панель");'));
+  await js('[...document.querySelectorAll("button")].find((button) => button.textContent === "Додати панель").click();');
+  await until('the panel editor', async () => js('return !!document.querySelector(".text-marks");'));
+  const value = await js(`const area = document.querySelector('.text-marks').closest('.card').querySelector('textarea');
+    area.focus(); area.value = 'Розклад\\nГраю щовечора о 20:00'; area.dispatchEvent(new Event('input'));
+    area.setSelectionRange(13, 21); area.dispatchEvent(new Event('select'));
+    const bar = area.closest('.card').querySelector('.text-marks');
+    [...bar.querySelectorAll('button')].find((button) => button.textContent === 'Жирний').click();
+    area.setSelectionRange(0, 0);
+    [...bar.querySelectorAll('button')].find((button) => button.textContent === 'Більший рядок').click();
+    return area.value;`);
+  check(value === '# Розклад\nГраю **щовечора** о 20:00', `the marks in the panel's text: ${JSON.stringify(value)}`);
+  await js('[...document.querySelectorAll("button")].find((button) => button.textContent === "Зберегти панелі").click();');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  errors = errors.concat(await visit(session, '/', '#about-desktop .panel .panel-big', 'panel-marks-shown'));
+  const shown = await js(`const panel = document.querySelector('#about-desktop .panel-big').closest('.panel');
+    return { big: panel.querySelector('.panel-big').textContent, bold: panel.querySelector('strong')?.textContent, text: panel.textContent };`);
+  check(shown.big === 'Розклад' && shown.bold === 'щовечора' && !shown.text.includes('**') && !shown.text.includes('# '), `the panel on the page: ${JSON.stringify(shown)}`);
+  if (errors.length) throw new Error(`panel marks: ${errors.join('; ')}`);
+}
+
+/**
  * A poll above the chat folds away with «Пізніше» into one line with its time left, stays folded
  * after a reload of the page, and opens again from that line (В-635…В-637).
  */
@@ -354,6 +382,7 @@ async function main() {
     await favouriteEmoji(session);
     await channelGoals(session);
     await lookFromAccount(session);
+    await panelMarks(session);
     await foldedPoll(session);
     await tomatoes(session);
     await phoneWindows(session);
