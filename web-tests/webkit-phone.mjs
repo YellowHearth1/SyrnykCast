@@ -24,7 +24,7 @@ const PAGES = ['/help', '/privacy', '/recordings', '/clips', '/qr', '/qr?for=env
 /** Every section of the owner's panel, checked on the phone, signed in; the panel is in Ukrainian. */
 const PANEL = [
   '#home', '#stats', '#alerts', '#chat_overlay', '#commands', '#friends', '#timers', '#auto_replies',
-  '#quotes', '#start', '#security', '#channel', '#stream', '#login', '#accounts', '#donatello', '#monobank',
+  '#quotes', '#start', '#security', '#channel', '#stream', '#login', '#accounts', '#donations', '#donatello', '#monobank',
   '#fluxer', '#privatbank', '#kofi', '#buy_me_a_coffee', '#requests', '#cinema', '#votes', '#moving',
   '#subscriptions', '#emotes', '#look', '#site', '#words', '#caught', '#admission', '#people', '#rewards',
   '#achievements', '#webhooks', '#messaging', '#network',

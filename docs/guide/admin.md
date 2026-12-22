@@ -124,6 +124,12 @@ Connecting Twitch and YouTube accounts, the connection state and an explanation 
 First save the keys in the «Вхід» (Sign-in) section. If you work on the server computer, open the page exactly as
 `http://localhost:8081`: services return only to the address written in the app.
 
+## «Донати й збори» (Donations and fundraisers)
+
+Every way viewers can support the channel, in one list: Donatello, a monobank jar, a ПриватБанк sole-trader account
+and envelope, Ko-fi, Buy Me a Coffee. Each shows whether it is connected, and its button opens its own section, where
+the keys are entered and checked.
+
 ## «Емоджі» (Emoji)
 
 Uploading pictures, animations and GIFs, categories and their order, search, moving found emoji to another category. The

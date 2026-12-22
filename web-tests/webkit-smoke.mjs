@@ -230,6 +230,22 @@ async function foldedPoll(session) {
  * Tomatoes (В-581): the owner turns them on in the panel's own card; offline the button stays
  * hidden, and a throw that arrives is drawn on the player where it was aimed, with the name.
  */
+/**
+ * «Донати й збори» (В-625): one list of every way to give. With the envelope added earlier and
+ * nothing else connected, it counts one, and its button opens that source's own section.
+ */
+async function donationSources(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const errors = await visit(session, '/admin#donations', '.donation-source', 'admin-donations');
+  const seen = await js(`return { title: document.querySelector('.card h2, .card h3, .card summary')?.textContent,
+    rows: [...document.querySelectorAll('.donation-source')].map((row) => [row.querySelector('b').textContent, row.querySelector('.good, .note:not(small)')?.textContent]) };`);
+  const envelope = seen.rows.find(([name]) => name === 'Конверт ПриватБанку');
+  check(seen.rows.length === 6 && envelope?.[1] === 'Підключено' && /1 з 6/.test(seen.title || ''), `the donation sources: ${JSON.stringify(seen)}`);
+  await js(`[...document.querySelectorAll('.donation-source')].find((row) => row.querySelector('b').textContent === 'Ko-fi').querySelector('button').click();`);
+  await until('the Ko-fi section', async () => js('return location.hash === "#kofi" || document.querySelector("#panel-title")?.textContent === "Ko-fi";'));
+  if (errors.length) throw new Error(`donation sources: ${errors.join('; ')}`);
+}
+
 async function tomatoes(session) {
   // Off by default, so the page does not even load their code (В-706).
   const loaded = 'return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith("/assets/tomatoes.js"));';
@@ -405,6 +421,7 @@ async function main() {
     await foldedPoll(session);
     await tomatoes(session);
     await phoneWindows(session);
+    await donationSources(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
