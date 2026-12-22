@@ -175,6 +175,8 @@ export default {
   checkVideoNo: 'Open the UDP port in the firewall and on the router, then run the setup wizard again.',
   helpOnlyUkrainian: 'This help page is in Ukrainian for now. The owner\'s guide in English:',
   helpGuide: 'the SyrnykCast guide',
+  siteQr: 'QR code of this site',
+  siteQrHint: 'Point a phone camera at it to open this site.',
   qrTitle: 'QR code',
   qrNoEnvelope: 'No ПриватБанк envelope has been added, so there is no code yet. Add it in the owner\'s panel, section «ПриватБанк».',
   qrNoDonatello: 'Donatello is not connected, so the donation page has no code yet. Connect it in the owner\'s panel, section «Donatello».',

@@ -414,6 +414,7 @@ function renderAbout(target) {
   addCinemaCard(target);
   addSupportUkraine(target);
   addOwnSite(target);
+  addSiteQr(target);
 }
 
 /**
@@ -548,6 +549,20 @@ function archiveCard(archive, currency) {
   return el('article', { class: 'panel support-board goal-archive-card' },
     el('details', {}, el('summary', { text: t('goalArchive').replace('{n}', String(archive.length)) }),
       el('ul', { class: 'goal-archive' }, ...archive.map(line))));
+}
+
+/** The site's own QR code (В-580), folded under the stream so a viewer can open it on a phone. */
+async function addSiteQr(target) {
+  const codes = await api('/api/v1/qr').catch(() => null);
+  if (!codes?.site) return;
+  const { qrSvg } = await import('./qr-draw.js');
+  const card = el('article', { class: 'panel support-board site-qr-card' },
+    el('details', {}, el('summary', { text: t('siteQr') }),
+      el('div', { class: 'envelope-qr' }, qrSvg(codes.site, { label: codes.site.label, title: t('siteQrHint') })),
+      el('p', { class: 'note', text: t('siteQrHint') })));
+  let panels = target.querySelector('.panels');
+  if (!panels) { panels = el('div', { class: 'panels' }); target.append(panels); }
+  panels.append(card);
 }
 
 /** The channel's fundraising goal (В-746): its progress, and that it opens the streamer's stickers

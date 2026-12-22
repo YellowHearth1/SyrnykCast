@@ -182,6 +182,17 @@ async function phoneWindows(session) {
   if (card.left < -1 || card.right > card.width + 1) problems.push(`envelope: the card spans ${card.left}..${card.right} of ${card.width}px`);
   if (card.href !== 'https://www.privat24.ua/send/example') problems.push(`envelope: the button leads to ${card.href}`);
   if (envelopeErrors.length || card.errors.length) problems.push(`envelope: ${[...envelopeErrors, ...card.errors].join('; ')}`);
+  // The site's own QR code, folded at the end of the tab: opened, it fits the phone.
+  await visit(session, '/', '#tab-about', 'phone-site-qr');
+  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.getElementById("tab-about").click();', args: [] });
+  await until('the site QR card', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector("#about .site-qr-card details");', args: [] }));
+  const siteQr = await wd('POST', `/session/${session}/execute/sync`, {
+    script: `const card = document.querySelector('#about .site-qr-card'); card.querySelector('details').open = true; card.scrollIntoView();
+      const box = card.querySelector('svg.qr-code').getBoundingClientRect(); return { left: Math.round(box.left), right: Math.round(box.right), width: innerWidth };`,
+    args: [],
+  });
+  writeFileSync(join(results, 'webkit-phone-site-qr.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  if (siteQr.left < -1 || siteQr.right > siteQr.width + 1) problems.push(`site qr: the code spans ${siteQr.left}..${siteQr.right} of ${siteQr.width}px`);
   // The same envelope as a QR code for OBS.
   const qrErrors = await visit(session, '/qr?for=envelope', '#qr svg.qr-code', 'qr-envelope');
   if (qrErrors.length) problems.push(`qr envelope: ${qrErrors.join('; ')}`);
