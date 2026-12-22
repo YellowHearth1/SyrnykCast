@@ -30,7 +30,6 @@ const PANEL = [
   '#achievements', '#webhooks', '#messaging', '#network',
 ];
 /** Pages for the streamer that are written in Ukrainian only, so their language is not checked. */
-const UKRAINIAN_ONLY = new Set(['/help']);
 
 mkdirSync(results, { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-phone-'));
@@ -124,15 +123,15 @@ async function language(code, driverPort) {
       await run(WATCH);
       await until(`${code} ${path}`, async () => run('return document.readyState === "complete";'));
       await new Promise((resolve) => setTimeout(resolve, 900));
-      const seen = await run('return { lang: document.documentElement.lang, wide: document.documentElement.scrollWidth - innerWidth, guide: !!document.querySelector("main > p.note[lang] a[href*=\'docs/guide\']"), errors: window.__errors || [] };');
-      // The help page is still in Ukrainian: a reader in another language gets a link to the guide.
-      if (path === '/help' && seen.guide !== (code !== 'uk')) problems.push(`${code} /help: the note about the English guide is ${seen.guide ? 'shown' : 'missing'}`);
+      const seen = await run('return { lang: document.documentElement.lang, wide: document.documentElement.scrollWidth - innerWidth, prompts: document.querySelectorAll("#prompts .list-row").length, heading: document.querySelector("h1")?.textContent, errors: window.__errors || [] };');
+      // The help page: its whole text, and the AI requests under it, in the reader's language.
+      if (path === '/help' && (seen.prompts !== 8 || seen.heading !== (code === 'uk' ? 'Довідка з налаштування' : 'Setup help'))) problems.push(`${code} /help: «${seen.heading}» with ${seen.prompts} AI requests`);
       if (seen.wide > 1) {
         const shot = await wd(driver, 'GET', `/session/${sessionId}/screenshot`);
         writeFileSync(join(results, `webkit-phone-${code}${path.replace('/', '-')}.png`), Buffer.from(shot, 'base64'));
         problems.push(`${code} ${path}: ${seen.wide}px wider than the window`);
       }
-      if (seen.lang && seen.lang !== code && !UKRAINIAN_ONLY.has(path)) problems.push(`${code} ${path}: the page is in «${seen.lang}»`);
+      if (seen.lang && seen.lang !== code) problems.push(`${code} ${path}: the page is in «${seen.lang}»`);
       if (seen.errors.length) problems.push(`${code} ${path}: ${seen.errors.join('; ')}`);
     }
     // The owner's panel and the stream studio on the phone, once: they are the same in both languages.

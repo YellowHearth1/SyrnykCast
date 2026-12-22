@@ -1,0 +1,126 @@
+<!-- The English text of /help (help.js puts it in place of the Ukrainian one). The owner's panel
+     is in Ukrainian for now, so its labels are quoted in Ukrainian with an English gloss. -->
+<h1>Setup help</h1>
+<p>The setup wizard starts with the command <code>syrnykcast setup</code>. It checks most of the points below itself and explains what to do.</p>
+
+<details open class="card"><summary>First start</summary>
+<ol>
+<li>On the server computer, open <code>http://localhost:8081/setup</code> and create the owner. The wizard and the <code>deploy/container/start.sh</code> script for Docker open this page themselves, already with the setup code. Otherwise, in Docker the command <code>docker exec syrnykcast syrnykcast setup-link</code> prints the link with the code.</li>
+<li>Go through the «Що зробити спершу» (What to do first) tab in the settings. The server ticks the boxes itself.</li>
+<li>Turn off Wi-Fi on your phone and open <code>/check</code>. That shows what viewers on the internet see.</li>
+</ol></details>
+
+<details class="card"><summary>What you need and what you don't</summary>
+<ul>
+<li><b>A Linux computer.</b> Windows is not supported. A VPS or a home PC will both do.</li>
+<li><b>OBS Studio 32.1 or newer</b> for several qualities. Older versions with WHIP send one quality.</li>
+<li><b>A domain</b> is needed for viewers to come from the internet. To try it on your own computer, you need no domain.</li>
+<li><b>A public IP address.</b> Without one, people outside cannot connect. A static one is handier but not required.</li>
+<li><b>Caddy</b> gets and renews the HTTPS certificate by itself. There is no certificate to buy.</li>
+<li><b>The server needs no powerful graphics card.</b> OBS encodes; the server only passes the video on.</li>
+</ul></details>
+
+<details class="card"><summary>Domain and DNS</summary>
+<ol>
+<li>Buy a domain from any registrar.</li>
+<li>In the DNS panel, create an <b>A</b> record: the name <code>stream</code> or <code>@</code>, the value is your public IPv4 address.</li>
+<li>Wait. Changes usually work within a few minutes, sometimes within a few hours.</li>
+<li>Press «Перевірити» (Check) in the wizard.</li>
+</ol>
+<p><b>Moving to another domain:</b> run the wizard, enter the new domain and put the old one in the «Старий домен» (Old domain) field. While the old domain is paid for, visitors are redirected automatically.</p></details>
+
+<details class="card"><summary>Static and dynamic IP, and CGNAT</summary>
+<p>A <b>static address</b> does not change. It is the simplest option for a server: ask your provider for a «static IP address» service.</p>
+<p>A <b>dynamic address</b> changes from time to time. Then the domain stops pointing to you. The fix: a static address or a dynamic DNS service.</p>
+<p><b>CGNAT</b> means the provider shares one address among many customers. Port forwarding does not help then. Ask the provider for a public address of your own or rent an inexpensive VPS.</p></details>
+
+<details class="card"><summary>Ports and the router</summary>
+<p>The wizard can add rules to this computer's firewall: nftables, iptables, ufw or firewalld. The router is set up separately.</p>
+<ol>
+<li>Open the router's page, usually 192.168.0.1 or 192.168.1.1.</li>
+<li>Find the «Port Forwarding» or «Virtual Server» section.</li>
+<li>Forward TCP 80, TCP 443 and your UDP video port to this computer's local address.</li>
+<li>Give the computer a fixed local address in the DHCP section.</li>
+<li>Open <code>/check</code> on a phone over mobile internet.</li>
+</ol>
+<p>Port 3478 gets through strict networks most often, so the wizard offers it first. No provider is guaranteed, so always check the result with <code>/check</code>.</p></details>
+
+<details class="card"><summary>Streams from your own computer only</summary>
+<p>The server can run only while you stream. When it is off, regular viewers see a saved offline page with your social links and an announcement. New visitors will not see it, because the computer is off. For them, you can download a separate page in the panel and put it on free static hosting.</p>
+<p><b>What the program does for protection:</b> the server runs without administrator rights, and Landlock forbids it to read your home folder, including browser cookies, passwords and documents. The keys in the database are encrypted. The web interface is reachable only through Caddy.</p>
+<p><b>What to know:</b> your home IP address is visible through the domain's DNS and during a WebRTC connection. From it, one can roughly tell the city and the provider. If that is not acceptable, use a VPS. Keep the system updated, do not run the server as root and do not open ports you do not need.</p></details>
+
+<details class="card"><summary>OBS and old NVIDIA drivers</summary>
+<p>In the panel, the «Трансляція» (Stream) section finds the graphics card, tries the encoders and suggests a quality for each platform. On 580xx drivers, use an OBS build with NVENC 13.0 support, such as <a href="https://github.com/YellowHearth1/OBS-Legacy" rel="noreferrer">OBS-Legacy</a>.</p></details>
+
+<details class="card"><summary>Sign-in for viewers</summary>
+<p>Steam, the Fediverse, PeerTube, Bluesky, any Forgejo or Gitea server and your own domain work without keys. For GitHub, GitLab, Codeberg, Twitch, Fluxer and your own Forgejo and Gitea, open the «Вхід» (Sign-in) section in the settings: each service's card has step-by-step instructions, values to copy and a button that checks the keys.</p>
+<p>For Codeberg, Forgejo, Gitea and your own GitLab server, the app can be created automatically. That takes a personal token, which the site does not keep.</p></details>
+
+<details class="card" id="scripts"><summary>Scripts: sign-in and bots step by step</summary>
+<p>The SyrnykCast folder has scripts that walk you through in the terminal. Run them on the server computer where SyrnykCast runs (in Docker or as a program). A script finds the server itself, signs in as the owner for 15 minutes, opens the pages you need, saves the keys and checks the result. You do not type the site's passwords or keys into it. It needs the <code>curl</code> and <code>jq</code> programs: if they are missing, the script prints the command to install them.</p>
+<p><b>Sign-in for viewers</b>: one script per service: <code>scripts/login/twitch.sh</code>, <code>google.sh</code>, <code>youtube.sh</code>, <code>github.sh</code>, <code>gitlab.sh</code>, <code>codeberg.sh</code>, <code>forgejo.sh</code>, <code>gitea.sh</code>, <code>fluxer.sh</code>. Steam, Bluesky, the Fediverse and PeerTube work without keys.</p>
+<p><b>Bots</b>: after the sign-in script of the same service:</p>
+<ol>
+<li><code>scripts/login/twitch.sh</code>, then <code>scripts/bot/twitch.sh</code>: a separate bot account, your channel and the <code>/mod</code> command for the bot. Without Twitch keys of your own: <code>scripts/bot/twitch.sh --code</code>, signing in with a code at <code>twitch.tv/activate</code>, if your version has the shared app.</li>
+<li><code>scripts/login/youtube.sh</code>, then <code>scripts/bot/youtube.sh</code>: the bot's channel and moderator rights in the chat.</li>
+</ol>
+<p>For each service, create a new app just for this site: then you can turn it off without breaking anything elsewhere.</p></details>
+
+<details class="card" id="bots"><summary>Twitch and YouTube bots: one chat and moderation</summary>
+<p>The bot reads each platform's chat and shows everything in one chat on the site and in the studio: next to a name you see where the person is from. The bot passes messages from one platform to the others marked <code>[SC]</code>, <code>[TW]</code> or <code>[YT]</code>; it replaces links with «[посилання]» (link) and masks banned words.</p>
+<ul>
+<li><b>Moderation from one place.</b> A timeout, a ban or a deleted message in the studio takes effect on the platform the person is from: on Twitch at once, on YouTube during a stream. The site also sees a ban made on Twitch.</li>
+<li><b>A word filter</b> of its own for each platform: «Заборонені слова» (Banned words) in the owner's panel. What it caught is in «Видалено фільтром» (Removed by the filter).</li>
+<li><b>The bot is a separate account.</b> Your main channel never becomes the bot, so the bot's limits never touch the channel. On Twitch, make the bot a moderator with the <code>/mod</code> command.</li>
+<li><b>Twitch with a code.</b> The «Кодом» (With a code) button in «Бот і платформи» (Bot and platforms) connects the bot and the channel without the site's keys, through the shared SyrnykCast app: you sign in to Twitch and confirm the code. Connect the bot and the channel the same way. Viewers' sign-in with Twitch still needs an app of your own.</li>
+<li><b>A careful pace.</b> On Twitch the bot writes no faster than 80 % of what is allowed; on YouTube it shares the daily quota (10,000 units, a message costs 20) and keeps a reserve for bans.</li>
+</ul>
+<p>Twitch and YouTube were checked against imitations of their APIs. They have not been checked on real accounts yet.</p></details>
+
+<details class="card" id="donatello"><summary>Donations from Donatello</summary>
+<p>Every new donation from <a href="https://donatello.to" rel="noreferrer" target="_blank">Donatello</a> shows up in the chat as a «Підтримка» (Support) line and on the stream screen as an alert in your design.</p>
+<ol>
+<li>On donatello.to, open «Панель → API» (Panel → API) and copy the token. Never send it to anyone.</li>
+<li>In the owner's panel: «Підключення → Donatello» (Connections → Donatello), paste the key and press «Зберегти й перевірити» (Save and check). Or in the terminal on the server computer: <code>scripts/donatello.sh</code>.</li>
+<li>The look, sound and thresholds are in «Сповіщення» (Alerts), the «Підтримка» (Support) kind. If Donatello's own widget stays in OBS, untick «Донати Donatello показувати нашими сповіщеннями» (Show Donatello donations as our alerts) there, so a donation does not show twice.</li>
+</ol></details>
+
+<details class="card" id="requests"><summary>Video and music requests from YouTube</summary>
+<ol>
+<li>Owner's panel: «Етер → Замовлення відео» (Stream → Video requests), tick «Приймати замовлення» (Take requests), set the price of minutes, «Зберегти» (Save).</li>
+<li>Copy «Адреса програвача для OBS» (Player address for OBS) and add it to OBS as a «Browser» source (1920×1080, «Control audio via OBS»). The address holds a secret key: never show it to anyone.</li>
+<li>Viewers press «Request a video», paste a link and pick a part, from and to. The minutes come from the subscription first, then from bought ones; what did not play is returned.</li>
+</ol>
+<p>The video plays in YouTube's embedded player without cookies; nothing is downloaded to the server. Music on Twitch and YouTube may break copyright: that is the streamer's responsibility.</p></details>
+
+<details class="card" id="notifications"><summary>Browser notifications about a stream</summary>
+<p>When you start a stream, the browsers of viewers who follow the channel show a notification with the stream's title, even when the site is closed. A viewer turns them on with the «Notify me» bell next to «Follow». There is nothing to set up.</p>
+<ol>
+<li>Open your stream's page, press «Follow», then the bell, and allow notifications.</li>
+<li>Owner's panel: «Сайт → Сповіщення про етер» (Site → Stream notifications) → «Надіслати перевірку собі» (Send myself a test). A notification comes within a few seconds.</li>
+</ol>
+<p>The text is encrypted for the viewer's browser: the browser's service (Google, Mozilla, Apple or Microsoft) cannot see it. A stream that starts again within half an hour does not send a second notification.</p></details>
+
+<details class="card" id="stickers"><summary>Stickers in the chat</summary>
+<ol>
+<li>Owner's panel: «Спільнота → Емоджі» (Community → Emoji), the «Наліпки» (Stickers) card. Add pictures or GIFs, which are compressed automatically.</li>
+<li>Tick «Глядачі можуть надсилати наліпки в чат» (Viewers can send stickers to the chat) and set a price in the channel's currency; 0 means free for everyone.</li>
+</ol>
+<p>Viewers send a sticker with the button next to the emoji. Subscription tiers marked «Наліпки й GIF» (Stickers and GIFs) send them for free. The site compresses stickers losslessly first, so they stay sharp.</p>
+<p>The «Хто користується наліпками й емоджі» (Who uses stickers and emoji) card makes the channel's emoji or stickers subscribers-only. The fundraising goal is there too: when viewers raise the set sum in the channel's currency, your stickers and emoji become free for everyone.</p></details>
+
+<details class="card"><summary>Backup and updates</summary>
+<p>Everything important is in the data folder: <code>syrnykcast.db</code> and <code>secret.key</code>. Keep them together and away from this computer: without the key, the saved tokens cannot be read. Stop the server before copying.</p>
+<p>Make a copy before every update and keep the previous version of the program or image, so you can go back.</p></details>
+
+<details class="card"><summary>Forgot the password or lost the phone</summary>
+<p>On the server computer, the command <code>syrnykcast reset-password</code> makes a new random password, and <code>syrnykcast reset-2fa</code> turns off two-factor sign-in. In Docker, put <code>docker compose exec syrnykcast</code> at the start and <code>--env</code> at the end.</p></details>
+
+<details class="card"><summary>Viewers' privacy</summary>
+<p>The site does not write viewers' IP addresses to the database or the logs and does not show them to the owner. In detail, for viewers: <a href="/privacy">what the site knows about you</a>.</p>
+<p>In the site's block in Caddy, do not turn on <code>log</code> and keep <code>handle_errors</code>, or the addresses get into Caddy's own log.</p></details>
+
+<section class="card stack"><h2>Requests for an AI</h2>
+<p class="note">Copy a request into Claude, Gemini, ChatGPT or another assistant. Do not send passwords, keys, tokens or your full address.</p>
+<div id="prompts" class="stack"></div></section>

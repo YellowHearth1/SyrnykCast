@@ -1,23 +1,31 @@
 import { el, $ } from './common.js';
 import { watchTerms } from './glossary.js';
-import { PROMPTS, buildPrompt } from './prompts.js';
+import { PROMPTS, PROMPTS_EN, buildPrompt } from './prompts.js';
 import { language, t } from './i18n.js';
 
-// The page itself is still in Ukrainian; a reader in another language is pointed to the guide,
-// which has an English version of every page. The page keeps lang="uk" for its own text.
-document.documentElement.lang = 'uk';
-if (language !== 'uk') {
-  const note = el('p', { class: 'note', lang: language }, `${t('helpOnlyUkrainian')} `,
-    el('a', { href: 'https://github.com/YellowHearth1/SyrnykCast/blob/main/docs/guide/README.md', rel: 'noopener noreferrer', text: t('helpGuide') }), '.');
-  $('h1').after(note);
+// The page is written in Ukrainian; every other language reads the English text, which comes
+// from its own file so the Ukrainian page stays plain HTML.
+const english = language !== 'uk';
+if (english) {
+  const text = await fetch('/assets/help-en.html').then((response) => (response.ok ? response.text() : '')).catch(() => '');
+  const page = new DOMParser().parseFromString(`<main>${text}</main>`, 'text/html').querySelector('main');
+  if (page?.querySelector('h1')) {
+    $('main').replaceChildren(...page.childNodes);
+    document.documentElement.lang = 'en';
+    document.title = document.title.replace(/^[^·]+/, `${t('helpTitle')} `);
+  } else {
+    document.documentElement.lang = 'uk';
+  }
+} else {
+  document.documentElement.lang = 'uk';
 }
 
 // Technical words get explanations for newcomers (В-495, В-496).
 watchTerms();
 
-$('#prompts').append(...PROMPTS.map(([title, task]) => {
-  const text = buildPrompt(task);
-  const button = el('button', { type: 'button', text: 'Скопіювати', onclick: () => navigator.clipboard.writeText(text).then(() => { button.textContent = 'Скопійовано'; }) });
+$('#prompts').append(...(english ? PROMPTS_EN : PROMPTS).map(([title, task]) => {
+  const text = buildPrompt(task, english);
+  const button = el('button', { type: 'button', text: t('copy'), onclick: () => navigator.clipboard.writeText(text).then(() => { button.textContent = t('copied'); }) });
   return el('div', { class: 'list-row' }, el('b', { class: 'grow', text: title }), button);
 }));
 

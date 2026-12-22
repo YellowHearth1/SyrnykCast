@@ -14,5 +14,21 @@ export const PROMPTS = [
   ['Бот Twitch і YouTube', 'Поясни, як підключити бота до Twitch і YouTube, зробити його модератором і не вичерпати квоту YouTube.'],
 ];
 
-export const buildPrompt = (task) => `${INTRO}\n\nМоє питання: ${task}`;
+const INTRO_EN = `You are helping a person with no administration experience to set up SyrnykCast: a self-hosted live streaming server for Linux.
+How it works: a Rust server listens only on 127.0.0.1, Caddy serves the site over HTTPS (TCP 80 and 443), video comes from OBS through WHIP and goes to viewers through WebRTC over one UDP port. The setup wizard starts with the command «syrnykcast setup», and the help is on the /help page.
+How to answer: write in English, in plain words, one step at a time. Before each command, say what it does and how to undo it. Do not ask me to send passwords, keys, tokens, the full domain or the IP address. If you do not know something, say so honestly and suggest a way to check. First ask for my Linux distribution, init system and router model, if they matter.`;
+
+export const PROMPTS_EN = [
+  ['First setup', 'Walk me through the first setup of SyrnykCast from the very start. First explain what I need to have and what is optional.'],
+  ['Domain and DNS', 'I am buying or already have a domain. Explain what an A record is, where to create it at my registrar and how to check that it works.'],
+  ['Router and ports', 'Help me forward TCP 80, TCP 443 and my UDP video port on the router to this computer. Ask for the router model and tell me where to look for the right section.'],
+  ['Dynamic IP and CGNAT', 'Explain whether I have a static IP address, what CGNAT is, how to check it and what to tell my provider. Compare a static IP, dynamic DNS and an inexpensive VPS.'],
+  ['Security on a home PC', 'I run SyrnykCast only on my own computer during streams. Explain the risks, what viewers can see, and give a short list of security measures.'],
+  ['OBS and encoding', 'Help me set up OBS for WHIP and obs-multi-rtmp. Ask for my graphics card and driver, and explain NVENC 13.0 on 580xx drivers, bitrate and keyframes.'],
+  ['Sign-in through services', 'Explain step by step how to create an OAuth app for the service I choose: GitHub, GitLab, Codeberg, Forgejo, Gitea, Twitch or Fluxer, and where to paste the keys in the owner\'s panel.'],
+  ['Twitch and YouTube bot', 'Explain how to connect a bot to Twitch and YouTube, make it a moderator and not run out of the YouTube quota.'],
+];
+
+/** A request in the page's language: Ukrainian, or English for every other language. */
+export const buildPrompt = (task, english = false) => (english ? `${INTRO_EN}\n\nMy question: ${task}` : `${INTRO}\n\nМоє питання: ${task}`);
 
