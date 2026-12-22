@@ -18,7 +18,9 @@ under the stream with a **«Top up the envelope»** button and a QR code for a p
 2. Owner panel → **«Підключення» → «ПриватБанк» → «Конверт ПриватБанку»**. Paste the link and, if you like, a title.
    Only links to privat24.ua or privatbank.ua are taken, so a typo or a fake never sends viewers elsewhere.
 3. To show progress, enter how much is raised and the goal in hryvnias, and update the sum by hand.
-4. For the stream screen, Envelopes has a widget for OBS: create it there and add it to OBS as a «Browser» source.
+4. For the stream screen, add to OBS as a «Browser» source the site's bar `/goals-overlay?kind=envelope` (once the sum
+   and the goal are entered) or the widget from Envelopes itself, which updates by itself. The envelope's code for OBS
+   is `/qr?for=envelope`.
 
 ## A sole-trader account: how to connect
 

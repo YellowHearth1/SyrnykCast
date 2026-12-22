@@ -1,8 +1,9 @@
 // Channel goals on the stream screen for OBS (В-571): the same goals as the card under the
 // stream, each with its bar, the count and how many are left, and the fundraising goal (В-746) in
 // the site's currency after them. The streamer adds /goals-overlay as a browser source;
-// /goals-overlay?kind=followers, ?kind=subscribers, ?kind=fund or ?kind=jar (the streamer's monobank
-// jar, В-629) shows one goal only. The page
+// /goals-overlay?kind=followers, ?kind=subscribers, ?kind=fund, ?kind=jar (the streamer's monobank
+// jar, В-629) or ?kind=envelope (their ПриватБанк envelope with both sums entered, В-628) shows one
+// goal only. The page
 // redraws when the server says a goal moved (`channel_goals_changed`, `fund_goal_changed` on the
 // socket), and the strings are Ukrainian like the rest of the streamer's panel.
 import { api } from './common.js';
@@ -62,6 +63,15 @@ function jarAsGoal(jar) {
   };
 }
 
+/** The streamer's ПриватБанк envelope with both sums entered by hand (В-628). */
+function envelopeAsGoal(envelope) {
+  const raised = Math.max(0, Math.min(envelope.raised, envelope.goal));
+  return {
+    kind: 'envelope', title: envelope.title, target: envelope.goal, current: raised, left: envelope.goal - raised, reached: raised >= envelope.goal,
+    words: { title: 'Конверт', forms: ['гривня', 'гривні', 'гривень'], done: 'Конверт наповнено! Дякуємо!' },
+  };
+}
+
 async function draw() {
   const [channel, fund] = await Promise.all([api('/api/v1/channel-goals').catch(() => null), api('/api/v1/goal').catch(() => null)]);
   if (!channel) return;
@@ -69,6 +79,7 @@ async function draw() {
     ...channel.goals,
     ...(fund?.goal && fund.currency ? [fundAsGoal(fund.goal, fund.currency)] : []),
     ...(fund?.jar?.goal ? [jarAsGoal(fund.jar)] : []),
+    ...(fund?.envelope?.goal && fund.envelope.raised != null ? [envelopeAsGoal(fund.envelope)] : []),
   ];
   const goals = all.filter((goal) => !kind || goal.kind === kind);
   // Keep the old bars where they were, so the width slides to the new count instead of jumping.

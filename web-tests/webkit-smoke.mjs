@@ -137,6 +137,9 @@ async function channelGoals(session) {
   const card = await wd('GET', `/session/${session}/screenshot`);
   writeFileSync(join(results, 'webkit-envelope.png'), Buffer.from(card, 'base64'));
   errors = errors.concat(await visit(session, '/qr?for=envelope', '#qr svg.qr-code', 'qr-envelope'));
+  errors = errors.concat(await visit(session, '/goals-overlay?kind=envelope', '.go-goal .go-fill', 'goals-overlay-envelope'));
+  const bar = await wd('POST', `/session/${session}/execute/sync`, { script: 'return document.querySelector(".go-goal .go-count")?.textContent || "";', args: [] });
+  check(bar === '1500 / 10000', `the envelope's bar for OBS: ${bar}`);
   if (errors.length) throw new Error(`channel-goals: ${errors.join('; ')}`);
 }
 
