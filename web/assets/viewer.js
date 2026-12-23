@@ -16,6 +16,8 @@ registerServiceWorker();
 
 const video = $('#video');
 const player = new Player({ video, message: $('#player-message'), latency: $('#latency'), quality: $('#quality'), frame: $('#player') });
+// Economy mode (В-486) changes the automatic quality at once.
+document.addEventListener('syrnyk-look-change', () => player.fitScreen());
 
 const look = window.syrnykLook;
 

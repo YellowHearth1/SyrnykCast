@@ -396,6 +396,27 @@ async function chatReadAloud(session) {
 }
 
 /**
+ * Economy mode (В-486): ticked in «Вигляд», it hides avatars and link pictures, stops motion and
+ * keeps the automatic quality at the lightest; unticked, the page is as before.
+ */
+async function economyMode(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  let errors = await visit(session, '/', '#share', 'economy-off');
+  check(!(await js('return document.documentElement.classList.contains("economy");')), 'economy mode on by default');
+  await js('document.querySelector(".look-button").click();');
+  await until('the look dialog', async () => js('return [...document.querySelectorAll("dialog[open] label")].some((label) => label.textContent.startsWith("Economy mode") || label.textContent.startsWith("Економний режим"));'));
+  await js(`const label = [...document.querySelectorAll('dialog[open] label')].find((node) => /^(Economy mode|Економний режим)/.test(node.textContent));
+    const box = label.querySelector('input'); box.click();`);
+  await until('economy mode on', async () => js('return document.documentElement.classList.contains("economy") && document.documentElement.classList.contains("reduce-motion");'));
+  errors = errors.concat(await visit(session, '/', '#share', 'economy-on'));
+  const kept = await js('return { economy: document.documentElement.classList.contains("economy"), stored: JSON.parse(localStorage.getItem("syrnyk-look-v1")).economy };');
+  check(kept.economy && kept.stored === true, `economy mode after a reload: ${JSON.stringify(kept)}`);
+  await js('const next = { ...window.syrnykLook.read(), economy: false }; window.syrnykLook.save(next); window.syrnykLook.apply(next);');
+  await until('economy mode off', async () => js('return !document.documentElement.classList.contains("economy");'));
+  if (errors.length) throw new Error(`economy mode: ${errors.join('; ')}`);
+}
+
+/**
  * «Донати й збори» (В-625): one list of every way to give. With the envelope added earlier and
  * nothing else connected, it counts one, and its button opens that source's own section.
  */
@@ -590,6 +611,7 @@ async function main() {
     await donationSources(session);
     await stickerBan(session);
     await chatReadAloud(session);
+    await economyMode(session);
     await namedButtons(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);

@@ -65,6 +65,7 @@ const SCHEMA: &[(&str, Rule)] = &[
     ("mentions", Rule::Bool),
     ("compactPage", Rule::Bool),
     ("hideGameStrip", Rule::Bool),
+    ("economy", Rule::Bool),
     ("reduceMotion", Rule::Bool),
     ("underlineLinks", Rule::Bool),
     ("strongFocus", Rule::Bool),

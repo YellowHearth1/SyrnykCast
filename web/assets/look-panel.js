@@ -14,7 +14,7 @@ const STRINGS = {
     placeLeft: 'Ліворуч від відео', placeHidden: 'Сховати чат', placeNote: 'На телефоні у вертикальному положенні чат завжди під відео.',
     overlayOpacity: 'Непрозорість чату поверх відео', emoteScale: 'Розмір емоджі', showZebra: 'Чергувати фон рядків',
     showLines: 'Лінії між повідомленнями', showMentions: "Підсвічувати повідомлення з моїм ім'ям", pageSection: 'Сторінка',
-    compactPage: 'Компактно: без рядка каналу й опису під відео', hideGame: 'Сховати плашку гри', theatreToggle: 'Режим кінотеатру',
+    compactPage: 'Компактно: без рядка каналу й опису під відео', economy: 'Економний режим: найлегша якість, без аватарок, картинок посилань і анімацій', hideGame: 'Сховати плашку гри', theatreToggle: 'Режим кінотеатру',
     allColours: 'Усі кольори', autoColour: 'Автоматично', colourLine: 'Рамки', colourLive: 'Позначка «наживо»', designSection: 'Мій дизайн',
     designNote: 'Збережіть свій вигляд як код, файл або посилання й поділіться ним. Він працює на будь-якому сайті SyrnykCast.',
     offerDesign: 'Запропонувати стримеру', offerQueued: 'Надіслано: стример побачить дизайн і вирішить, чи додати його в галерею.',
@@ -60,7 +60,7 @@ const STRINGS = {
     placeLeft: 'Left of the video', placeHidden: 'Hide the chat', placeNote: 'On a phone held upright the chat is always under the video.',
     overlayOpacity: 'Opacity of the chat over the video', emoteScale: 'Emoji size', showZebra: 'Alternate row background',
     showLines: 'Lines between messages', showMentions: 'Highlight messages that mention me', pageSection: 'Page',
-    compactPage: 'Compact: no channel row or description under the video', hideGame: 'Hide the game strip', theatreToggle: 'Theatre mode',
+    compactPage: 'Compact: no channel row or description under the video', economy: 'Economy mode: the lightest quality, no avatars, link pictures or animations', hideGame: 'Hide the game strip', theatreToggle: 'Theatre mode',
     allColours: 'All colours', autoColour: 'Automatic', colourLine: 'Borders', colourLive: 'Live mark', designSection: 'My design',
     designNote: 'Save your look as a code, a file or a link and share it. It works on every SyrnykCast site.', designName: 'Design name',
     offerDesign: 'Offer to the streamer', offerQueued: 'Sent: the streamer will see the design and decide whether to add it to the gallery.',
@@ -294,6 +294,7 @@ export async function openLookDialog(dialog) {
 
   function pageSection() {
     return el('section', { class: 'stack' }, el('h3', { text: t('pageSection') }),
+      check(t('economy'), prefs.economy ?? Boolean(navigator.connection?.saveData), (on) => update({ economy: on })),
       check(t('compactPage'), prefs.compactPage, (on) => update({ compactPage: on })),
       check(t('hideGame'), prefs.hideGameStrip, (on) => update({ hideGameStrip: on })),
       check(t('theatreToggle'), prefs.theatre, (on) => update({ theatre: on })));

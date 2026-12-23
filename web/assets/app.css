@@ -1247,3 +1247,6 @@ a.button.primary { display: inline-flex; align-items: center; justify-self: star
 
 /* The streamer's chat reading page (/tts-overlay, В-640). */
 .tts-root { max-width: 640px; margin: 0 auto; padding: 24px 16px; }
+
+/* Economy mode (В-486): lazy pictures that are not shown are not loaded either. */
+html.economy .msg .avatar, html.economy .link-card-image { display: none; }

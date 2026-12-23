@@ -43,6 +43,8 @@
     avatars: true, platformTags: true, badges: true, nameColors: true, timestamps: false,
     zebra: false, separators: false, mentions: true,
     compactPage: false, hideGameStrip: false,
+    // Economy (В-486): null follows the browser's «save data»; true or false is the viewer's own choice.
+    economy: null,
     reduceMotion: false, underlineLinks: false, strongFocus: false,
     css: '',
     theatre: false, chatCollapsed: false,
@@ -56,7 +58,7 @@
     radius: ['number', 0, 16], density: ['choice', Object.keys(DENSITY)], chatSide: ['choice', CHAT_PLACES],
     chatWidth: ['number', 260, 520], emoteScale: ['number', 100, 300], overlayOpacity: ['number', 20, 100],
     avatars: ['bool'], platformTags: ['bool'], badges: ['bool'], nameColors: ['bool'], timestamps: ['bool'],
-    zebra: ['bool'], separators: ['bool'], mentions: ['bool'], compactPage: ['bool'], hideGameStrip: ['bool'],
+    zebra: ['bool'], separators: ['bool'], mentions: ['bool'], compactPage: ['bool'], hideGameStrip: ['bool'], economy: ['bool'],
     reduceMotion: ['bool'], underlineLinks: ['bool'], strongFocus: ['bool'], css: ['text', MAX_DESIGN_CSS],
   };
 
@@ -317,11 +319,12 @@
     const sheet = document.querySelector('link[href="/custom.css"]');
     if (sheet) sheet.disabled = !prefs.streamerCss;
     setLayout(root, prefs);
+    const economy = prefs.economy ?? Boolean(navigator.connection?.saveData);
     const classes = {
       'hide-avatars': !prefs.avatars, 'hide-tags': !prefs.platformTags, 'hide-badges': !prefs.badges, 'plain-names': !prefs.nameColors,
       'show-time': prefs.timestamps, 'chat-zebra': prefs.zebra, 'chat-lines': prefs.separators, 'no-mentions': !prefs.mentions,
       'compact-page': prefs.compactPage, 'hide-game': prefs.hideGameStrip,
-      'reduce-motion': prefs.reduceMotion, 'underline-links': prefs.underlineLinks,
+      economy, 'reduce-motion': prefs.reduceMotion || economy, 'underline-links': prefs.underlineLinks,
       'strong-focus': prefs.strongFocus, 'hide-streamer-html': !prefs.streamerHtml,
       theatre: prefs.theatre, 'chat-collapsed': prefs.chatCollapsed,
     };

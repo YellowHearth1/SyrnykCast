@@ -152,7 +152,8 @@ export class Player {
   /**
    * The weakest quality still at least as tall as the picture on screen, counting the screen's
    * pixel density: anything stronger costs the device work and traffic for nothing. A viewer who
-   * asked the browser to save data starts from the lightest.
+   * asked the browser to save data starts from the lightest; in economy mode (В-486) the automatic
+   * choice stays there, and only the viewer's own pick goes higher.
    */
   fitScreen(changed = false, before = JSON.stringify(this.chosenQuality())) {
     const steps = this.steps();
@@ -166,9 +167,11 @@ export class Player {
     } else if (window.innerWidth < 700) {
       cap = Math.min(1, last);
     }
+    const economy = document.documentElement.classList.contains('economy');
+    if (economy) cap = last;
     const grew = cap < this.cap;
     this.cap = cap;
-    if (changed && navigator.connection?.saveData) this.step = last;
+    if ((changed || economy) && (navigator.connection?.saveData || economy)) this.step = last;
     else if (changed || this.step < cap) this.step = Math.max(this.step, cap);
     this.step = Math.min(this.step, last);
     // A bigger player (full screen) steps up soon, if the network keeps up.
