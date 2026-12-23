@@ -970,14 +970,20 @@ async fn publish_and_relay_named(
     if hidden {
         return Ok(());
     }
+    let (id, author, text) = speech;
     if message.notice.is_none() {
         crate::webhooks::notify_chat(app, &message);
-        let (id, author, text) = speech;
         crate::tts::offer(app, id, author, &text).await?;
         crate::channel_friends::greet(app, &message).await?;
         if let Some(person) = message.author.person_id.clone() {
             crate::achievements::record_message(app, person).await?;
         }
+    } else if let Some(notice) = message
+        .notice
+        .as_ref()
+        .filter(|notice| notice.kind == NoticeKind::Support)
+    {
+        crate::tts::offer_support(app, id, author, &notice.amount, &text).await?;
     }
     if !relays_onward(app, &message).await? {
         return Ok(());

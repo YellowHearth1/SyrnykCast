@@ -15559,6 +15559,21 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
     assert_eq!(spoken["text"], "привіт, глянь посилання");
     assert_eq!(spoken["author"], "Олена");
 
+    // A donation's words are read without the sign, the amount first.
+    let donation = syrnykcast::chat::Donation {
+        id: "tts-donation".into(),
+        name: "Тарас".into(),
+        amount: "100 ₴".into(),
+        message: "дякую за етер".into(),
+        source: "Donatello",
+    };
+    syrnykcast::chat::announce_donation(&h.app, donation)
+        .await
+        .unwrap();
+    let thanked = expect(&mut page, |frame| frame["t"] == "speak").await;
+    assert_eq!(thanked["text"], "100 ₴. дякую за етер");
+    assert_eq!(thanked["author"], "Тарас");
+
     // Stopping the reading is a moderator's power, never a viewer's.
     assert_eq!(olena.post("/api/v1/mod/tts/skip", json!({})).await.0, 403);
     assert_eq!(owner.post("/api/v1/mod/tts/skip", json!({})).await.0, 200);

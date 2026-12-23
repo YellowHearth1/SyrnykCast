@@ -43,6 +43,8 @@ pub struct TtsSettings {
     pub prefix: String,
     /// The longest text read from one message, in characters.
     pub max_chars: u32,
+    /// Whether the words of a donation are read too, whatever `mode` says.
+    pub donations: bool,
 }
 
 impl Default for TtsSettings {
@@ -52,6 +54,7 @@ impl Default for TtsSettings {
             mode: TtsMode::Prefix,
             prefix: "%".into(),
             max_chars: 200,
+            donations: true,
         }
     }
 }
@@ -162,6 +165,44 @@ pub async fn offer(app: &App, id: String, author: String, text: &str) -> Result<
     Ok(())
 }
 
+/// Tells the reading page about a donation with words, when the streamer wants those read: the
+/// sign is not needed, and the amount is read before the words.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn offer_support(
+    app: &App,
+    id: String,
+    author: String,
+    amount: &str,
+    text: &str,
+) -> Result<(), AppError> {
+    let settings = settings(app).await?;
+    if let Some(text) = support_text(&settings, amount, text) {
+        app.publish(ServerEvent::Speak { id, author, text });
+    }
+    Ok(())
+}
+
+/// The words to read for a donation, or `None` when they are not to be read.
+#[must_use]
+pub fn support_text(settings: &TtsSettings, amount: &str, text: &str) -> Option<String> {
+    if !settings.donations {
+        return None;
+    }
+    let all = TtsSettings {
+        mode: TtsMode::All,
+        ..settings.clone()
+    };
+    let words = spoken_text(&all, text)?;
+    let amount = amount.trim();
+    Some(if amount.is_empty() {
+        words
+    } else {
+        format!("{amount}. {words}")
+    })
+}
+
 /// Stops what the reading page is reading now.
 ///
 /// # Errors
@@ -214,6 +255,25 @@ mod tests {
         );
         assert_eq!(spoken_text(&settings, ":kotyk: :mur:"), None);
         assert_eq!(spoken_text(&settings, "о 12:30:"), Some("о 12:30:".into()));
+    }
+
+    #[test]
+    fn a_donation_is_read_without_the_sign_when_the_streamer_wants_it() {
+        let settings = on(TtsMode::Prefix);
+        assert_eq!(
+            support_text(&settings, "100 грн", "дякую за етер"),
+            Some("100 грн. дякую за етер".into())
+        );
+        assert_eq!(support_text(&settings, "100 грн", ""), None);
+        let quiet = TtsSettings {
+            donations: false,
+            ..settings
+        };
+        assert_eq!(support_text(&quiet, "100 грн", "дякую"), None);
+        assert_eq!(
+            support_text(&TtsSettings::default(), "100 грн", "дякую"),
+            None
+        );
     }
 
     #[test]

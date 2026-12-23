@@ -12,7 +12,9 @@ nothing, and the voice stays out of the stream if you set OBS up as below.
 3. «Що читати» (What to read): only messages that start with a sign (`%` by default), or every message. The sign is
    not read.
 4. «Найдовший текст» (Longest text): 20 to 500 characters; a longer message is cut at a word.
-5. «Зберегти» (Save).
+5. «Читати й слова донатів» (Read donations' words too): a donation's words are read without the sign, the amount
+   first. On by default.
+6. «Зберегти» (Save).
 
 ## Where to listen
 
