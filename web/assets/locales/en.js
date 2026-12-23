@@ -288,6 +288,9 @@ export default {
   rewindBack: 'Back 10 s',
   rewindSeek: 'Stream timeline',
   // Button: at most 6 characters.
+  fallbackNote: 'The direct connection to the stream did not work, so the video comes the backup way through the site, a few seconds later.',
+  fallbackQuality: 'Backup way: {h}p',
+  fallbackQualityUnknown: 'Backup way',
   rewindLive: 'Live',
   rewindPlay: 'Play',
   rewindPause: 'Pause',

@@ -89,7 +89,7 @@ export function webrtcWorks(page) {
   });
 }
 
-/** The visible buttons, links and fields with no accessible name, described for the report. */
+/** The visible buttons, links and fields with no accessible name, and pictures with no alt, described for the report. */
 export const UNNAMED = `
   const named = (node) => {
     if ((node.getAttribute('aria-label') || '').trim()) return true;
@@ -111,6 +111,9 @@ export const UNNAMED = `
     return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== 'hidden';
   };
   const controls = document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button]');
-  return [...controls].filter((node) => shown(node) && !named(node)).slice(0, 20)
+  // A picture says what it shows in alt, or alt="" when it only decorates; without alt a reader
+  // of the screen reads its file name.
+  const pictures = [...document.querySelectorAll('img:not([alt])')].filter(shown);
+  return [...[...controls].filter((node) => shown(node) && !named(node)), ...pictures].slice(0, 20)
     .map((node) => node.outerHTML.slice(0, 160));
 `;

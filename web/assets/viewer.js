@@ -15,7 +15,7 @@ trackViewport();
 registerServiceWorker();
 
 const video = $('#video');
-const player = new Player({ video, message: $('#player-message'), latency: $('#latency'), quality: $('#quality'), frame: $('#player') });
+const player = new Player({ video, message: $('#player-message'), latency: $('#latency'), quality: $('#quality'), frame: $('#player'), onFallback: () => fallBack() });
 // Economy mode (В-486) changes the automatic quality at once.
 document.addEventListener('syrnyk-look-change', () => player.fitScreen());
 
@@ -290,7 +290,17 @@ function showRewind(live) {
   rewindLoading = import('./rewind.js').then(({ Rewind }) => {
     rewind = new Rewind({ frame: $('#player'), liveVideo: video, player });
     rewind.setLive(live);
+    return rewind;
   }).catch(() => { rewindLoading = null; });
+}
+
+/** WebRTC does not reach the site: the picture comes the backup way, through rewind's pieces. */
+function fallBack() {
+  showRewind(true);
+  (rewind ? Promise.resolve(rewind) : rewindLoading)?.then((loaded) => {
+    if (loaded) loaded.useFallback();
+    else player.fallbackUnavailable();
+  });
 }
 
 /** Sign-in and account dialogs live in their own file, loaded on the first click. */

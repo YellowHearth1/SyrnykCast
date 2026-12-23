@@ -3,6 +3,8 @@ import { api } from './common.js';
 import { t } from './i18n.js';
 
 const RETRY_MS = 3000;
+// After this many failed tries in a row the picture comes the backup way through the site.
+const FAILURES_TO_FALL_BACK = 3;
 const STATS_MS = 2000;
 const LOSS_TO_STEP_DOWN = 0.04;
 const STABLE_CHECKS_TO_STEP_UP = 15;
@@ -14,8 +16,11 @@ const AUDIO = 'audio';
 const HEIGHT = 'h:';
 
 export class Player {
-  constructor({ video, message, latency, quality, frame }) {
-    Object.assign(this, { video, message, latency, qualitySelect: quality, frame });
+  constructor({ video, message, latency, quality, frame, onFallback }) {
+    Object.assign(this, { video, message, latency, qualitySelect: quality, frame, onFallback });
+    // Failed tries since the last connection, and whether the backup way plays now.
+    this.failures = 0;
+    this.fellBack = false;
     this.pc = null;
     this.resource = null;
     this.mode = 'auto';
@@ -43,8 +48,8 @@ export class Player {
 
   setLive(live) {
     this.frame?.classList.toggle('offline', !live);
-    if (live && !this.wanted) { this.wanted = true; this.connect(); }
-    if (!live) { this.wanted = false; this.stop(); this.show(t('waiting')); }
+    if (live && !this.wanted) { this.wanted = true; this.failures = 0; this.fellBack = false; this.connect(); }
+    if (!live) { this.wanted = false; this.fellBack = false; this.stop(); this.show(t('waiting')); }
   }
 
   show(text) {
@@ -71,13 +76,41 @@ export class Player {
 
   retry() {
     this.stop();
-    if (this.wanted) { this.show(t('connecting')); setTimeout(() => this.wanted && !this.pc && this.connect(), RETRY_MS); }
+    if (!this.wanted) return;
+    this.failures += 1;
+    if (this.failures >= FAILURES_TO_FALL_BACK && this.fallBack()) return;
+    this.show(t('connecting'));
+    setTimeout(() => this.wanted && !this.pc && !this.fellBack && this.connect(), RETRY_MS);
+  }
+
+  /**
+   * When WebRTC cannot reach the site (a network that closes both the UDP and the TCP media port,
+   * or a browser without WebRTC), the page plays the newest pieces of the clip buffer through the
+   * site itself, a few seconds later (`rewind.js`). `false` when there is no backup way.
+   */
+  fallBack() {
+    if (!this.onFallback || this.fellBack) return false;
+    this.fellBack = true;
+    this.show('');
+    this.onFallback();
+    return true;
+  }
+
+  /** This browser cannot play the backup way: WebRTC is tried again, as before. */
+  fallbackUnavailable() {
+    if (!this.fellBack) return;
+    this.onFallback = null;
+    this.fellBack = false;
+    this.failures = 0;
+    if (!this.wanted) return;
+    if (typeof RTCPeerConnection === 'undefined') { this.show(t('noWebrtc')); return; }
+    this.retry();
   }
 
   async connect() {
     // A browser without WebRTC (some hardened or embedded ones) cannot play the live stream; it
     // says so once instead of trying again forever. Recordings still play: they need no WebRTC.
-    if (typeof RTCPeerConnection === 'undefined') { this.show(t('noWebrtc')); return; }
+    if (typeof RTCPeerConnection === 'undefined') { if (!this.fallBack()) this.show(t('noWebrtc')); return; }
     this.show(t('connecting'));
     const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
     this.pc = pc;
@@ -94,7 +127,7 @@ export class Player {
     };
     pc.onconnectionstatechange = () => {
       if (pc !== this.pc) return;
-      if (pc.connectionState === 'connected') { this.show(''); this.startStats(); }
+      if (pc.connectionState === 'connected') { this.failures = 0; this.show(''); this.startStats(); }
       if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) this.retry();
     };
     try {

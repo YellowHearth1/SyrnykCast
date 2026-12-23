@@ -3,7 +3,8 @@
 // webkit2gtk-driver and libwebkit2gtk-4.1 packages are enough, so it runs where Playwright's own
 // browsers cannot be fetched. Each page must draw its main parts and report no script error.
 // Run after `cargo build -p syrnykcast` (and `cargo build -p syrnyk-media --example test_broadcaster`
-// for the checks during a stream), with a display: xvfb-run -a node webkit-smoke.mjs
+// for the checks during a stream; gstreamer1.0-libav and gstreamer1.0-plugins-bad for the backup way),
+// with a display: xvfb-run -a node webkit-smoke.mjs
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -457,6 +458,26 @@ async function cardOrder(session) {
   if (errors.length) throw new Error(`card order: ${errors.join('; ')}`);
 }
 
+/** The backup way plays and says so (see `fallBack` in viewer.js). */
+async function backupWay(session, js) {
+  await until('the backup way', async () => js('const video = document.getElementById("rewind-video"); return video?.dataset.fallback === "yes" && !video.hidden;'), 30000)
+    .catch(async (error) => { throw new Error(`${error.message}\nrewind: ${JSON.stringify(await (await fetch(`${base}/api/v1/rewind`)).json()).slice(0, 600)}\nnote: ${await js(PROBE)}`); });
+  // The picture moves on: a second of the broadcast played within twenty (a stuck media source is
+  // replaced after six).
+  const started = Date.now();
+  let later = [0, ''];
+  while (Date.now() - started < 20000 && later[0] < 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    later = await js('return [document.getElementById("rewind-video").currentTime, document.getElementById("rewind-note").textContent];');
+  }
+  const moved = 0;
+  const state = await js('const v = document.getElementById("rewind-video"); return JSON.stringify({ paused: v.paused, ready: v.readyState, error: v.error?.code, muted: v.muted, ranges: [...Array(v.buffered.length).keys()].map((i) => [v.buffered.start(i), v.buffered.end(i)]), source: v.dataset.source });');
+  const rewindState = later[0] > moved + 1 ? '' : JSON.stringify(await (await fetch(`${base}/api/v1/rewind`)).json()).replace(/"pieces":\[[^\]]*\]/g, (list) => `${list.slice(0, 120)}… (${(list.match(/seq|file/g) || []).length})`);
+  check(later[0] > moved + 1, `the backup way plays: ${moved} then ${later[0]} ${state} ${rewindState}`);
+  check(/запасним шляхом|backup way/.test(later[1]), `the backup way says so: ${later[1]}`);
+  writeFileSync(join(results, 'webkit-backup-way-playing.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+}
+
 /**
  * «Старий спосіб: RTMP»: the streamer opens the door in the panel, sees the address for OBS, and
  * FFmpeg sending over RTMP with the stream key makes the site live. Skipped without FFmpeg.
@@ -475,12 +496,20 @@ async function rtmpDoor(session) {
   const ffmpeg = spawnSync('ffmpeg', ['-version']);
   if (ffmpeg.status === 0) {
     const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
-    startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=6', '-f', 'lavfi', '-i', 'sine=d=6',
+    startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=20', '-f', 'lavfi', '-i', 'sine=d=20',
       '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'flv', `rtmp://127.0.0.1:${rtmpPort}/live/${key}`], { env: process.env });
     await until('live over RTMP', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live);
+    // A viewer usually arrives some seconds into the broadcast, when the clip buffer holds a few pieces.
+    await until('eight seconds in the clip buffer', async () => ((await (await fetch(`${base}/api/v1/rewind`)).json()).buffer?.pieces?.length || 0) >= 8, 30000);
+    errors = errors.concat(await visit(session, '/', '#share', 'backup-way'));
+    // WebKitGTK here has no WebRTC: the picture comes the backup way, the clip buffer's pieces.
+    // Its media source plays H.264 with Opus only with gstreamer1.0-libav and -plugins-bad.
+    if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
+    else console.log('webkit smoke: this WebKitGTK plays no H.264 with Opus from a media source, the backup way is skipped');
+
     errors = errors.concat(await visit(session, '/admin#stream', '.card', 'admin-rtmp-live'));
     await until('the panel saying OBS sends', async () => js(`const card = ${card}; return !!card && /OBS надсилає етер/.test(card.textContent);`));
-    await until('the end of the RTMP broadcast', async () => !(await (await fetch(`${base}/api/v1/status`)).json()).live);
+    await until('the end of the RTMP broadcast', async () => !(await (await fetch(`${base}/api/v1/status`)).json()).live, 40000);
   } else {
     console.log('webkit smoke: no FFmpeg, the RTMP broadcast is skipped');
   }
@@ -495,6 +524,8 @@ async function rtmpDoor(session) {
  * player lands there with the name, and the studio says who threw it (В-581). WebKitGTK here has
  * no WebRTC, so the picture itself is not played.
  */
+const PROBE = `return [document.getElementById("rewind-note")?.textContent, typeof MediaSource,
+  ...['avc1.42c01f,opus', 'avc1.42c01f', 'avc1.42c01f,mp4a.40.2'].map((codecs) => window.MediaSource?.isTypeSupported?.('video/mp4; codecs="' + codecs + '"'))].join(' | ');`;
 async function liveStream(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
   const caster = process.env.BROADCASTER_BIN || join(dirname(process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast')), 'examples/test_broadcaster');
@@ -746,7 +777,10 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  console.error(`webkit smoke: ${error.message}`);
+  // A network failure names its cause and where it happened, so a flaky run can be read later.
+  const cause = error.cause ? ` (${error.cause.code || error.cause.message})` : '';
+  const where = error.message === 'fetch failed' ? `\n${(error.stack || '').split('\n').slice(1, 4).join('\n')}` : '';
+  console.error(`webkit smoke: ${error.message}${cause}${where}`);
   process.exitCode = 1;
 } finally {
   for (const child of children) child.kill('SIGKILL');

@@ -288,6 +288,9 @@ export default {
   rewindBack: 'Назад на 10 с',
   rewindSeek: 'Перемотування етеру',
   // Button: at most 6 characters.
+  fallbackNote: "Пряме з'єднання з етером не вдалося, тож відео йде запасним шляхом через сайт, на кілька секунд пізніше.",
+  fallbackQuality: 'Запасний шлях: {h}p',
+  fallbackQualityUnknown: 'Запасний шлях',
   rewindLive: 'Наживо',
   rewindPlay: 'Грати',
   rewindPause: 'Пауза',

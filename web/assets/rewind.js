@@ -16,6 +16,10 @@ const EDGE_POLL_MS = 2000;
 const BACK_SECONDS = 10;
 // Closer than this to the newest recorded moment counts as live.
 const LIVE_MARGIN = 3;
+// The backup way plays this far behind the newest piece, so the next piece is there in time.
+const FALLBACK_BEHIND = 4;
+// A picture that has not moved this long on the backup way gets a new media source.
+const FALLBACK_RESTART_MS = 6000;
 // The media source keeps this much ahead of the picture, and drops what is older than this.
 const AHEAD_SECONDS = 20;
 const BEHIND_SECONDS = 30;
@@ -66,6 +70,8 @@ export class Rewind {
     this.upscaler = null;
     this.upscaleWanted = false;
     this.toLiveButton = $('#to-live', frame);
+    // WebRTC does not reach the site: the newest pieces play instead of the live picture.
+    this.fallback = false;
     this.state = null;
     this.live = false;
     this.away = false;
@@ -110,6 +116,8 @@ export class Rewind {
     this.live = live;
     this.back.hidden = !live;
     if (!live) {
+      this.fallback = false;
+      clearInterval(this.fallbackTimer);
       this.toLive();
       clearTimeout(this.timer);
       this.state = null;
@@ -125,8 +133,55 @@ export class Rewind {
     this.state = await api('/api/v1/rewind').catch(() => this.state);
     // A new recording means the one being watched has ended: back to the broadcast.
     if (this.away && before && this.state?.recording !== before) this.toLive();
+    this.startFallback();
     this.draw();
     if (this.live) this.timer = setTimeout(() => this.refresh(), this.away && this.source !== 'parts' ? EDGE_POLL_MS : POLL_MS);
+  }
+
+  /**
+   * The player could not reach the site over WebRTC (requirement В-45, the backup way that LL-HLS
+   * was planned for): the newest pieces of the clip buffer or the live window play through the
+   * site's own address, a few seconds behind, until the broadcast ends.
+   */
+  useFallback() {
+    this.fallback = true;
+    this.refresh();
+  }
+
+  /**
+   * On the backup way the picture should stay a few seconds behind the newest piece. A media
+   * source that stalls with pieces ahead, or a viewer who fell far behind, is moved on to them.
+   */
+  watchFallback() {
+    clearInterval(this.fallbackTimer);
+    let last = -1;
+    let moved = Date.now();
+    this.fallbackTimer = setInterval(() => {
+      if (!this.fallback || !this.away || this.source === 'parts' || this.video.paused) { last = -1; moved = Date.now(); return; }
+      const now = this.video.currentTime;
+      if (now !== last) moved = Date.now();
+      // Nothing moved for a while: a new media source from the newest pieces.
+      else if (Date.now() - moved > FALLBACK_RESTART_MS) { moved = Date.now(); last = -1; this.goTo(this.edge() - FALLBACK_BEHIND); return; }
+      const ranges = this.video.buffered;
+      if (!ranges.length) { last = now; return; }
+      const end = ranges.end(ranges.length - 1);
+      if (end - now > FALLBACK_BEHIND * 3) this.video.currentTime = Math.max(ranges.start(ranges.length - 1), end - FALLBACK_BEHIND);
+      // Stuck with pieces ahead: a small step forward starts the decoder again.
+      else if (now === last && end > now + 1) this.video.currentTime = Math.min(end - 0.2, now + 0.5);
+      last = this.video.currentTime;
+    }, 1000);
+  }
+
+  startFallback() {
+    if (!this.fallback || !this.live || this.away || !this.state) return;
+    const pieces = this.bufferPieces().length || (this.windowPlays() && this.state.window?.pieces?.length);
+    if (pieces) { this.goTo(this.edge() - FALLBACK_BEHIND); this.watchFallback(); return; }
+    // Pieces this browser cannot play, or none at all on this site: WebRTC it is.
+    const mime = this.state.buffer?.mime || this.state.window?.mime;
+    if (this.state.reason === 'off' || (mime && !MediaSourceType?.isTypeSupported?.(mime))) {
+      this.fallback = false;
+      this.player.fallbackUnavailable();
+    }
   }
 
   /** Whether the newest minutes play here: the browser has a media source for their codecs. */
@@ -177,7 +232,8 @@ export class Rewind {
     this.seek.max = String(Math.max(1, Math.floor(edge)));
     if (!this.seek.matches(':active')) this.seek.value = String(Math.floor(this.away ? this.position() : edge));
     const height = this.source === 'buffer' ? this.state?.buffer?.height || 0 : this.state?.height || 0;
-    this.pill.textContent = height ? t('rewindQuality').replace('{h}', String(height)) : t('rewindQualityUnknown');
+    const words = this.fallback ? ['fallbackQuality', 'fallbackQualityUnknown'] : ['rewindQuality', 'rewindQualityUnknown'];
+    this.pill.textContent = height ? t(words[0]).replace('{h}', String(height)) : t(words[1]);
     // Says to tests what plays: complete parts, the window or the clip buffer.
     this.video.dataset.source = this.away ? this.source : '';
     this.pill.hidden = !this.away;
@@ -195,6 +251,9 @@ export class Rewind {
     this.time.hidden = !this.away;
     this.toLiveButton.hidden = !this.away;
     this.frame.classList.toggle('rewound', this.away);
+    this.video.dataset.fallback = this.fallback && this.away ? 'yes' : '';
+    if (this.fallback && this.away) { clearTimeout(this.noteTimer); this.note.textContent = t('fallbackNote'); this.note.hidden = false; }
+    else if (this.note.textContent === t('fallbackNote')) this.note.hidden = true;
     this.drawPlay();
     this.showPosition();
   }
@@ -270,7 +329,7 @@ export class Rewind {
   goTo(seconds, { paused = false } = {}) {
     if (!this.available()) { this.explain(); return; }
     const edge = this.edge();
-    if (seconds >= edge - LIVE_MARGIN && !paused) { this.toLive(); return; }
+    if (seconds >= edge - LIVE_MARGIN && !paused && !this.fallback) { this.toLive(); return; }
     const at = Math.max(0, Math.min(seconds, edge - 0.5));
     if (!this.away) {
       this.away = true;
@@ -367,6 +426,12 @@ export class Rewind {
         if (ahead > AHEAD_SECONDS) { await sleep(500); continue; }
         // The window or the buffer moved on past the piece wanted: its oldest piece follows.
         if (known.length && number(known[0]) > next) next = number(known[0]);
+        // The buffer started over (a new session of OBS): its pieces need a new media source.
+        if (known.length && number(known[known.length - 1]) + 1 < next) {
+          if (this.fallback) this.goTo(this.edge() - FALLBACK_BEHIND);
+          else this.toLive();
+          return;
+        }
         const piece = known.find((item) => number(item) === next);
         if (!piece) { await sleep(EDGE_POLL_MS); continue; }
         const data = await bytes(address(piece)).catch(() => null);
@@ -383,7 +448,10 @@ export class Rewind {
       }
     } catch {
       // A codec the source refused or a piece that could not be read: the broadcast instead.
-      if (token === this.token) this.toLive();
+      if (token === this.token) {
+        if (this.fallback) { this.fallback = false; clearInterval(this.fallbackTimer); this.player.fallbackUnavailable(); }
+        this.toLive();
+      }
     }
   }
 
@@ -392,8 +460,9 @@ export class Rewind {
     return ranges.length ? ranges.end(ranges.length - 1) : 0;
   }
 
-  /** Back to the broadcast. */
+  /** Back to the broadcast; on the backup way, to its newest moment. */
   toLive() {
+    if (this.fallback && this.live && this.available()) { this.goTo(this.edge() - FALLBACK_BEHIND); return; }
     if (!this.away) return;
     this.away = false;
     this.source = '';

@@ -67,6 +67,10 @@ Open `/check` from a phone without Wi-Fi.
 - **The video works for most viewers but not on one network** (an office, a school, some mobile networks): that network
   blocks UDP. Open the video port over TCP too, on the router and in the firewall: the site then sends the video over
   TCP to such viewers by itself.
+- **The viewer's network closes both the UDP and the TCP video port, or the browser has no WebRTC:** after three failed
+  tries the page shows the stream the backup way, through the site's own address, a few seconds later, with a line
+  about it over the video. The backup way takes the newest pieces of the clip buffer, so it works while the buffer is
+  not switched off in «Записи» (Recordings), 90 seconds by default.
 
 If the address on the router's page differs from the one an outside service shows, the provider probably uses CGNAT. Ask
 for a separate public address or rent a VPS.
