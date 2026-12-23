@@ -396,3 +396,104 @@ async fn step<T, E>(
         .await
         .map_err(|_| RtmpError::Timeout(stage))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncWriteExt, duplex};
+
+    /// A small, repeatable source of noise.
+    struct Noise(u64);
+
+    impl Noise {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn bytes(&mut self, most: usize) -> Vec<u8> {
+            let count = usize::try_from(self.next() % (most as u64 + 1)).unwrap_or(0);
+            (0..count).map(|_| self.next().to_le_bytes()[0]).collect()
+        }
+    }
+
+    fn handshake_bytes() -> Vec<u8> {
+        let mut bytes = vec![3_u8];
+        bytes.extend(vec![0_u8; HANDSHAKE * 2]);
+        bytes
+    }
+
+    fn commands_up_to_publish(key: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        let connect = command(
+            "connect",
+            1.0,
+            &[Value::Object(vec![("app".into(), Value::text("live"))])],
+        );
+        write_message(
+            &mut out,
+            CSID_COMMAND,
+            MSG_COMMAND_AMF0,
+            0,
+            0,
+            &connect,
+            128,
+        );
+        let create = command("createStream", 2.0, &[Value::Null]);
+        write_message(&mut out, CSID_COMMAND, MSG_COMMAND_AMF0, 0, 0, &create, 128);
+        let publish = command(
+            "publish",
+            3.0,
+            &[Value::Null, Value::text(key), Value::text("live")],
+        );
+        write_message(
+            &mut out,
+            CSID_COMMAND,
+            MSG_COMMAND_AMF0,
+            1,
+            0,
+            &publish,
+            128,
+        );
+        out
+    }
+
+    /// Whatever a stranger sends, before the key or after it, the server ends the connection
+    /// cleanly: no panic, no endless wait, no memory past the message limit.
+    #[tokio::test]
+    async fn strangers_bytes_never_break_the_server() {
+        for seed in 1..=200_u64 {
+            let mut noise = Noise(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let after_key = seed.is_multiple_of(2);
+            let (server, mut client) = duplex(1 << 20);
+            let mut first = handshake_bytes();
+            if after_key {
+                first.extend(commands_up_to_publish("sekret"));
+            }
+            let noisy: Vec<u8> = (0..8).flat_map(|_| noise.bytes(3_000)).collect();
+            tokio::spawn(async move {
+                client.write_all(&first).await.unwrap();
+                // The valid part arrives first, as from a real broadcaster that then goes wrong.
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                let _ = client.write_all(&noisy).await;
+            });
+            let run = async {
+                match accept(server, |key| key == "sekret").await {
+                    Ok(mut session) => {
+                        while let Ok(Some(_)) = session.next().await {}
+                        true
+                    }
+                    Err(_) => false,
+                }
+            };
+            let accepted = tokio::time::timeout(std::time::Duration::from_secs(5), run)
+                .await
+                .unwrap_or_else(|_| panic!("seed {seed}: the server kept waiting"));
+            if after_key {
+                assert!(accepted, "seed {seed}: the right key was refused");
+            }
+        }
+    }
+}

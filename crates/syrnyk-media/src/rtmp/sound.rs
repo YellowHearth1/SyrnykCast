@@ -336,4 +336,30 @@ mod tests {
         noisy.extend(page(&[2], &[9, 9]));
         assert_eq!(OggPackets::default().push(&noisy), vec![vec![9, 9]]);
     }
+
+    /// Any bytes at all: nothing panics and nothing reads past the end.
+    #[test]
+    fn any_bytes_are_safe() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..20_000 {
+            let length = usize::try_from(next() % 64).unwrap_or(0);
+            let bytes: Vec<u8> = (0..length).map(|_| next().to_le_bytes()[0]).collect();
+            if let Some(config) = AacConfig::parse(&bytes) {
+                let header = config.adts_header(bytes.len()).unwrap();
+                assert_eq!(header[0], 0xFF);
+            }
+            let _ = opus_samples(&bytes);
+            let mut pages = OggPackets::default();
+            let mut fed = b"OggS".to_vec();
+            fed.extend_from_slice(&bytes);
+            let _ = pages.push(&fed);
+            let _ = pages.push(&bytes);
+        }
+    }
 }

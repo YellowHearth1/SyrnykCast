@@ -198,4 +198,33 @@ mod tests {
             "the end of the sequence"
         );
     }
+
+    /// Any bytes at all: nothing panics and nothing reads past the end.
+    #[test]
+    fn any_bytes_are_safe() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..20_000 {
+            let length = usize::try_from(next() % 64).unwrap_or(0);
+            let bytes: Vec<u8> = (0..length).map(|_| next().to_le_bytes()[0]).collect();
+            if let Some(config) = AvcConfig::parse(&bytes) {
+                let _ = config.to_annex_b(&bytes, true);
+            }
+            let tag = VideoTag::parse(&bytes);
+            if let Some(tag) = tag {
+                assert!(tag.body.len() + 5 == bytes.len());
+            }
+            let config = AvcConfig {
+                length_size: [1, 2, 4][usize::from(bytes.first().copied().unwrap_or(0) % 3)],
+                sps: vec![vec![0x67]],
+                pps: vec![vec![0x68]],
+            };
+            let _ = config.to_annex_b(&bytes, bytes.len().is_multiple_of(2));
+        }
+    }
 }
