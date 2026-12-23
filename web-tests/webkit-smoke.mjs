@@ -417,6 +417,33 @@ async function economyMode(session) {
 }
 
 /**
+ * «Порядок карток під етером» (В-575): the owner moves the site's QR card above the channel's own
+ * cards in the panel, and the page under the stream shows it on top.
+ */
+async function cardOrder(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  let errors = await visit(session, '/admin#channel', '.card', 'admin-about-order');
+  await until('the order card', async () => js('return [...document.querySelectorAll(".card h2")].some((node) => node.textContent === "Порядок карток під етером") && !!document.querySelector("button[aria-label=\'Вище: QR-код сайту\']");'));
+  // Up to the top, one press at a time, then save.
+  for (let step = 0; step < 9; step += 1) {
+    await js('const up = document.querySelector("button[aria-label=\'Вище: QR-код сайту\']"); if (up && !up.disabled) up.click();');
+  }
+  await js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Порядок карток під етером');
+    [...card.querySelectorAll('button')].find((button) => button.textContent === 'Зберегти порядок').click();`);
+  await until('the order saved', async () => (await inPage(session, 'fetch("/api/v1/about-order").then((r) => r.json()).then((body) => arguments[0](body.order[0]));', [])) === 'site_qr');
+  errors = errors.concat(await visit(session, '/', '#share', 'about-order'));
+  await js('document.getElementById("about-desktop")?.scrollIntoView();');
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const seen = await js(`const panels = document.querySelector('#about-desktop .panels');
+    return [...(panels?.children || [])].map((card) => [card.className, card.style.order, Math.round(card.getBoundingClientRect().top), card.hidden, card.getClientRects().length]);`);
+  const qr = seen.find(([name]) => name.includes('site-qr-card'));
+  const others = seen.filter(([name, , , hidden, rects]) => !name.includes('site-qr-card') && !name.includes('support-ukraine') && !hidden && rects);
+  check(qr && others.length && others.every(([, , top]) => qr[2] <= top), `the QR card first: ${JSON.stringify(seen)}`);
+  await inPage(session, 'fetch("/api/v1/admin/about-order", { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{\\"order\\": []}" }).then((r) => arguments[0](r.status));', []);
+  if (errors.length) throw new Error(`card order: ${errors.join('; ')}`);
+}
+
+/**
  * «Донати й збори» (В-625): one list of every way to give. With the envelope added earlier and
  * nothing else connected, it counts one, and its button opens that source's own section.
  */
@@ -612,6 +639,7 @@ async function main() {
     await stickerBan(session);
     await chatReadAloud(session);
     await economyMode(session);
+    await cardOrder(session);
     await namedButtons(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);

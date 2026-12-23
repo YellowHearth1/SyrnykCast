@@ -1,5 +1,6 @@
 //! SyrnykCast server: self-hosted live streaming with a unified multi-platform chat.
 
+pub mod about_order;
 pub mod achievements;
 pub mod ai_report;
 pub mod alerts;

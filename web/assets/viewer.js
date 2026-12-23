@@ -425,11 +425,36 @@ function showAccount(viewer) {
 let channelData = null;
 const renderedAbout = new WeakSet();
 
+/**
+ * The streamer's order of the cards under the stream (В-575): each built-in card has its place in
+ * the list from «Порядок карток під етером», and the streamer's own panels sit together at
+ * «channel». «Підтримайте оборону України» keeps its own first-or-last choice.
+ */
+const CARD_CLASSES = [['cinema-card', 'cinema'], ['fund-goal-card', 'fund_goal'], ['channel-goals-card', 'channel_goals'],
+  ['subscribers-card', 'subscribers'], ['site-qr-card', 'site_qr'], ['own-site', 'own_site'], ['about-ratings', 'ratings'], ['support-board', 'support_board']];
+let cardOrder = null;
+function cardPlace(card, order) {
+  if (card.classList.contains('support-ukraine')) return card.classList.contains('at-end') ? 1000 : -1;
+  const id = CARD_CLASSES.find(([name]) => card.classList.contains(name))?.[1] || 'channel';
+  const index = order.indexOf(id);
+  return index < 0 ? order.length : index;
+}
+function keepCardOrder(panels) {
+  cardOrder ??= api('/api/v1/about-order').then((answer) => answer.order).catch(() => []);
+  const place = () => cardOrder.then((order) => {
+    for (const card of panels.children) card.style.order = String(cardPlace(card, order));
+  });
+  new MutationObserver(place).observe(panels, { childList: true });
+  place();
+}
+
 /** Builds the description only when someone is about to see it, to spare weak devices. */
 function renderAbout(target) {
   if (!channelData || renderedAbout.has(target)) return;
   renderedAbout.add(target);
   target.replaceChildren(...aboutContent(channelData));
+  const panels = target.querySelector('.panels');
+  if (panels) keepCardOrder(panels);
   addSupportBoard(target);
   addSubscribers(target);
   addFundGoal(target);

@@ -1053,7 +1053,32 @@ function channelPanel() {
   return [names, channelGoalsCard(), imageCard('Аватарка каналу', 'avatar', 'Буде обрізана до квадрата 256×256.', data.settings.channel_avatar), imageCard('Банер і фон каналу', 'banner', 'Показується, коли етеру немає, і над описом. Розмір 1600×400.', data.settings.channel_banner),
     el('h2', { text: 'Панелі під трансляцією' }), box,
     el('div', { class: 'row' }, el('button', { type: 'button', text: 'Додати панель', onclick: () => { add({ title: '', text: '', link_url: '', link_title: '' }); draw(); } }),
-      el('button', { class: 'primary', type: 'button', text: 'Зберегти панелі', onclick: () => saveSettings((next) => { next.panels = editors.map((node) => node.read()); }) }))];
+      el('button', { class: 'primary', type: 'button', text: 'Зберегти панелі', onclick: () => saveSettings((next) => { next.panels = editors.map((node) => node.read()); }) })),
+    aboutOrderCard()];
+}
+
+/** Names of the cards under the stream (В-575), as `about_order::CARDS` lists them. */
+const ABOUT_CARDS = {
+  cinema: 'Кінозал', support_board: 'Підтримка каналу', channel: 'Опис каналу, правила й ваші панелі', ratings: 'Рейтинги глядачів',
+  fund_goal: 'Ціль збору', channel_goals: 'Цілі каналу', subscribers: 'Підписники', own_site: 'Ваш сайт', site_qr: 'QR-код сайту',
+};
+
+/** «Порядок карток під етером» (В-575): where the built-in cards stand around the streamer's panels. */
+function aboutOrderCard() {
+  const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
+  api('/api/v1/about-order').then(({ order }) => {
+    const list = el('div', {});
+    const draw = () => list.replaceChildren(...order.map((id, index) => el('div', { class: 'list-row' },
+      el('b', { class: 'grow', text: ABOUT_CARDS[id] || id }),
+      el('button', { type: 'button', class: 'ghost', text: 'Вище', 'aria-label': `Вище: ${ABOUT_CARDS[id] || id}`, disabled: index === 0, onclick: () => { order.splice(index - 1, 0, order.splice(index, 1)[0]); draw(); } }),
+      el('button', { type: 'button', class: 'ghost', text: 'Нижче', 'aria-label': `Нижче: ${ABOUT_CARDS[id] || id}`, disabled: index === order.length - 1, onclick: () => { order.splice(index + 1, 0, order.splice(index, 1)[0]); draw(); } }))));
+    draw();
+    box.replaceChildren(
+      el('p', { class: 'note', text: 'Так глядачі бачать картки під етером, згори донизу. Картку видно, лише коли вона ввімкнена у своєму розділі. «Підтримайте оборону України» стоїть першою чи останньою за власним вибором у розділі «Сайт».' }),
+      list,
+      el('button', { class: 'primary', type: 'button', text: 'Зберегти порядок', onclick: () => run(() => api('/api/v1/admin/about-order', { method: 'PUT', body: { order } })) }));
+  }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
+  return card('Порядок карток під етером', box);
 }
 
 /** The goals strip above the chat (В-539), saved at once with the site's settings. */

@@ -15623,3 +15623,37 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
         .unwrap();
     assert!(html.contains("/assets/tts-overlay.js"), "{html}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_streamer_orders_the_cards_under_the_stream() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    let shown = Browser::new(&h.base).get("/api/v1/about-order").await.1;
+    let cards: Vec<String> = serde_json::from_value(shown["order"].clone()).unwrap();
+    assert_eq!(cards, syrnykcast::about_order::CARDS.to_vec());
+
+    // The QR code goes on top; a made-up card and a repeat are dropped.
+    let mut moved: Vec<&str> = vec!["site_qr", "bogus"];
+    moved.extend(syrnykcast::about_order::CARDS);
+    let wanted = json!({ "order": moved });
+    assert_eq!(
+        olena
+            .put("/api/v1/admin/about-order", wanted.clone())
+            .await
+            .0,
+        403
+    );
+    let (status, saved) = owner.put("/api/v1/admin/about-order", wanted).await;
+    assert_eq!(status, 200, "{saved}");
+    let order = Browser::new(&h.base).get("/api/v1/about-order").await.1["order"].clone();
+    assert_eq!(order[0], "site_qr");
+    assert_eq!(order[1], "cinema");
+    assert_eq!(
+        order.as_array().unwrap().len(),
+        syrnykcast::about_order::CARDS.len()
+    );
+    assert!(!order.to_string().contains("bogus"), "{order}");
+}

@@ -51,6 +51,7 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
 - **Avatar:** cropped to a 256×256 square.
 - **Banner:** 1600×400, shown when there is no stream and above the channel description.
 - **Panels under the stream:** a heading, text and a link. The buttons over the text make the selected words bold or a link, and the line with the cursor larger or smaller; «Емоджі» (Emoji) puts in the channel's emoji, as in the chat. «Вище» and «Нижче» (Up, Down) change the panels' order, and «На всю ширину» (Full width) stretches a panel across the whole row. A panel can have a picture with a description for screen readers; pressing the picture opens the panel's link.
+- **«Порядок карток під етером» (Order of the cards under the stream):** where the site's own cards (the cinema, support, goals, subscribers, your site, the site's QR code) stand around your panels, top to bottom. A card shows only when it is on in its own section; «Підтримайте оборону України» keeps its own first-or-last choice under «Сайт».
 
 The «Стиснути автоматично» (Compress automatically) mode shrinks the file with FFmpeg itself. «Мій файл уже
 оптимізовано» (My file is already optimized) keeps the file as it is if it fits the limits.
