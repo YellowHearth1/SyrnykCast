@@ -232,6 +232,14 @@ async fn redeem(
     )?;
     let viewer = require_viewer(&app, &headers).await?;
     let redemption = rewards::redeem(&app, &viewer, id, &body.input).await?;
+    crate::tts::offer_reward(
+        &app,
+        &redemption.reward_id,
+        format!("reward-{}", redemption.id),
+        redemption.display_name.clone(),
+        &redemption.input,
+    )
+    .await?;
     crate::menu_usage::record(
         &app,
         &viewer.id,

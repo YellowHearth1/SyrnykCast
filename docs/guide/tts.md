@@ -14,7 +14,9 @@ nothing, and the voice stays out of the stream if you set OBS up as below.
 4. «Найдовший текст» (Longest text): 20 to 500 characters; a longer message is cut at a word.
 5. «Читати й слова донатів» (Read donations' words too): a donation's words are read without the sign, the amount
    first. On by default.
-6. «Зберегти» (Save).
+6. «Нагорода за бали, чий текст читається» (Reward whose text is read): the text a viewer writes with the chosen
+   reward is read without the sign. None by default.
+7. «Зберегти» (Save).
 
 ## Where to listen
 

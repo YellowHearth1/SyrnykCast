@@ -15574,6 +15574,42 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
     assert_eq!(thanked["text"], "100 ₴. дякую за етер");
     assert_eq!(thanked["author"], "Тарас");
 
+    // So is the text sent with the reward the streamer picked, and no other reward's.
+    let reward = |title: &str| json!({"title": title, "cost": 1, "input_required": true});
+    let (status, made) = owner
+        .post("/api/v1/admin/rewards", reward("Скажи вголос"))
+        .await;
+    assert_eq!(status, 200, "{made}");
+    let read = made["id"].as_str().unwrap().to_owned();
+    let (status, made) = owner.post("/api/v1/admin/rewards", reward("Тиха")).await;
+    assert_eq!(status, 200, "{made}");
+    let quiet = made["id"].as_str().unwrap().to_owned();
+    let person = olena.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    syrnykcast::rewards::grant(&h.app, vec![(person, 10)])
+        .await
+        .unwrap();
+    let picked = json!({"enabled": true, "mode": "prefix", "prefix": "%", "max_chars": 40, "reward_id": read});
+    assert_eq!(owner.put("/api/v1/admin/tts", picked).await.0, 200);
+    let (status, taken) = olena
+        .post(
+            &format!("/api/v1/rewards/{quiet}/redeem"),
+            json!({"input": "тихо"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{taken}");
+    let (status, taken) = olena
+        .post(
+            &format!("/api/v1/rewards/{read}/redeem"),
+            json!({"input": "слава Україні"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{taken}");
+    let rewarded = expect(&mut page, |frame| frame["t"] == "speak").await;
+    assert_eq!(rewarded["text"], "слава Україні");
+
     // Stopping the reading is a moderator's power, never a viewer's.
     assert_eq!(olena.post("/api/v1/mod/tts/skip", json!({})).await.0, 403);
     assert_eq!(owner.post("/api/v1/mod/tts/skip", json!({})).await.0, 200);

@@ -45,6 +45,9 @@ pub struct TtsSettings {
     pub max_chars: u32,
     /// Whether the words of a donation are read too, whatever `mode` says.
     pub donations: bool,
+    /// The reward for the channel's points whose text is read, whatever `mode` says; none reads
+    /// no reward.
+    pub reward_id: Option<String>,
 }
 
 impl Default for TtsSettings {
@@ -55,6 +58,7 @@ impl Default for TtsSettings {
             prefix: "%".into(),
             max_chars: 200,
             donations: true,
+            reward_id: None,
         }
     }
 }
@@ -201,6 +205,32 @@ pub fn support_text(settings: &TtsSettings, amount: &str, text: &str) -> Option<
     } else {
         format!("{amount}. {words}")
     })
+}
+
+/// Tells the reading page about the text a person sent with the reward the streamer picked for
+/// reading. The text already passed the word filter when the reward was taken.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn offer_reward(
+    app: &App,
+    reward_id: &str,
+    id: String,
+    author: String,
+    text: &str,
+) -> Result<(), AppError> {
+    let settings = settings(app).await?;
+    if settings.reward_id.as_deref() != Some(reward_id) {
+        return Ok(());
+    }
+    let all = TtsSettings {
+        mode: TtsMode::All,
+        ..settings
+    };
+    if let Some(text) = spoken_text(&all, text) {
+        app.publish(ServerEvent::Speak { id, author, text });
+    }
+    Ok(())
 }
 
 /// Stops what the reading page is reading now.
