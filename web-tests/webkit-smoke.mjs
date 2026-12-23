@@ -555,6 +555,12 @@ async function liveStream(session) {
   check(spot.x < 0.5 && spot.y > 0.5, `the splat where the pointer was: ${JSON.stringify(spot)}`);
   // The studio names the thrower in its chat.
   errors = errors.concat(await visit(session, '/studio', '.studio-main', 'live-studio'));
+  // The studio says what viewers get; the test broadcaster sends no sound, and the card says so.
+  await until('the health card', async () => js('const card = document.getElementById("health"); return !!card && !card.hidden && /\\d+p/.test(card.textContent) && /Звук не надходить/.test(card.textContent);'), 30000)
+    .catch(async (error) => { throw new Error(`${error.message}: ${await js('const card = document.getElementById("health"); return card ? card.hidden + " " + card.textContent : "none";')}`); });
+  await js('document.getElementById("health").scrollIntoView();');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  writeFileSync(join(results, 'webkit-studio-health.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   await new Promise((resolve) => setTimeout(resolve, 1200));
   const thrown = await inPage(session, 'fetch("/api/v1/tomatoes", { method: "POST", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ x: 500, y: 500 })]);
   check(thrown === 200, `a throw seen by the studio: ${thrown}`);

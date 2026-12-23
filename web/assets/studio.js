@@ -5,6 +5,7 @@ import { gameCard } from './game-card.js';
 import { setupTools, showSyncResults } from './studio-tools.js';
 import { guardRegion } from './region-gate.js';
 import { watchHiddenNames } from './studio-hidden-names.js';
+import { showHealth } from './studio-health.js';
 
 // A browser set to the muscovite language is refused first (В-648).
 guardRegion();
@@ -37,6 +38,7 @@ function showStatus(status) {
     if (document.activeElement !== $(id)) $(id).value = value;
   }
   if ((status.game_card?.updated_at_ms ?? null) !== shownCardVersion) loadGamePreview();
+  showHealth(status);
 }
 
 function showGamePreview(card) {

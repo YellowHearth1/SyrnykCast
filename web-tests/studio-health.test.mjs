@@ -1,0 +1,24 @@
+// The studio's health card names only real problems (`web/assets/studio-health.js`).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.document = { querySelector: () => null };
+const { healthProblems } = await import('../web/assets/studio-health.js');
+
+const live = (more) => ({ live: true, live_since_ms: 0, audio_kbps: 128, layers: [{ height: 1080, fps: 60, kbps: 6000, codec: 'h264' }], ...more });
+
+test('a good broadcast has no problems, and an offline one none either', () => {
+  assert.deepEqual(healthProblems(live(), 60_000), []);
+  assert.deepEqual(healthProblems({ live: false, audio_kbps: 0, layers: [] }, 60_000), []);
+});
+
+test('missing sound counts only after the first seconds', () => {
+  assert.deepEqual(healthProblems(live({ audio_kbps: 0 }), 5_000), []);
+  assert.match(healthProblems(live({ audio_kbps: 0 }), 15_000)[0], /Звук не надходить/);
+});
+
+test('few frames and a codec not every browser plays are named', () => {
+  const [frames, codec] = healthProblems(live({ layers: [{ height: 720, fps: 12, kbps: 2000, codec: 'av1' }] }), 60_000);
+  assert.match(frames, /Лише 12 кадрів/);
+  assert.match(codec, /AV1/);
+});

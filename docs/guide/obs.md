@@ -73,6 +73,10 @@ whether the encoder keeps up.
 Go back to the «Що зробити спершу» (What to do first) tab and press **«Перевірити»** (Check) next to the OBS step. If the
 server is getting video, the tick appears by itself.
 
+During the stream the **«Що отримують глядачі»** (What viewers get) card in the studio shows each quality (size, frames
+a second, bitrate, codec) and the sound. It warns when no sound arrives, when there are fewer than 20 frames a second, or
+when not every browser plays the codec.
+
 ## Several qualities: who makes them
 
 A viewer chooses the quality in the menu under the video: **«Auto»**, each height separately (for example 1080p, 720p,
