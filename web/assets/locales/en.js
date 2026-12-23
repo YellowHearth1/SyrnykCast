@@ -708,6 +708,7 @@ export default {
   showPackAgain: 'Show the pack',
   banSticker: 'Ban sticker',
   banStickerPack: 'Ban sticker set',
+  ttsSkip: 'Stop reading aloud',
   banStickerAsk: 'Why ban this sticker? Only moderators see the reason, in the journal. You can leave it empty.',
   banStickerPackAsk: 'Why ban the whole set? Only moderators see the reason, in the journal. You can leave it empty.',
   stickerBansTitle: 'Banned sets',

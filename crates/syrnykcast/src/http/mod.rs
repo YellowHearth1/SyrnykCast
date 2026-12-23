@@ -51,6 +51,7 @@ mod timers;
 mod tomatoes;
 mod tools;
 mod transcoding;
+mod tts;
 pub mod tunnel;
 mod viewer_look;
 mod votes;
@@ -620,6 +621,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(fluxer_community::routes())
         .merge(privatbank::routes())
         .merge(tomatoes::routes())
+        .merge(tts::routes())
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())

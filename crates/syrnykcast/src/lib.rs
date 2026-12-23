@@ -98,6 +98,7 @@ pub mod support_banner;
 pub mod timers;
 pub mod tomatoes;
 pub mod transcoding;
+pub mod tts;
 pub mod tunnel;
 pub mod twitch_device;
 pub mod user_tools;

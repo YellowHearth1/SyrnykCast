@@ -373,6 +373,29 @@ async function namedButtons(session) {
 }
 
 /**
+ * «Озвучення чату» (В-640): the owner turns reading on in the card under «Сповіщення», and the
+ * reading page then says so, or says that this computer has no voice that works offline.
+ */
+async function chatReadAloud(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  let errors = await visit(session, '/tts-overlay', '#tts[data-ready="true"]', 'tts-off');
+  check(/вимкнено/.test(await js('return document.getElementById("tts-state").textContent;')), 'the reading page while reading is off');
+  errors = errors.concat(await visit(session, '/admin#alerts', '.card', 'admin-tts'));
+  await until('the reading card', async () => js('return [...document.querySelectorAll(".card h2")].some((node) => node.textContent === "Озвучення чату") && !!document.querySelector("input[aria-label=\'Адреса сторінки озвучення\']");'));
+  await js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Озвучення чату');
+    const box = [...card.querySelectorAll('label.check')].find((label) => label.textContent.includes('Читати')).querySelector('input');
+    box.checked = true;
+    [...card.querySelectorAll('button')].find((button) => button.textContent === 'Зберегти').click();`);
+  await until('reading saved', async () => (await inPage(session, 'fetch("/api/v1/tts").then((r) => r.json()).then((body) => arguments[0](body.enabled));', [])) === true);
+  errors = errors.concat(await visit(session, '/tts-overlay', '#tts[data-ready="true"]', 'tts-on'));
+  const line = await js('return document.getElementById("tts-state").textContent;');
+  check(!/вимкнено/.test(line) && /голос|Почати|не вміє/.test(line), `the reading page once reading is on: ${line}`);
+  writeFileSync(join(results, 'webkit-tts.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await inPage(session, 'fetch("/api/v1/admin/tts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: false, mode: 'prefix', prefix: '%', max_chars: 200 })]);
+  if (errors.length) throw new Error(`chat read aloud: ${errors.join('; ')}`);
+}
+
+/**
  * «Донати й збори» (В-625): one list of every way to give. With the envelope added earlier and
  * nothing else connected, it counts one, and its button opens that source's own section.
  */
@@ -566,6 +589,7 @@ async function main() {
     await phoneWindows(session);
     await donationSources(session);
     await stickerBan(session);
+    await chatReadAloud(session);
     await namedButtons(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);

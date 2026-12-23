@@ -7,6 +7,7 @@
 // preview, drawn by the same code as the OBS page (alert-render.js).
 import { api, el, icon } from './common.js';
 import { card, check, copyRow, field, flash, input, run } from './admin-ui.js';
+import { ttsCard } from './admin-tts.js';
 import {
   FITS, FONT_TYPES, GENERIC_FONTS, IMAGE_TYPES, WEIGHTS, choose, colour, fileSlot, grid, hasUkrainianLetters, listLocalFonts, options, section, shownWhen, slider, toggle, upload,
 } from './style-controls.js';
@@ -703,5 +704,5 @@ export async function alertsPanel() {
       el('div', { class: 'row sticky-save' }, el('button', { class: 'primary', type: 'button', text: 'Зберегти сповіщення', onclick: () => save(true) })));
   }
   draw();
-  return [root];
+  return [root, ttsCard()];
 }

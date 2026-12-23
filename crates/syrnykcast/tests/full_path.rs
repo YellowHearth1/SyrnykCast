@@ -15513,3 +15513,62 @@ fn process_use() -> (f64, u64) {
     // Linux counts in clock ticks of 1/100 s on every common configuration.
     (ticks / 100.0, memory)
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops_it() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    assert_eq!(olena.get("/api/v1/tts").await.1["enabled"], false);
+
+    // Only the owner chooses, within limits.
+    let on = json!({"enabled": true, "mode": "prefix", "prefix": "%", "max_chars": 40});
+    assert_eq!(olena.put("/api/v1/admin/tts", on.clone()).await.0, 403);
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/tts",
+            json!({"enabled": true, "mode": "prefix", "prefix": "% %", "max_chars": 40}),
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("Знак"), "{refused}");
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/tts",
+            json!({"enabled": true, "mode": "all", "prefix": "%", "max_chars": 5}),
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("від 20 до 500"), "{refused}");
+    assert_eq!(owner.put("/api/v1/admin/tts", on).await.0, 200);
+    assert_eq!(olena.get("/api/v1/tts").await.1["enabled"], true);
+
+    // A guest's page hears what is to be read; a message without the sign is not read.
+    let mut page = Browser::new(&h.base).socket().await;
+    let mut writer = olena.socket().await;
+    say(&mut writer, "просто привіт", None).await;
+    say(
+        &mut writer,
+        "%привіт, глянь https://example.com :kotyk:",
+        None,
+    )
+    .await;
+    let spoken = expect(&mut page, |frame| frame["t"] == "speak").await;
+    assert_eq!(spoken["text"], "привіт, глянь посилання");
+    assert_eq!(spoken["author"], "Олена");
+
+    // Stopping the reading is a moderator's power, never a viewer's.
+    assert_eq!(olena.post("/api/v1/mod/tts/skip", json!({})).await.0, 403);
+    assert_eq!(owner.post("/api/v1/mod/tts/skip", json!({})).await.0, 200);
+    expect(&mut page, |frame| frame["t"] == "speak_skip").await;
+
+    let html = Browser::new(&h.base)
+        .raw(reqwest::Method::GET, "/tts-overlay", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("/assets/tts-overlay.js"), "{html}");
+}

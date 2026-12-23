@@ -647,6 +647,8 @@ export class Chat {
     else if (event.t === 'deleted') document.getElementById(`m-${event.id}`)?.remove();
     else if (event.t === 'user_cleared') this.clearUser(event);
     else if (event.t === 'stickers_banned') this.hideStickers(event.hashes);
+    // Messages the streamer's page reads aloud (В-640): a moderator may stop the reading.
+    else if (event.t === 'speak') { this.spoken ??= new Set(); this.spoken.add(event.id); }
     else if (event.t === 'platform_cleared') this.list.querySelectorAll(`.msg[data-platform="${event.platform}"]`).forEach((node) => node.remove());
     else if (event.t === 'status') this.onStatus?.(event.status);
     else if (event.t === 'connection') this.onConnection?.(event);
@@ -954,6 +956,7 @@ export class Chat {
       actions.append(el('button', { type: 'button', class: 'danger', text: t('banSticker'), onclick: () => this.banSticker(message, false) }));
       if (message.sticker.pack) actions.append(el('button', { type: 'button', class: 'danger', text: t('banStickerPack'), onclick: () => this.banSticker(message, true) }));
     }
+    if (this.canModerate && this.spoken?.has(message.id)) actions.append(el('button', { type: 'button', text: t('ttsSkip'), onclick: () => this.moderate('/api/v1/mod/tts/skip', 'POST') }));
     if (this.canModerate) actions.append(el('button', { type: 'button', text: t('delete'), onclick: () => this.moderate(`/api/v1/mod/messages/${encodeURIComponent(message.id)}`, 'DELETE') }));
     const ownMessage = message.person_id === this.viewer.id;
     // The author deletes a kept clip here; a moderator's «Delete» takes the clip with the message.

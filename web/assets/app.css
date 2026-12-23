@@ -1244,3 +1244,6 @@ a.button.primary { display: inline-flex; align-items: center; justify-self: star
 /* The channel's emoji in a panel's text (В-572), at the size of the chat's. */
 .panel-text .emote { height: 1.7em; width: auto; max-width: 5em; margin: -.25em 1px; vertical-align: middle; }
 .panel-emoji-row img { display: block; }
+
+/* The streamer's chat reading page (/tts-overlay, В-640). */
+.tts-root { max-width: 640px; margin: 0 auto; padding: 24px 16px; }

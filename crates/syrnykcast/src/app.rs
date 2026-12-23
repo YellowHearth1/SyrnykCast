@@ -113,6 +113,17 @@ pub enum ServerEvent {
     },
     /// The streamer changed the tomatoes' settings; pages ask for the offer again.
     TomatoesChanged,
+    /// A chat message the streamer wants read aloud (В-640); the reading page speaks it.
+    Speak {
+        /// The message's id, so a deleted message leaves the queue.
+        id: String,
+        /// Who wrote it.
+        author: String,
+        /// The words to read.
+        text: String,
+    },
+    /// A moderator stopped what the reading page reads now.
+    SpeakSkip,
     /// A channel goal (В-571) changed or the number it counts did; open pages reload the goals.
     ChannelGoalsChanged,
     /// The fundraising goal (В-746) started, ended or moved; open pages reload it.

@@ -963,6 +963,7 @@ async fn publish_and_relay_named(
         crate::link_previews::want(app, &view.text);
     }
     let parent = view.reply.clone();
+    let speech = (view.id.clone(), view.author.clone(), view.text.clone());
     app.publish(ServerEvent::Message {
         message: Box::new(view),
     });
@@ -971,6 +972,8 @@ async fn publish_and_relay_named(
     }
     if message.notice.is_none() {
         crate::webhooks::notify_chat(app, &message);
+        let (id, author, text) = speech;
+        crate::tts::offer(app, id, author, &text).await?;
         crate::channel_friends::greet(app, &message).await?;
         if let Some(person) = message.author.person_id.clone() {
             crate::achievements::record_message(app, person).await?;

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="uk" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Озвучення чату · {{SITE_NAME}}</title>
+<link rel="icon" href="/assets/syrnyk-64.png" type="image/png">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/theme.css">
+<script type="module" src="/assets/tts-overlay.js"></script>
+</head>
+<body class="tts-page">
+<!-- Focus styles live in /assets/app.css (:focus-visible). avoid-ai-design-ignore-file: K7 -->
+<main class="tts-root stack" id="tts">
+  <h1>Озвучення чату</h1>
+  <p class="note" id="tts-state">Завантаження…</p>
+  <label class="field">Голос
+    <select id="tts-voice"></select>
+  </label>
+  <div class="row">
+    <button type="button" class="primary" id="tts-start">Почати читати</button>
+    <button type="button" id="tts-skip" disabled>Пропустити</button>
+  </div>
+  <p class="note" id="tts-now" aria-live="polite"></p>
+  <p class="note">Цю сторінку чуєте лише ви. В OBS додайте її як «Браузер» і в «Розширених властивостях звуку» поставте «Лише моніторинг», щоб голос не потрапив в етер.</p>
+</main>
+</body>
+</html>
