@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { check, until, startProcess } from './support.mjs';
+import { check, until, startProcess, UNNAMED } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const results = join(root, 'web-tests', 'test-results');
@@ -58,6 +58,10 @@ async function visit(session, path, selector, label) {
   // Lazy modules load after the first paint; give them a moment.
   await new Promise((resolve) => setTimeout(resolve, 800));
   const errors = await wd('POST', `/session/${session}/execute/sync`, { script: 'return window.__errors || [];', args: [] });
+  // Every control a reader of the screen reaches has a name (В-656): a button, link or field
+  // with no words, no label and no aria-label is read only as «button».
+  const unnamed = await wd('POST', `/session/${session}/execute/sync`, { script: UNNAMED, args: [] });
+  for (const item of unnamed) errors.push(`a control without a name: ${item}`);
   const shot = await wd('GET', `/session/${session}/screenshot`);
   writeFileSync(join(results, `webkit-${label}.png`), Buffer.from(shot, 'base64'));
   return errors;

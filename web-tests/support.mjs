@@ -88,3 +88,29 @@ export function webrtcWorks(page) {
     return found.length > 0;
   });
 }
+
+/** The visible buttons, links and fields with no accessible name, described for the report. */
+export const UNNAMED = `
+  const named = (node) => {
+    if ((node.getAttribute('aria-label') || '').trim()) return true;
+    const by = node.getAttribute('aria-labelledby');
+    if (by && by.split(/\\s+/).some((id) => (document.getElementById(id)?.textContent || '').trim())) return true;
+    if (node.labels && [...node.labels].some((label) => label.textContent.trim())) return true;
+    if ((node.getAttribute('title') || '').trim()) return true;
+    if (['submit', 'button', 'reset'].includes(node.type) && node.tagName === 'INPUT' && node.value) return true;
+    if (node.tagName === 'INPUT' && node.type === 'image' && node.alt) return true;
+    if (['BUTTON', 'A', 'SUMMARY'].includes(node.tagName) || node.getAttribute('role') === 'button') {
+      if (node.textContent.trim()) return true;
+      if ([...node.querySelectorAll('img[alt], svg title')].some((part) => (part.alt || part.textContent || '').trim())) return true;
+    }
+    return false;
+  };
+  const shown = (node) => {
+    if (node.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== 'hidden';
+  };
+  const controls = document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button]');
+  return [...controls].filter((node) => shown(node) && !named(node)).slice(0, 20)
+    .map((node) => node.outerHTML.slice(0, 160));
+`;

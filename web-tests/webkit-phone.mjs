@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { check, until, startProcess } from './support.mjs';
+import { check, until, startProcess, UNNAMED } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const results = join(root, 'web-tests', 'test-results');
@@ -113,6 +113,7 @@ async function language(code, driverPort) {
       if (seen.wide > 1) problems.push(`${code} ${size}: ${seen.wide}px wider than the ${seen.width}px window`);
       if (seen.envelope) problems.push(`${code} ${size}: the ПриватБанк envelope shows on a free site`);
       if (seen.errors.length) problems.push(`${code} ${size}: ${seen.errors.join('; ')}`);
+      for (const item of await run(UNNAMED)) problems.push(`${code} ${size}: a control without a name: ${item}`);
       // The window manager may keep a window wider than asked; the report says what was tried.
       widths.push(`${code} ${size}: ${seen.width}px`);
     }
@@ -133,6 +134,7 @@ async function language(code, driverPort) {
       }
       if (seen.lang && seen.lang !== code) problems.push(`${code} ${path}: the page is in «${seen.lang}»`);
       if (seen.errors.length) problems.push(`${code} ${path}: ${seen.errors.join('; ')}`);
+      for (const item of await run(UNNAMED)) problems.push(`${code} ${path}: a control without a name: ${item}`);
     }
     // The owner's panel and the stream studio on the phone, once: they are the same in both languages.
     if (code === 'uk') {
