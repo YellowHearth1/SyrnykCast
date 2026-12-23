@@ -38,9 +38,9 @@ struct Peer {
 impl Peer {
     fn new(direction: Direction) -> (Self, String) {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_millis(2)))
-            .unwrap();
+        // Never waits: a peer reads everything that has arrived and goes on, so many peers in one
+        // loop keep up with the relay.
+        socket.set_nonblocking(true).unwrap();
         let local = socket.local_addr().unwrap();
         let candidate = Candidate::host(local, "udp").unwrap();
         Self::with_wire(direction, Wire::Udp(socket), local, candidate)
@@ -142,10 +142,13 @@ impl Peer {
     fn read(&mut self) -> Vec<(Protocol, SocketAddr, Vec<u8>)> {
         let mut buffer = [0_u8; 2_000];
         match &mut self.wire {
-            Wire::Udp(socket) => match socket.recv_from(&mut buffer) {
-                Ok((length, source)) => vec![(Protocol::Udp, source, buffer[..length].to_vec())],
-                Err(_) => Vec::new(),
-            },
+            Wire::Udp(socket) => {
+                let mut packets = Vec::new();
+                while let Ok((length, source)) = socket.recv_from(&mut buffer) {
+                    packets.push((Protocol::Udp, source, buffer[..length].to_vec()));
+                }
+                packets
+            }
             Wire::Tcp(stream, pending) => {
                 let source = stream.peer_addr().unwrap();
                 loop {
@@ -174,6 +177,10 @@ impl Peer {
     }
 
     fn send_keyframe(&mut self, frame: u32) {
+        self.send_frame(frame, KEYFRAME.to_vec());
+    }
+
+    fn send_frame(&mut self, frame: u32, data: Vec<u8>) {
         let writer = self.rtc.writer(self.mid).unwrap();
         let pt = writer
             .payload_params()
@@ -181,9 +188,7 @@ impl Peer {
             .unwrap()
             .pt();
         let time = MediaTime::from_90khz(u64::from(frame) * 3_000);
-        writer
-            .write(pt, Instant::now(), time, KEYFRAME.to_vec())
-            .unwrap();
+        writer.write(pt, Instant::now(), time, data).unwrap();
     }
 }
 
@@ -296,5 +301,129 @@ async fn a_viewer_without_udp_receives_over_tcp() {
         tokio::task::yield_now().await;
     }
     relay.close(watching.id);
+    relay.close(started.id);
+}
+
+/// Processor seconds used so far by the relay's own thread («media-relay»), from `/proc`; the
+/// test peers run on other threads, so this is the relay's share alone.
+fn relay_cpu_seconds() -> f64 {
+    let mut total = 0.0;
+    for task in std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let stat = std::fs::read_to_string(task.path().join("stat")).unwrap_or_default();
+        let Some((name, rest)) = stat
+            .split_once(" (")
+            .and_then(|(_, rest)| rest.rsplit_once(')'))
+            .map(|(name, rest)| (name.to_owned(), rest.to_owned()))
+        else {
+            continue;
+        };
+        if name != "media-relay" {
+            continue;
+        }
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        // utime and stime are fields 14 and 15; after the name they are the 12th and 13th.
+        total += [11, 12]
+            .iter()
+            .filter_map(|index| fields.get(*index)?.parse::<f64>().ok())
+            .sum::<f64>()
+            / 100.0;
+    }
+    total
+}
+
+/// Measurement, not a check: one broadcaster at about 30 frames a second and many viewers on one
+/// relay. Prints how many frames each viewer got and the relay thread's processor time. Run with
+/// `cargo test -p syrnyk-media --release --test relay_path -- --ignored --nocapture many_viewers`;
+/// `SYRNYK_LOAD_VIEWERS` sets the number of viewers (50 by default) and `SYRNYK_LOAD_FRAME_BYTES`
+/// the size of each frame (10 000 by default: about 2.4 Mbit/s at 30 frames a second, as a 720p
+/// stream; the relay forwards the bytes without reading the picture).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement that takes a while; run by hand"]
+async fn video_reaches_many_viewers() {
+    let viewers: usize = std::env::var("SYRNYK_LOAD_VIEWERS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(50);
+    let frame_bytes: usize = std::env::var("SYRNYK_LOAD_FRAME_BYTES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(10_000);
+    // The keyframe's slice made as long as wanted: the relay splits it into packets as a camera's.
+    let mut picture = KEYFRAME.to_vec();
+    picture.resize(frame_bytes.max(KEYFRAME.len()), 0x5A);
+    let port_probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = port_probe.local_addr().unwrap();
+    drop(port_probe);
+    let relay = MediaRelay::start(RelayConfig {
+        bind: address,
+        announce: address,
+        announce_local: None,
+        max_viewers: viewers,
+    })
+    .unwrap();
+    let (mut publisher, offer) = Peer::new(Direction::SendOnly);
+    let started = relay.publish(offer).await.unwrap();
+    publisher.accept(&started.answer);
+    let mut watching = Vec::new();
+    for _ in 0..viewers {
+        let (mut viewer, offer) = Peer::new(Direction::RecvOnly);
+        let answer = relay.watch(offer, QualityChoice::High).await.unwrap();
+        viewer.accept(&answer.answer);
+        watching.push(viewer);
+    }
+    // Everyone connects first.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !(publisher.connected && watching.iter().all(|viewer| viewer.connected)) {
+        assert!(Instant::now() < deadline, "not every viewer connected");
+        publisher.pump();
+        for viewer in &mut watching {
+            viewer.pump();
+        }
+        tokio::task::yield_now().await;
+    }
+    for viewer in &mut watching {
+        viewer.received = 0;
+    }
+    let before = relay_cpu_seconds();
+    let started_at = Instant::now();
+    let length = Duration::from_secs(10);
+    let mut frame = 0;
+    let mut next = Instant::now();
+    while started_at.elapsed() < length {
+        if Instant::now() >= next {
+            next += Duration::from_millis(33);
+            frame += 1;
+            publisher.send_frame(frame, picture.clone());
+        }
+        publisher.pump();
+        for viewer in &mut watching {
+            viewer.pump();
+        }
+        tokio::task::yield_now().await;
+    }
+    // Late packets still arrive for a moment.
+    let settle = Instant::now();
+    while settle.elapsed() < Duration::from_millis(500) {
+        publisher.pump();
+        for viewer in &mut watching {
+            viewer.pump();
+        }
+    }
+    let used = relay_cpu_seconds() - before;
+    let mut got: Vec<usize> = watching.iter().map(|viewer| viewer.received).collect();
+    got.sort_unstable();
+    println!(
+        "{viewers} viewers, {frame} frames of {frame_bytes} bytes sent in {:.1} s: frames received — least {}, median {}, most {}; relay thread {:.2} s of processor ({:.1} % of one core)",
+        started_at.elapsed().as_secs_f64(),
+        got[0],
+        got[got.len() / 2],
+        got[got.len() - 1],
+        used,
+        used / started_at.elapsed().as_secs_f64() * 100.0
+    );
     relay.close(started.id);
 }
