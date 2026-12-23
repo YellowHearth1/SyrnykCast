@@ -377,7 +377,13 @@ struct Worker {
 impl Worker {
     fn run(mut self) {
         while !self.stop.load(Ordering::Relaxed) {
-            match self.frames.recv_timeout(Duration::from_millis(250)) {
+            // Between broadcasts the thread only waits to be stopped, so it wakes rarely (В-689).
+            let wait = if self.last_frame.is_some() {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(2)
+            };
+            match self.frames.recv_timeout(wait) {
                 Ok(RestreamFrame::End) => self.broadcast_ended(),
                 Ok(RestreamFrame::Video(frame)) => self.on_video(&frame),
                 Ok(RestreamFrame::Audio(frame)) => self.on_audio(&frame),

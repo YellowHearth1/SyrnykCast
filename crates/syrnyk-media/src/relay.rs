@@ -29,6 +29,10 @@ use tokio::sync::{oneshot, watch};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Upper bound for how long the loop sleeps without looking at commands.
 const MAX_IDLE: Duration = Duration::from_millis(50);
+/// The same with no session at all. Every command rings the bell (a datagram to the relay's own
+/// port), so a new broadcaster or viewer is answered at once; between broadcasts the relay thread
+/// wakes once a second instead of twenty times (В-689).
+const MAX_IDLE_EMPTY: Duration = Duration::from_secs(1);
 /// How often the relay looks at its TCP connections while a viewer uses one.
 const TCP_POLL: Duration = Duration::from_millis(2);
 /// A forwarder's layer silent this long, while others come, counts as gone.
@@ -282,6 +286,8 @@ pub struct MediaRelay {
     status: watch::Receiver<RelayStatus>,
     buffers: SocketBuffers,
     local: SocketAddr,
+    /// Wakes the relay thread after a command; without it commands still arrive, a second late.
+    bell: Option<Arc<UdpSocket>>,
 }
 
 impl MediaRelay {
@@ -313,6 +319,18 @@ impl MediaRelay {
                 None
             }
         };
+        let local = Self::reachable(udp_address);
+        let bell = UdpSocket::bind(SocketAddr::new(
+            if local.is_ipv4() {
+                IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+            } else {
+                IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+            },
+            0,
+        ))
+        .and_then(|bell| bell.connect(local).map(|()| Arc::new(bell)))
+        .ok();
+        let bell_address = bell.as_ref().and_then(|bell| bell.local_addr().ok());
         let (commands, inbox) = mpsc::channel();
         let (status_tx, status) = watch::channel(RelayStatus::default());
         thread::Builder::new()
@@ -320,28 +338,45 @@ impl MediaRelay {
             .spawn(move || {
                 let mut relay = Relay::new(socket, config, inbox, status_tx);
                 relay.tcp = tcp;
+                relay.bell = bell_address;
                 relay.run();
             })?;
         Ok(Self {
             commands,
             status,
             buffers,
-            local: udp_address,
+            local,
+            bell,
         })
+    }
+
+    /// Sends a command and wakes the relay thread for it.
+    fn order(&self, command: Command) -> Result<(), RelayError> {
+        self.commands
+            .send(command)
+            .map_err(|_| RelayError::Stopped)?;
+        if let Some(bell) = &self.bell {
+            let _ = bell.send(&[0]);
+        }
+        Ok(())
     }
 
     /// Where a sender on this computer reaches the media port: the bound address, or loopback
     /// when the relay listens on every address.
     #[must_use]
     pub fn local_address(&self) -> SocketAddr {
-        match self.local.ip() {
+        self.local
+    }
+
+    fn reachable(bound: SocketAddr) -> SocketAddr {
+        match bound.ip() {
             IpAddr::V4(ip) if ip.is_unspecified() => {
-                SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), self.local.port())
+                SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), bound.port())
             }
             IpAddr::V6(ip) if ip.is_unspecified() => {
-                SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), self.local.port())
+                SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), bound.port())
             }
-            _ => self.local,
+            _ => bound,
         }
     }
 
@@ -358,14 +393,12 @@ impl MediaRelay {
         quality: QualityChoice,
     ) -> Result<StartedSession, RelayError> {
         let (reply, answer) = oneshot::channel();
-        self.commands
-            .send(Command::Start {
-                role,
-                offer,
-                quality,
-                reply,
-            })
-            .map_err(|_| RelayError::Stopped)?;
+        self.order(Command::Start {
+            role,
+            offer,
+            quality,
+            reply,
+        })?;
         answer.await.map_err(|_| RelayError::Stopped)?
     }
 
@@ -394,46 +427,46 @@ impl MediaRelay {
     /// Ends a session.
     pub fn close(&self, id: u64) {
         // A stopped relay has no sessions left to close.
-        let _ = self.commands.send(Command::Close { id });
+        let _ = self.order(Command::Close { id });
     }
 
     /// Changes the layer a viewer receives.
     pub fn set_quality(&self, id: u64, quality: QualityChoice) {
         // A stopped relay has no viewers left to update.
-        let _ = self.commands.send(Command::SetQuality { id, quality });
+        let _ = self.order(Command::SetQuality { id, quality });
     }
 
     /// Connects the server's transcoder, which makes lighter layers from the broadcast, or
     /// disconnects it with `None`.
     pub fn set_transcoder(&self, link: Option<TranscodeLink>) {
         // A stopped relay has nothing to feed.
-        let _ = self.commands.send(Command::Transcode(link));
+        let _ = self.order(Command::Transcode(link));
     }
 
     /// Connects the forwarders to other platforms; an empty list stops forwarding. Dropping the
     /// old links lets their forwarders end the platforms' broadcasts.
     pub fn set_restreams(&self, links: Vec<RestreamLink>) {
         // A stopped relay has nothing to forward.
-        let _ = self.commands.send(Command::Restream(links));
+        let _ = self.order(Command::Restream(links));
     }
 
     /// Connects the recorder, which has a slot of its own so changing the forwarders never stops
     /// a recording; `None` disconnects it and ends the recording.
     pub fn set_recorder(&self, link: Option<RestreamLink>) {
         // A stopped relay has nothing to record.
-        let _ = self.commands.send(Command::Record(link));
+        let _ = self.order(Command::Record(link));
     }
 
     /// Connects the clip buffer, in a slot of its own like the recorder's; `None` disconnects it.
     pub fn set_clip_buffer(&self, link: Option<RestreamLink>) {
-        let _ = self.commands.send(Command::Buffer(link));
+        let _ = self.order(Command::Buffer(link));
     }
 
     /// Announces `ip`, on the same port, to viewers and OBS that connect from now on, such as after
     /// the internet provider changed the home address (requirement В-738); no restart is needed.
     /// Sessions already running keep the address they were given.
     pub fn set_announce_ip(&self, ip: IpAddr) {
-        let _ = self.commands.send(Command::Announce(ip));
+        let _ = self.order(Command::Announce(ip));
     }
 
     /// Subscribes to status changes.
@@ -790,6 +823,8 @@ impl LayerState {
 
 struct Relay {
     socket: UdpSocket,
+    /// Where the bell rings from; its datagrams only wake the loop.
+    bell: Option<SocketAddr>,
     /// The media port over TCP (ICE-TCP), when it could be opened.
     tcp: Option<TcpDoor>,
     config: RelayConfig,
@@ -888,6 +923,7 @@ impl Relay {
     ) -> Self {
         Self {
             socket,
+            bell: None,
             tcp: None,
             config,
             inbox,
@@ -928,6 +964,8 @@ impl Relay {
             self.housekeeping();
             let longest = if self.tcp.as_ref().is_some_and(TcpDoor::busy) {
                 TCP_POLL
+            } else if self.sessions.is_empty() {
+                MAX_IDLE_EMPTY
             } else {
                 MAX_IDLE
             };
@@ -939,6 +977,7 @@ impl Relay {
                 return;
             }
             match self.socket.recv_from(&mut buffer) {
+                Ok((_, source)) if Some(source) == self.bell => {}
                 Ok((length, source)) => self.on_packet(&buffer[..length], source, Protocol::Udp),
                 Err(error)
                     if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
@@ -1122,7 +1161,12 @@ impl Relay {
     }
 
     fn tick(&mut self, now: Instant) {
-        let mut next = now + MAX_IDLE;
+        let mut next = now
+            + if self.sessions.is_empty() {
+                MAX_IDLE_EMPTY
+            } else {
+                MAX_IDLE
+            };
         for session in &mut self.sessions {
             if session.rtc.is_alive() && session.rtc.handle_input(Input::Timeout(now)).is_err() {
                 session.rtc.disconnect();
