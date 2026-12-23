@@ -11,6 +11,7 @@
 //! FLV tags as audio, video and data messages, and `FCUnpublish` and `deleteStream` at the end,
 //! which makes the platform end the broadcast at once.
 
+pub mod bridge;
 mod chunk;
 pub mod ingest;
 

@@ -281,6 +281,7 @@ pub struct MediaRelay {
     commands: Sender<Command>,
     status: watch::Receiver<RelayStatus>,
     buffers: SocketBuffers,
+    local: SocketAddr,
 }
 
 impl MediaRelay {
@@ -325,7 +326,23 @@ impl MediaRelay {
             commands,
             status,
             buffers,
+            local: udp_address,
         })
+    }
+
+    /// Where a sender on this computer reaches the media port: the bound address, or loopback
+    /// when the relay listens on every address.
+    #[must_use]
+    pub fn local_address(&self) -> SocketAddr {
+        match self.local.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => {
+                SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), self.local.port())
+            }
+            IpAddr::V6(ip) if ip.is_unspecified() => {
+                SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), self.local.port())
+            }
+            _ => self.local,
+        }
     }
 
     /// The media socket's buffer sizes the system granted.

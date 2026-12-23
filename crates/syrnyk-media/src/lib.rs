@@ -1,6 +1,7 @@
 //! Video side of SyrnykCast: finding working encoders, choosing settings and relaying WebRTC.
 
 pub mod amf0;
+pub mod avc;
 pub mod clip;
 pub mod clip_buffer;
 pub mod flv;

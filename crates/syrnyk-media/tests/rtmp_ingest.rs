@@ -153,3 +153,168 @@ async fn something_that_is_not_rtmp_is_refused() {
     ));
     client.await.unwrap();
 }
+
+/// A viewer on this computer, as a browser would watch over WHEP.
+struct Viewer {
+    rtc: str0m::Rtc,
+    socket: std::net::UdpSocket,
+    local: std::net::SocketAddr,
+    pictures: Vec<Vec<u8>>,
+}
+
+impl Viewer {
+    async fn watch(relay: &syrnyk_media::MediaRelay) -> Self {
+        use str0m::change::SdpAnswer;
+        use str0m::media::{Direction, MediaKind};
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let local = socket.local_addr().unwrap();
+        let mut rtc = str0m::Rtc::builder()
+            .clear_codecs()
+            .enable_h264(true)
+            .build(std::time::Instant::now());
+        rtc.add_local_candidate(str0m::Candidate::host(local, "udp").unwrap());
+        let mut change = rtc.sdp_api();
+        change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let (offer, pending) = change.apply().unwrap();
+        let started = relay
+            .watch(offer.to_sdp_string(), syrnyk_media::QualityChoice::High)
+            .await
+            .unwrap();
+        rtc.sdp_api()
+            .accept_answer(
+                pending,
+                SdpAnswer::from_sdp_string(&started.answer).unwrap(),
+            )
+            .unwrap();
+        Self {
+            rtc,
+            socket,
+            local,
+            pictures: Vec::new(),
+        }
+    }
+
+    fn pump(&mut self) {
+        use str0m::net::{Protocol, Receive};
+        use str0m::{Event, Input, Output};
+        loop {
+            match self.rtc.poll_output().unwrap() {
+                Output::Timeout(_) => break,
+                Output::Transmit(packet) => {
+                    let _ = self.socket.send_to(&packet.contents, packet.destination);
+                }
+                Output::Event(Event::MediaData(data)) => self.pictures.push(data.data.to_vec()),
+                Output::Event(_) => {}
+            }
+        }
+        let mut buffer = [0_u8; 2_000];
+        while let Ok((length, source)) = self.socket.recv_from(&mut buffer) {
+            let receive = Receive {
+                proto: Protocol::Udp,
+                source,
+                destination: self.local,
+                contents: buffer[..length].try_into().unwrap(),
+            };
+            self.rtc
+                .handle_input(Input::Receive(std::time::Instant::now(), receive))
+                .unwrap();
+        }
+        self.rtc
+            .handle_input(Input::Timeout(std::time::Instant::now()))
+            .unwrap();
+    }
+}
+
+/// The relay announces an address viewers outside reach (here one that leads nowhere) and the
+/// address in the local network; the bridge reaches the port on this computer either way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broadcast_over_rtmp_reaches_viewers() {
+    if !has_ffmpeg() {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let probe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let relay = std::sync::Arc::new(
+        syrnyk_media::MediaRelay::start(syrnyk_media::RelayConfig {
+            bind: format!("0.0.0.0:{port}").parse().unwrap(),
+            announce: format!("192.0.2.10:{port}").parse().unwrap(),
+            announce_local: Some(format!("127.0.0.1:{port}").parse().unwrap()),
+            max_viewers: 4,
+        })
+        .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rtmp_port = listener.local_addr().unwrap().port();
+    let mut ffmpeg = broadcaster(rtmp_port, "sekret-123");
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let ingest = ingest::accept(socket, |key| key == "sekret-123")
+        .await
+        .unwrap();
+    let forwarding = tokio::spawn({
+        let relay = std::sync::Arc::clone(&relay);
+        async move { syrnyk_media::rtmp::bridge::forward(ingest, &relay).await }
+    });
+    let status = relay.status();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !status.borrow().live {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the relay never went live"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut viewer = Viewer::watch(&relay).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while viewer.pictures.len() < 20 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "pictures: {}",
+            viewer.pictures.len()
+        );
+        viewer.pump();
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    // The first picture a viewer gets decodes alone: the parameter sets, then the IDR slice.
+    let first = &viewer.pictures[0];
+    let types: Vec<u8> = syrnyk_media::h264::nal_units(first)
+        .map(|nal| nal[0] & 0x1f)
+        .collect();
+    assert!(types.starts_with(&[7, 8]), "units: {types:?}");
+    assert!(types.contains(&5), "units: {types:?}");
+    // The rate is measured over the last second or so, which right after the start still holds
+    // the wait for the first keyframe.
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        viewer.pump();
+        let shown = status.borrow().clone();
+        let layer = &shown.layers[0];
+        assert_eq!((layer.width, layer.height), (640, 360), "{shown:?}");
+        if (25..=35).contains(&layer.fps) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{shown:?}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let forwarded = tokio::time::timeout(Duration::from_secs(15), forwarding)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let _ = ffmpeg.wait();
+    assert!(forwarded.pictures >= 60, "{forwarded:?}");
+    assert!(!forwarded.b_frames, "{forwarded:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while status.borrow().live {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still live after the end"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
