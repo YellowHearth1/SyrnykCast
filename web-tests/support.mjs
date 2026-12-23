@@ -117,3 +117,66 @@ export const UNNAMED = `
   return [...[...controls].filter((node) => shown(node) && !named(node)), ...pictures].slice(0, 20)
     .map((node) => node.outerHTML.slice(0, 160));
 `;
+
+/**
+ * Text that does not stand out enough from what is behind it (WCAG 2.2, 1.4.3): at least 4.5 to
+ * 1, or 3 to 1 for large text. Only plain colours are judged; text over a picture or a gradient is
+ * left out, as is text that is hidden, disabled or a placeholder.
+ */
+export const LOW_CONTRAST = `
+  // Computed colours come as rgb() or, after color-mix(), as color(srgb 0–1 values).
+  const parse = (text) => {
+    const rgb = /rgba?\\(([^)]+)\\)/.exec(text || '');
+    if (rgb) {
+      const [r, g, b, a = 1] = rgb[1].split(/[ ,\\/]+/).filter(Boolean).map(Number);
+      return { r, g, b, a };
+    }
+    const srgb = /color\\(srgb ([^)]+)\\)/.exec(text || '');
+    if (!srgb) return null;
+    const [r, g, b, a = 1] = srgb[1].split(/[ \\/]+/).filter(Boolean).map(Number);
+    return { r: r * 255, g: g * 255, b: b * 255, a };
+  };
+  const light = ({ r, g, b }) => {
+    const part = (value) => { const c = value / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
+  };
+  const over = (top, bottom) => ({ r: top.r * top.a + bottom.r * (1 - top.a), g: top.g * top.a + bottom.g * (1 - top.a), b: top.b * top.a + bottom.b * (1 - top.a), a: 1 });
+  const behind = (node) => {
+    const layers = [];
+    for (let at = node; at; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.backgroundImage !== 'none' || style.filter !== 'none' || style.mixBlendMode !== 'normal') return null;
+      const colour = parse(style.backgroundColor);
+      if (colour && colour.a > 0) { layers.push(colour); if (colour.a >= 1) break; }
+    }
+    let result = { r: 255, g: 255, b: 255, a: 1 };
+    for (const layer of layers.reverse()) result = over(layer, result);
+    return result;
+  };
+  const found = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const seen = new Set();
+  while (walker.nextNode()) {
+    const text = walker.currentNode;
+    const node = text.parentElement;
+    if (!node || seen.has(node) || !text.textContent.trim()) continue;
+    seen.add(node);
+    if (node.closest('[hidden], [aria-hidden="true"], [inert], :disabled, video, canvas, svg, .sr-only, option')) continue;
+    const box = node.getBoundingClientRect();
+    if (!box.width || !box.height) continue;
+    const style = getComputedStyle(node);
+    if (style.visibility === 'hidden' || Number(style.opacity) < 0.1) continue;
+    const back = behind(node);
+    if (!back) continue;
+    const fore = parse(style.color);
+    if (!fore) continue;
+    const shown = over(fore, back);
+    const [a, b] = [light(shown), light(back)].sort((x, y) => y - x);
+    const ratio = (a + 0.05) / (b + 0.05);
+    const size = parseFloat(style.fontSize);
+    const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+    if (ratio < (large ? 3 : 4.5)) found.push(ratio.toFixed(2) + ' «' + text.textContent.trim().slice(0, 40) + '» ' + node.tagName.toLowerCase() + (node.className ? '.' + String(node.className).split(' ')[0] : '') + ' ' + style.color + ' on ' + JSON.stringify(back));
+    if (found.length >= 25) break;
+  }
+  return found;
+`;
