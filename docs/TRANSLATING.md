@@ -64,19 +64,17 @@ needs them.
 ## Add the language to the site
 
 The site has no language menu: it shows the first language in the visitor's browser settings that
-it has a file for, and English when none matches. Your language joins that list in three places:
+it has a file for, and English when none matches. Your language joins that list in two places:
 
-1. `web/assets/i18n.js`: an import line next to the others, and the code in `STRINGS`:
+1. `web/assets/i18n.js`: a line in `FILES` next to the others. A page loads only the file of its
+   own language:
 
    ```js
-   import pl from './locales/pl.js';
-   const STRINGS = { uk, en, pl };
+   const FILES = { uk: () => import('./locales/uk.js'), en: () => import('./locales/en.js'), pl: () => import('./locales/pl.js') };
    ```
 
 2. `web/sw.js`: `'/assets/locales/pl.js'` in the `SHELL` list, so the offline page works in your
    language. Raise the number in `VERSION` by one.
-3. `web/index.html`: `<link rel="modulepreload" href="/assets/locales/pl.js">` next to the other two,
-   so the main page loads it without a delay.
 
 ## Check your translation
 
@@ -88,7 +86,7 @@ node scripts/locales.mjs
 
 It says «site: every language has the keys and variables of English» when everything is in place.
 Otherwise, it lists each problem with its key: a missing or extra key, an empty text, a changed
-`{variable}`, a file that is not added to `i18n.js`, `sw.js` or `index.html`.
+`{variable}`, a file that is not added to `i18n.js` or `sw.js`.
 
 To see the translation in a running site you need Rust 1.91 or newer (see «Quick start» in the
 [README](../README.md)):
@@ -111,7 +109,7 @@ If you can run the whole project check, `scripts/check.sh --browser` also starts
 ## Send a pull request
 
 1. Fork the repository on GitHub and create a branch, for example `translation-pl`.
-2. Commit `web/assets/locales/pl.js`, the lines in `i18n.js`, `sw.js` and `index.html`, and the
+2. Commit `web/assets/locales/pl.js`, the lines in `i18n.js` and `sw.js`, and the
    privacy page article if you translated it.
 3. Run `node scripts/locales.mjs` once more.
 4. Open the pull request. Write the language, whether you are a native speaker, what you looked at

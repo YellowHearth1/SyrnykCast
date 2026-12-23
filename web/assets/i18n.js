@@ -5,25 +5,27 @@
 // (be, be-BY, be-tarask…) shown in Ukrainian, English when nothing matches. A browser that lists the
 // muscovite language (ru, ru-RU, ru-BY…) gets no interface at all: the server and region-gate.js
 // refuse it («Region policy» in AGENTS.md), and no file here is ever chosen for it.
-import en from './locales/en.js';
-import uk from './locales/uk.js';
-
-/** Every interface language by its primary language subtag. English is the reference. */
-const STRINGS = { uk, en };
+/**
+ * Every interface language by its primary language subtag. English is the reference. Only the
+ * chosen language's file is loaded: each is about 100 KiB, and `scripts/locales.mjs` checks that
+ * every file has every key of English, so no second file is needed for missing words.
+ */
+const FILES = { uk: () => import('./locales/uk.js'), en: () => import('./locales/en.js') };
 /** Languages without a file of their own that read another one. */
 const READS_AS = { be: 'uk' };
 
 function chooseLanguage() {
   for (const tag of navigator.languages || [navigator.language || 'uk']) {
     const primary = tag.toLowerCase().split('-')[0];
-    const chosen = STRINGS[primary] ? primary : READS_AS[primary];
+    const chosen = FILES[primary] ? primary : READS_AS[primary];
     if (chosen) return chosen;
   }
   return 'en';
 }
 
 export const language = chooseLanguage();
-export const t = (key) => STRINGS[language][key] ?? STRINGS.en[key] ?? key;
+const strings = (await FILES[language]()).default;
+export const t = (key) => strings[key] ?? key;
 
 /** A string with its {variables} filled in: fill('netSince', { when: '…' }). */
 export const fill = (key, values) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value ?? '')), t(key));

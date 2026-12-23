@@ -20,10 +20,9 @@ export const SETS = [
     name: 'site',
     folder: 'web/assets/locales',
     registry: 'web/assets/i18n.js',
-    // The offline cache needs every file, and the main page preloads them so they come at once.
+    // The offline cache needs every file; a page loads only the one of its language.
     mentions: [
       { file: 'web/sw.js', text: (tag) => `'/assets/locales/${tag}.js'` },
-      { file: 'web/index.html', text: (tag) => `<link rel="modulepreload" href="/assets/locales/${tag}.js">` },
     ],
   },
 ];
@@ -89,9 +88,12 @@ export async function load(file) {
   return module.default;
 }
 
-/** The language files a registry module imports, such as `import uk from './locales/uk.js'`. */
+/**
+ * The language files a registry module imports, as `import uk from './locales/uk.js'` or, loaded
+ * only when chosen, `uk: () => import('./locales/uk.js')`.
+ */
 export function registered(registrySource) {
-  return new Set([...registrySource.matchAll(/^import \w+ from '\.\/locales\/([^']+)\.js';$/gmu)].map((match) => match[1]));
+  return new Set([...registrySource.matchAll(/(?:^import \w+ from |import\()'\.\/locales\/([^']+)\.js'/gmu)].map((match) => match[1]));
 }
 
 /** Checks one set of language files; returns its problems, each starting with the file. */

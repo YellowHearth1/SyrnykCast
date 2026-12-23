@@ -39,7 +39,7 @@ test('a muscovite file is refused and every file must be registered', async () =
   writeFileSync(join(root, 'locales/en.js'), "export default { send: 'Send' };\n");
   writeFileSync(join(root, 'locales/pl.js'), "export default { send: 'Wyślij' };\n");
   writeFileSync(join(root, 'locales/ru.js'), "export default { send: 'x' };\n");
-  writeFileSync(join(root, 'i18n.js'), "import en from './locales/en.js';\nimport de from './locales/de.js';\n");
+  writeFileSync(join(root, 'i18n.js'), "const FILES = { en: () => import('./locales/en.js') };\nimport de from './locales/de.js';\n");
   writeFileSync(join(root, 'sw.js'), "const SHELL = ['/x/en.js'];\n");
   const mentions = [{ file: 'sw.js', text: (tag) => `'/x/${tag}.js'` }];
   assert.deepEqual(await checkSet({ folder: 'locales', registry: 'i18n.js', mentions }, root), [

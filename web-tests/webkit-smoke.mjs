@@ -403,6 +403,9 @@ async function economyMode(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
   let errors = await visit(session, '/', '#share', 'economy-off');
   check(!(await js('return document.documentElement.classList.contains("economy");')), 'economy mode on by default');
+  // Only the page's own language file is loaded, not every language (В-486).
+  const files = await js('return performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => name.includes("/assets/locales/")).map((name) => name.split("/").pop());');
+  check(files.length === 1 && files[0] === `${await js('return document.documentElement.lang;')}.js`, `language files on the page: ${JSON.stringify(files)}`);
   await js('document.querySelector(".look-button").click();');
   await until('the look dialog', async () => js('return [...document.querySelectorAll("dialog[open] label")].some((label) => label.textContent.startsWith("Economy mode") || label.textContent.startsWith("Економний режим"));'));
   await js(`const label = [...document.querySelectorAll('dialog[open] label')].find((node) => /^(Economy mode|Економний режим)/.test(node.textContent));
