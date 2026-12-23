@@ -7,6 +7,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { check, until, startProcess } from './support.mjs';
 
@@ -453,6 +454,38 @@ async function cardOrder(session) {
 }
 
 /**
+ * «Старий спосіб: RTMP»: the streamer opens the door in the panel, sees the address for OBS, and
+ * FFmpeg sending over RTMP with the stream key makes the site live. Skipped without FFmpeg.
+ */
+async function rtmpDoor(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const rtmpPort = port + 117;
+  let errors = await visit(session, '/admin#stream', '.card', 'admin-rtmp');
+  const card = `[...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Старий спосіб: RTMP')`;
+  await until('the RTMP card', async () => js(`const card = ${card}; return !!card && /Вимкнено/.test(card.textContent);`));
+  await js(`const card = ${card};
+    const box = [...card.querySelectorAll('input[type=checkbox]')][0]; box.checked = true;
+    const portBox = card.querySelector('input[type=number]'); portBox.value = '${rtmpPort}';
+    [...card.querySelectorAll('button')].find((button) => button.textContent === 'Зберегти').click();`);
+  await until('the door open', async () => js(`const card = ${card}; return /Чекає на OBS/.test(card.textContent) && [...card.querySelectorAll('input')].some((node) => node.value === 'rtmp://' + location.hostname + ':${rtmpPort}/live');`));
+  const ffmpeg = spawnSync('ffmpeg', ['-version']);
+  if (ffmpeg.status === 0) {
+    const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
+    startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=6', '-f', 'lavfi', '-i', 'sine=d=6',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'flv', `rtmp://127.0.0.1:${rtmpPort}/live/${key}`], { env: process.env });
+    await until('live over RTMP', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live);
+    errors = errors.concat(await visit(session, '/admin#stream', '.card', 'admin-rtmp-live'));
+    await until('the panel saying OBS sends', async () => js(`const card = ${card}; return !!card && /OBS надсилає етер/.test(card.textContent);`));
+    await until('the end of the RTMP broadcast', async () => !(await (await fetch(`${base}/api/v1/status`)).json()).live);
+  } else {
+    console.log('webkit smoke: no FFmpeg, the RTMP broadcast is skipped');
+  }
+  const closed = await inPage(session, 'fetch("/api/v1/admin/rtmp-ingest", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: false, port: rtmpPort })]);
+  check(closed === 200, `the door closed: ${closed}`);
+  if (errors.length) throw new Error(`RTMP door: ${errors.join('; ')}`);
+}
+
+/**
  * A live stream from the test broadcaster (`cargo build -p syrnyk-media --example test_broadcaster`),
  * so what works only during a stream is seen too: the tomato button shows, a throw aimed at the
  * player lands there with the name, and the studio says who threw it (В-581). WebKitGTK here has
@@ -693,6 +726,7 @@ async function main() {
     await economyMode(session);
     await cardOrder(session);
     await liveStream(session);
+    await rtmpDoor(session);
     await namedButtons(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);

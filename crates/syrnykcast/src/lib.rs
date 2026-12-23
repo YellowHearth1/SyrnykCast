@@ -80,6 +80,7 @@ pub mod quotes;
 pub mod recordings;
 pub mod restreaming;
 pub mod rewards;
+pub mod rtmp_ingest;
 pub mod sandbox;
 pub mod security;
 pub mod server;

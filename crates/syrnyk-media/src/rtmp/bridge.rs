@@ -123,21 +123,15 @@ where
             .parse()
             .map_err(|_| BridgeError::Link("address".into()))?
     };
-    let socket = UdpSocket::bind(bind).map_err(|error| BridgeError::Link(error.to_string()))?;
-    socket
-        .set_nonblocking(true)
-        .map_err(|error| BridgeError::Link(error.to_string()))?;
-    let local = socket
-        .local_addr()
-        .map_err(|error| BridgeError::Link(error.to_string()))?;
+    let socket = UdpSocket::bind(bind).map_err(link_error)?;
+    socket.set_nonblocking(true).map_err(link_error)?;
+    let local = socket.local_addr().map_err(link_error)?;
     let mut rtc = Rtc::builder()
         .clear_codecs()
         .enable_h264(true)
         .enable_opus(true, false)
         .build(Instant::now());
-    rtc.add_local_candidate(
-        Candidate::host(local, "udp").map_err(|error| BridgeError::Link(error.to_string()))?,
-    );
+    rtc.add_local_candidate(Candidate::host(local, "udp").map_err(link_error)?);
     let mut change = rtc.sdp_api();
     let video = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
     let audio =
@@ -146,6 +140,12 @@ where
         .apply()
         .ok_or_else(|| BridgeError::Link("no offer".into()))?;
     let session = relay.publish(offer.to_sdp_string()).await?;
+    // Ends the broadcast in the relay however this function ends, also when the task running it
+    // is stopped because the streamer closed the RTMP door.
+    let _ending = Ending {
+        relay,
+        id: session.id,
+    };
     // The relay names the address viewers reach, often the router's; on this computer the bridge
     // talks to the port itself.
     let answer: String = session
@@ -154,24 +154,11 @@ where
         .filter(|line| !line.starts_with("a=candidate"))
         .map(|line| format!("{line}\r\n"))
         .collect();
-    let accepted = SdpAnswer::from_sdp_string(&answer)
-        .map_err(|error| BridgeError::Link(error.to_string()))
-        .and_then(|answer| {
-            rtc.sdp_api()
-                .accept_answer(pending, answer)
-                .map_err(|error| BridgeError::Link(error.to_string()))
-        });
-    if let Err(error) = accepted {
-        relay.close(session.id);
-        return Err(error);
-    }
-    match Candidate::host(target, "udp") {
-        Ok(candidate) => rtc.add_remote_candidate(candidate),
-        Err(error) => {
-            relay.close(session.id);
-            return Err(BridgeError::Link(error.to_string()));
-        }
-    }
+    let answer = SdpAnswer::from_sdp_string(&answer).map_err(link_error)?;
+    rtc.sdp_api()
+        .accept_answer(pending, answer)
+        .map_err(link_error)?;
+    rtc.add_remote_candidate(Candidate::host(target, "udp").map_err(link_error)?);
 
     let (samples, queue) = sync_channel(QUEUE);
     let connected = Arc::new(AtomicBool::new(false));
@@ -184,13 +171,10 @@ where
         queue,
         connected: Arc::clone(&connected),
     };
-    if let Err(error) = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("rtmp-bridge".into())
         .spawn(move || link.run())
-    {
-        relay.close(session.id);
-        return Err(BridgeError::Link(error.to_string()));
-    }
+        .map_err(link_error)?;
 
     let started = Instant::now();
     let clock = Clock::default();
@@ -299,7 +283,6 @@ where
     };
     drop(samples);
     drop(to_ffmpeg);
-    relay.close(session.id);
     result.map(|()| forwarded)
 }
 
@@ -345,6 +328,22 @@ fn start_sound(
         .await;
     });
     Ok(frames)
+}
+
+fn link_error(error: impl std::fmt::Display) -> BridgeError {
+    BridgeError::Link(error.to_string())
+}
+
+/// Closes the bridge's session in the relay when dropped.
+struct Ending<'a> {
+    relay: &'a MediaRelay,
+    id: u64,
+}
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        self.relay.close(self.id);
+    }
 }
 
 /// The sending side: a WebRTC broadcaster on loopback.

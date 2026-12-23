@@ -44,6 +44,7 @@ mod push;
 mod recordings;
 mod restream;
 mod rewards;
+mod rtmp_ingest;
 mod security;
 mod stats;
 mod stickers;
@@ -623,6 +624,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(privatbank::routes())
         .merge(tomatoes::routes())
         .merge(tts::routes())
+        .merge(rtmp_ingest::routes())
         .merge(about_order::routes())
         .merge(saved_media::routes())
         .merge(frequent::routes())

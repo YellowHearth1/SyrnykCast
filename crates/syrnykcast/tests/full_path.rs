@@ -15657,3 +15657,142 @@ async fn the_streamer_orders_the_cards_under_the_stream() {
     );
     assert!(!order.to_string().contains("bogus"), "{order}");
 }
+
+/// FFmpeg sending a few seconds of picture and sound over RTMP, as OBS set up the old way would.
+fn rtmp_broadcaster(port: u16, key: &str, seconds: u32) -> std::process::Child {
+    std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-re"])
+        .args(["-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=s=320x180:r=30:d={seconds}"))
+        .args(["-f", "lavfi", "-i"])
+        .arg(format!("sine=frequency=440:sample_rate=48000:d={seconds}"))
+        .args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+        ])
+        .args([
+            "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "flv",
+        ])
+        .arg(format!("rtmp://127.0.0.1:{port}/live/{key}"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let viewer = Browser::new(&h.base);
+    let door = owner.get("/api/v1/admin/rtmp-ingest").await.1;
+    assert_eq!(door["settings"]["enabled"], false);
+    assert_eq!(door["status"]["phase"], "off");
+    assert_eq!(viewer.get("/api/v1/admin/rtmp-ingest").await.0, 401);
+
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/rtmp-ingest",
+            json!({"enabled": true, "port": 80}),
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("1935"), "{refused}");
+    let (status, door) = owner
+        .put(
+            "/api/v1/admin/rtmp-ingest",
+            json!({"enabled": true, "port": port}),
+        )
+        .await;
+    assert_eq!(status, 200, "{door}");
+    assert_eq!(door["status"]["phase"], "listening");
+
+    // A wrong key never makes the site live.
+    let wrong = rtmp_broadcaster(port, "guess", 2);
+    let ended = tokio::task::spawn_blocking(move || wrong.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        !ended.status.success(),
+        "FFmpeg was let in with a wrong key"
+    );
+    assert_eq!(viewer.get("/api/v1/status").await.1["live"], false);
+
+    let key = owner.get("/api/v1/admin/overview").await.1["stream_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut right = rtmp_broadcaster(port, &key, 4);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while viewer.get("/api/v1/status").await.1["live"] != true {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the site never went live"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        owner.get("/api/v1/admin/rtmp-ingest").await.1["status"]["phase"],
+        "receiving"
+    );
+    let _ = tokio::task::spawn_blocking(move || right.wait()).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while viewer.get("/api/v1/status").await.1["live"] != false {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still live after OBS stopped"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let door = owner.get("/api/v1/admin/rtmp-ingest").await.1;
+    assert_eq!(door["status"]["phase"], "listening", "{door}");
+    assert_eq!(door["status"]["b_frames"], false, "{door}");
+
+    // Turned off during a broadcast, the broadcast ends and the port closes.
+    let mut long = rtmp_broadcaster(port, &key, 30);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while viewer.get("/api/v1/status").await.1["live"] != true {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the second broadcast never started"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (status, door) = owner
+        .put(
+            "/api/v1/admin/rtmp-ingest",
+            json!({"enabled": false, "port": port}),
+        )
+        .await;
+    assert_eq!(status, 200, "{door}");
+    assert_eq!(door["status"]["phase"], "off");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while viewer.get("/api/v1/status").await.1["live"] != false {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still live after the door closed"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    let _ = long.kill();
+    let _ = long.wait();
+}

@@ -42,6 +42,19 @@ Without RustTheater, the settings are moved into OBS by hand:
 The key gives the right to stream to your site, so don't show it on screen. The «Make a new key» button turns the old one
 off at once.
 
+## The old way: RTMP
+
+OBS 30 and later can send WHIP. If your OBS is older, you use another streaming program, or OBS is already set up for RTMP and you would rather not touch it, the site can take the broadcast over RTMP too. It is off by default, because it opens one more port.
+
+1. On the **«Трансляція»** (Broadcast) tab, in the **«Старий спосіб: RTMP»** (The old way: RTMP) card, tick **«Приймати етер по RTMP»** (Take the broadcast over RTMP) and press **«Зберегти»** (Save). The port is **1935** by default.
+2. Open this TCP port in the server's firewall, for example `sudo ufw allow 1935/tcp`, and forward it on the router just like the site's port.
+3. In OBS open **Settings → Stream**, **Service: Custom**. The **Server** is the address from the card, for example `rtmp://stream.example.ua:1935/live`. The **Stream Key** is the same as for WHIP.
+4. In **Settings → Output** choose the **H.264** encoder and **AAC** sound, and **B-frames: 0**: browsers show B-frames badly over WebRTC, and the card says so if the last broadcast had them.
+
+The server turns the broadcast into what viewers get: it passes the H.264 picture on as it is and turns the AAC sound into Opus with FFmpeg. Recordings, clips and forwarding to Twitch and YouTube work just as with WHIP. One program at a time can send. The site refuses a wrong key before it takes a single frame, and it keeps out frequent tries from one address, as for WHIP.
+
+RTMP does not encrypt the connection, so the stream key travels the network as plain text. If OBS and the server are on the same home network, that is fine. Over the internet WHIP is safer.
+
 ## Encoding
 
 Open **Settings → Output** and choose the **Advanced** mode:

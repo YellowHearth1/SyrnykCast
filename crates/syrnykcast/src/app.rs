@@ -364,6 +364,8 @@ pub struct App {
     pub follow_thanks: crate::follow_thanks::FollowThanksState,
     /// Cloudflare Tunnel's connector and what it last said (`tunnel`, В-738).
     pub tunnel: crate::tunnel::TunnelState,
+    /// The RTMP door for older OBS set-ups.
+    pub rtmp_ingest: crate::rtmp_ingest::IngestState,
     /// Dynamic DNS state (В-738).
     pub dyndns: crate::dyndns::DyndnsState,
 }

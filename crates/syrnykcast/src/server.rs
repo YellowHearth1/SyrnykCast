@@ -171,6 +171,7 @@ pub async fn build(
         geo: crate::geo::GeoState::default(),
         follow_thanks: crate::follow_thanks::FollowThanksState::default(),
         tunnel: crate::tunnel::TunnelState::default(),
+        rtmp_ingest: crate::rtmp_ingest::IngestState::default(),
         dyndns: crate::dyndns::DyndnsState::default(),
     });
     load_stored_state(&app).await?;
@@ -270,6 +271,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
             tracing::warn!(%error, "server-made quality layers did not start");
         }
     });
+    crate::rtmp_ingest::apply(app).await?;
     if let Err(error) = crate::restreaming::apply(app).await {
         tracing::warn!(%error, "forwarding to other platforms did not start");
     }

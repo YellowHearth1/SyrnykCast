@@ -40,6 +40,7 @@ import { NAME_HUES, readableColor, setBadgeTints, toneColor } from './name-color
 import { guardRegion } from './region-gate.js';
 import { messagingPanel } from './admin-messaging.js';
 import { qrSvg } from './qr-draw.js';
+import { rtmpIngestCard } from './admin-rtmp.js';
 
 // Technical words get explanations for newcomers (В-495, В-496).
 watchTerms();
@@ -536,6 +537,7 @@ function streamPanel() {
         'Вивід → Режим: Розширений. Інтервал ключових кадрів: 1 с, B-кадри: 0, профіль baseline або main.',
         'Для кількох якостей у OBS 32.1 або новішому виберіть 3 шари симулкасту на сторінці «Трансляція».'].map((text) => el('li', { text }))),
       obsManual()),
+    rtmpIngestCard(),
     card('Підбір налаштувань', el('div', { class: 'row' }, targets.syrnykcast, targets.twitch, targets.youtube), analyse, output),
     processingCard(),
     restreamCard(),
