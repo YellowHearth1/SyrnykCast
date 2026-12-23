@@ -22,7 +22,7 @@ export function showSplat(throwData) {
 }
 
 /** The button under the stream, and aiming at the video. `viewer` is null for a guest. */
-export async function setupTomatoes(viewer, openLogin) {
+export async function setupTomatoes(viewer, openLogin, known = null) {
   const player = $('#player');
   const anchor = $('#share');
   if (!player || !anchor) return { handle: () => {} };
@@ -50,8 +50,9 @@ export async function setupTomatoes(viewer, openLogin) {
     label.textContent = t('tomatoThrow');
     button.setAttribute('aria-label', t('tomatoThrow'));
   };
-  const refresh = async () => {
-    offer = await api('/api/v1/tomatoes').catch(() => null);
+  // The page already read the offer to decide whether to load this code; that answer starts it.
+  const refresh = async (answer = null) => {
+    offer = answer || await api('/api/v1/tomatoes').catch(() => null);
     button.hidden = !(offer?.enabled && offer.live);
     button.title = offer?.price ? t('tomatoPrice').replace('{price}', money(offer.price, offer.currency)) : t('tomatoFree');
     if (button.hidden) { stopAiming(); say(''); }
@@ -83,7 +84,7 @@ export async function setupTomatoes(viewer, openLogin) {
   }, true);
   document.addEventListener('keydown', (event) => { if (aiming && event.key === 'Escape') stopAiming(); });
   stopAiming();
-  await refresh();
+  await refresh(known);
   return {
     handle(event) {
       if (event.t === 'tomato') showSplat(event.throw);

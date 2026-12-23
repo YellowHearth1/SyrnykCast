@@ -404,6 +404,11 @@ async function economyMode(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
   let errors = await visit(session, '/', '#share', 'economy-off');
   check(!(await js('return document.documentElement.classList.contains("economy");')), 'economy mode on by default');
+  if (process.env.SHOW_REQUESTS) {
+    await js('document.getElementById("about-desktop")?.scrollIntoView();');
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    console.log('requests', JSON.stringify(await js('return performance.getEntriesByType("resource").map((entry) => entry.name.replace(location.origin, ""));')));
+  }
   // Only the page's own language file is loaded, not every language (В-486).
   const files = await js('return performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => name.includes("/assets/locales/")).map((name) => name.split("/").pop());');
   check(files.length === 1 && files[0] === `${await js('return document.documentElement.lang;')}.js`, `language files on the page: ${JSON.stringify(files)}`);

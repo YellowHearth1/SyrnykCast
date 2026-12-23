@@ -1,7 +1,7 @@
 // Viewer page: player, stream information, chat and sign-in.
 import { api, el, $, trackViewport, registerServiceWorker, addLookButton, openLook, icon, setIcon } from './common.js';
 import { t, count, language, money } from './i18n.js';
-import { Chat, chatMarkup } from './chat.js';
+import { Chat, chatMarkup, loadSubscriptionOffer } from './chat.js';
 import { Player } from './player.js';
 import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
 import { guardRegion } from './region-gate.js';
@@ -342,8 +342,11 @@ async function setupSubscribe(viewer) {
   const note = el('span', { class: 'note subscribe-note', role: 'status', hidden: true });
   button.after(note);
   let offer = null;
+  // The first read is the one the chat makes for the badges anyway; later ones ask again.
+  let first = true;
   const refresh = async () => {
-    offer = await api('/api/v1/subscriptions').catch(() => null);
+    offer = first ? await loadSubscriptionOffer() : await api('/api/v1/subscriptions').catch(() => null);
+    first = false;
     button.hidden = !offer?.enabled;
     if (!offer?.enabled) return;
     note.hidden = true;
@@ -401,8 +404,12 @@ async function setupRequests(viewer) {
 }
 
 /** «Кінозал»: the button that finds and orders films, and the card under the stream. */
+// The button and the card under the stream read «Кінозал» once while the page opens.
+let cinemaRead = null;
+const cinemaOnOpen = () => (cinemaRead ??= api('/api/v1/cinema').catch(() => null));
+
 async function setupCinema(viewer) {
-  const board = await api('/api/v1/cinema').catch(() => null);
+  const board = await cinemaOnOpen();
   if (!board?.enabled) return;
   const { openCinema } = await import('./cinema-dialog.js');
   const button = $('#cinema');
@@ -506,7 +513,7 @@ async function addOwnSite(target) {
 
 /** «Кінозал» under the stream: the film on now and what is planned. */
 async function addCinemaCard(target) {
-  const board = await api('/api/v1/cinema').catch(() => null);
+  const board = await cinemaOnOpen();
   if (!board) return;
   const { cinemaCard } = await import('./cinema-dialog.js');
   const card = cinemaCard(board);
@@ -884,7 +891,7 @@ async function main() {
     checking ??= api('/api/v1/tomatoes').catch(() => null).then((offer) => {
       checking = null;
       if (!offer?.enabled) return null;
-      tomatoes ??= import('./tomatoes.js').then((module) => module.setupTomatoes(me.viewer, () => accountDialogs().then((dialogs) => dialogs.openLogin()))).catch(() => null);
+      tomatoes ??= import('./tomatoes.js').then((module) => module.setupTomatoes(me.viewer, () => accountDialogs().then((dialogs) => dialogs.openLogin()), offer)).catch(() => null);
       return tomatoes;
     });
     return checking;

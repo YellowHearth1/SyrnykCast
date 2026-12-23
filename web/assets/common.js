@@ -1,7 +1,21 @@
 // Helpers shared by every page. All text reaches the page through textContent.
 
 /** Calls the JSON API and throws an Error with a readable message on failure. */
-export async function api(path, options = {}) {
+/** Reads that are on their way, by address: parts of a page that ask at once share one request. */
+const inflight = new Map();
+
+export function api(path, options = {}) {
+  if ((options.method || 'GET') !== 'GET' || options.body !== undefined) return request(path, options);
+  let shared = inflight.get(path);
+  if (!shared) {
+    shared = request(path, options).finally(() => inflight.delete(path));
+    inflight.set(path, shared);
+  }
+  // Each caller gets its own copy, so one part changing the answer does not change another's.
+  return shared.then((data) => (data && typeof data === 'object' ? structuredClone(data) : data));
+}
+
+async function request(path, options) {
   const init = { method: options.method || 'GET', headers: {}, credentials: 'same-origin' };
   if (options.body !== undefined) {
     init.headers['Content-Type'] = 'application/json';

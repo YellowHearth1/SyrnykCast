@@ -106,7 +106,7 @@ function fillBadge(node) {
 // Subscriber badges: eight steps by months paid, common to rare (badges.js). Each step has
 // its own shape and colour; a picture the streamer uploaded for a step replaces the drawn badge.
 let subscriptionOffer = null;
-const loadSubscriptionOffer = () => (subscriptionOffer ||= api('/api/v1/subscriptions').catch(() => ({ badge_images: [] })));
+export const loadSubscriptionOffer = () => (subscriptionOffer ||= api('/api/v1/subscriptions').catch(() => ({ badge_images: [] })));
 
 /** The site owner's picture for the badge's step, or the nearest lower step's (sub-steps.js). */
 function fillSubBadge(node, offer) {

@@ -141,7 +141,7 @@ async function language(code, driverPort) {
         args: [password],
       });
       check(signedIn === 200, `the owner's sign-in: ${signedIn}`);
-      for (const hash of [...PANEL.map((section) => `/admin${section}`), '/studio']) {
+      for (const hash of [...PANEL.map((section) => `/admin${section}`), '/studio', '/tts-overlay']) {
         await wd(driver, 'POST', `/session/${sessionId}/url`, { url: `${base}${hash}` });
         await run(WATCH);
         await until(`the panel ${hash}`, async () => run('return document.readyState === "complete" && !!document.querySelector(".card, main");'));
