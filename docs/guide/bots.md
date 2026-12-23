@@ -244,8 +244,8 @@ The button appears as soon as there is at least one reward or command. Nothing n
 ## Quotes
 
 The channel's quotes are in the **Спільнота → Цитати** (Community → Quotes) section. You save them there, or you and
-moderators save them with the `!додати_цитату text` command in any chat. The bot answers «Цитату #4 збережено.» (Quote
-#4 saved.) The game that was on at the time is remembered with the quote.
+moderators save them with the `!додати_цитату text` command in any chat. The bot answers
+«Цитату #4 збережено.» (Quote #4 saved.) The game that was on at the time is remembered with the quote.
 
 Viewers write `!цитата` to see a random one, or `!цитата 12` to see the twelfth: «#12: «I didn't fall, it's tactics»
 (Hitman)». A number stays with its quote forever: if a quote is removed, its number goes to no one else. The bot does not
