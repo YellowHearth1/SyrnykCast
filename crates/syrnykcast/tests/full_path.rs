@@ -15744,6 +15744,8 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
         .as_str()
         .unwrap()
         .to_owned();
+    // A connection that never shows a key does not keep OBS out.
+    let silent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     let mut right = rtmp_broadcaster(port, &key, 4, false);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while viewer.get("/api/v1/status").await.1["live"] != true {
@@ -15757,6 +15759,7 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
         owner.get("/api/v1/admin/rtmp-ingest").await.1["status"]["phase"],
         "receiving"
     );
+    drop(silent);
     let _ = tokio::task::spawn_blocking(move || right.wait()).await;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while viewer.get("/api/v1/status").await.1["live"] != false {
@@ -15791,6 +15794,28 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
         assert!(std::time::Instant::now() < deadline, "{door}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // OBS reconnecting with the key takes over: the old connection ends, the site stays live.
+    let mut second = rtmp_broadcaster(port, &key, 30, false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while long.try_wait().unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the old connection was kept"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let door = owner.get("/api/v1/admin/rtmp-ingest").await.1;
+        if door["status"]["b_frames"] == false
+            && viewer.get("/api/v1/status").await.1["live"] == true
+        {
+            assert_eq!(door["status"]["phase"], "receiving", "{door}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{door}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let (status, door) = owner
         .put(
             "/api/v1/admin/rtmp-ingest",
@@ -15808,6 +15833,6 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
-    let _ = long.kill();
-    let _ = long.wait();
+    let _ = second.kill();
+    let _ = second.wait();
 }

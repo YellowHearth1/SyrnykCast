@@ -3,7 +3,7 @@
 //!
 //! Off until the streamer turns it on, because it opens one more port. The address is
 //! `rtmp://<site>:<port>/live` and the stream key is the same as for WHIP. One broadcaster at a
-//! time; wrong keys count towards the same limit as WHIP. The media goes to the relay through
+//! time, the newest with the key; wrong keys count towards the same limit as WHIP. The media goes to the relay through
 //! `syrnyk_media::rtmp::bridge`, so viewers, recordings and restreams see an ordinary broadcast.
 
 use crate::app::{App, AppError};
@@ -28,6 +28,11 @@ const SOUND_KBPS: u32 = 128;
 /// Wrong keys from one address: as many as WHIP allows.
 const TRIES: usize = 10;
 const TRY_WINDOW_MS: u64 = 60_000;
+/// Connections that may be showing their key at the same time.
+const MAX_WAITING: usize = 8;
+/// Time a connection has from its first byte to `publish` with the right key; OBS needs well
+/// under a second.
+const HANDSHAKE_TIME: std::time::Duration = std::time::Duration::from_secs(15);
 /// Longest error text kept for the streamer.
 const DETAIL_LIMIT: usize = 200;
 
@@ -193,29 +198,40 @@ pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Takes one broadcaster at a time; anyone else who connects meanwhile is closed at once.
-/// Stopping this task (the streamer closed the door) also stops the broadcast it received.
+/// Takes the broadcaster. Connections that have not shown the key yet get a few places and a
+/// short time, so nobody without the key can hold the door shut; a connection with the right key
+/// replaces the broadcast that runs, as WHIP does, so OBS reconnecting after a dropped network
+/// does not wait for the old connection to time out. Stopping this task (the streamer closed the
+/// door) also stops the broadcast.
 async fn listen(app: Arc<App>, listener: TcpListener) {
-    let busy = Arc::new(tokio::sync::Mutex::new(()));
+    let waiting = Arc::new(tokio::sync::Semaphore::new(MAX_WAITING));
+    let (latest, _) = tokio::sync::watch::channel(0_u64);
+    let latest = Arc::new(latest);
     let mut running = tokio::task::JoinSet::new();
     loop {
         while running.try_join_next().is_some() {}
         let Ok((socket, peer)) = listener.accept().await else {
             continue;
         };
-        let Ok(guard) = Arc::clone(&busy).try_lock_owned() else {
+        let Ok(place) = Arc::clone(&waiting).try_acquire_owned() else {
             drop(socket);
             continue;
         };
         let app = Arc::clone(&app);
+        let latest = Arc::clone(&latest);
         running.spawn(async move {
-            let _one_at_a_time = guard;
-            receive(&app, socket, peer.ip()).await;
+            receive(&app, socket, peer.ip(), place, &latest).await;
         });
     }
 }
 
-async fn receive(app: &Arc<App>, socket: tokio::net::TcpStream, ip: IpAddr) {
+async fn receive(
+    app: &Arc<App>,
+    socket: tokio::net::TcpStream,
+    ip: IpAddr,
+    place: tokio::sync::OwnedSemaphorePermit,
+    latest: &tokio::sync::watch::Sender<u64>,
+) {
     let status = &app.rtmp_ingest.status;
     if !app.limiter.allow("whip", ip, TRIES, TRY_WINDOW_MS) {
         return;
@@ -225,17 +241,32 @@ async fn receive(app: &Arc<App>, socket: tokio::net::TcpStream, ip: IpAddr) {
         Ok(Some(key)) => sha256_hex(key.as_bytes()),
         _ => return,
     };
-    let accepted = ingest::accept(socket, |key| {
-        secrets_equal(&sha256_hex(key.as_bytes()), &expected)
-    })
+    let accepted = tokio::time::timeout(
+        HANDSHAKE_TIME,
+        ingest::accept(socket, |key| {
+            secrets_equal(&sha256_hex(key.as_bytes()), &expected)
+        }),
+    )
     .await;
+    drop(place);
     let session = match accepted {
-        Ok(session) => session,
-        Err(error) => {
+        Ok(Ok(session)) => session,
+        Ok(Err(error)) => {
             tracing::info!(%error, %ip, "an RTMP connection was refused");
             return;
         }
+        Err(_) => {
+            tracing::info!(%ip, "an RTMP connection did not show the key in time");
+            return;
+        }
     };
+    // This broadcast's turn; any earlier one ends.
+    let mut turn = 0;
+    latest.send_modify(|latest| {
+        *latest += 1;
+        turn = *latest;
+    });
+    let mut replaced = latest.subscribe();
     set(status, Phase::Receiving, "");
     tracing::info!(%ip, "a broadcast arrived over RTMP");
     let sound = Sound {
@@ -245,13 +276,21 @@ async fn receive(app: &Arc<App>, socket: tokio::net::TcpStream, ip: IpAddr) {
     // B-frames show as soon as they arrive and stay noted until the next broadcast.
     let b_frames = &app.rtmp_ingest.b_frames;
     b_frames.store(false, Ordering::Relaxed);
-    let ended = bridge::forward(session, &app.media, Some(&sound), Some(b_frames)).await;
+    let ended = tokio::select! {
+        ended = bridge::forward(session, &app.media, Some(&sound), Some(b_frames)) => ended,
+        _ = replaced.wait_for(|latest| *latest != turn) => {
+            tracing::info!(%ip, "a new RTMP connection with the key took over the broadcast");
+            return;
+        }
+    };
     let detail = match &ended {
         Ok(_) => String::new(),
         Err(error) => error.to_string(),
     };
     tracing::info!(%ip, ?ended, "the RTMP broadcast ended");
-    set(status, Phase::Listening, &detail);
+    if *latest.borrow() == turn {
+        set(status, Phase::Listening, &detail);
+    }
 }
 
 #[cfg(test)]
