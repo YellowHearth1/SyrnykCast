@@ -15659,21 +15659,25 @@ async fn the_streamer_orders_the_cards_under_the_stream() {
 }
 
 /// FFmpeg sending a few seconds of picture and sound over RTMP, as OBS set up the old way would.
-fn rtmp_broadcaster(port: u16, key: &str, seconds: u32) -> std::process::Child {
+fn rtmp_broadcaster(port: u16, key: &str, seconds: u32, b_frames: bool) -> std::process::Child {
     std::process::Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-re"])
         .args(["-f", "lavfi", "-i"])
         .arg(format!("testsrc2=s=320x180:r=30:d={seconds}"))
         .args(["-f", "lavfi", "-i"])
         .arg(format!("sine=frequency=440:sample_rate=48000:d={seconds}"))
-        .args([
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-tune",
-            "zerolatency",
-        ])
+        .args(if b_frames {
+            ["-c:v", "libx264", "-preset", "veryfast", "-bf", "2"]
+        } else {
+            [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+            ]
+        })
         .args([
             "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "flv",
         ])
@@ -15725,7 +15729,7 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
     assert_eq!(door["status"]["phase"], "listening");
 
     // A wrong key never makes the site live.
-    let wrong = rtmp_broadcaster(port, "guess", 2);
+    let wrong = rtmp_broadcaster(port, "guess", 2, false);
     let ended = tokio::task::spawn_blocking(move || wrong.wait_with_output())
         .await
         .unwrap()
@@ -15740,7 +15744,7 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut right = rtmp_broadcaster(port, &key, 4);
+    let mut right = rtmp_broadcaster(port, &key, 4, false);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while viewer.get("/api/v1/status").await.1["live"] != true {
         assert!(
@@ -15767,13 +15771,24 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
     assert_eq!(door["status"]["b_frames"], false, "{door}");
 
     // Turned off during a broadcast, the broadcast ends and the port closes.
-    let mut long = rtmp_broadcaster(port, &key, 30);
+    // This one has B-frames, which OBS's x264 makes unless told otherwise: the panel says so at once.
+    let mut long = rtmp_broadcaster(port, &key, 30, true);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while viewer.get("/api/v1/status").await.1["live"] != true {
         assert!(
             std::time::Instant::now() < deadline,
             "the second broadcast never started"
         );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let door = owner.get("/api/v1/admin/rtmp-ingest").await.1;
+        if door["status"]["b_frames"] == true {
+            assert_eq!(door["status"]["phase"], "receiving", "{door}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{door}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let (status, door) = owner

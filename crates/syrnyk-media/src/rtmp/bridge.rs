@@ -101,7 +101,8 @@ impl Clock {
 }
 
 /// Forwards the broadcast until the broadcaster stops; the relay then reports the end as it does
-/// for OBS over WHIP. Without `sound` viewers get the picture alone.
+/// for OBS over WHIP. Without `sound` viewers get the picture alone. `b_frames_seen` is set as
+/// soon as the stream shows B-frames, so the streamer can be told during the broadcast.
 ///
 /// # Errors
 /// Fails when the relay refuses, the local link breaks or the broadcaster's connection fails.
@@ -109,6 +110,7 @@ pub async fn forward<S>(
     mut ingest: Ingest<S>,
     relay: &MediaRelay,
     sound: Option<&Sound>,
+    b_frames_seen: Option<&AtomicBool>,
 ) -> Result<Forwarded, BridgeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -244,6 +246,11 @@ where
             continue;
         }
         if tag.composition_ms != 0 {
+            if !forwarded.b_frames
+                && let Some(seen) = b_frames_seen
+            {
+                seen.store(true, Ordering::Relaxed);
+            }
             forwarded.b_frames = true;
         }
         if !connected.load(Ordering::Relaxed) || (waiting_for_keyframe && !tag.keyframe) {

@@ -11,6 +11,7 @@ use crate::crypto::{secrets_equal, sha256_hex};
 use crate::server::STREAM_KEY;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use syrnyk_bridge::now_ms;
 use syrnyk_media::rtmp::bridge::{self, Sound};
@@ -72,7 +73,8 @@ pub struct IngestStatus {
     pub detail: String,
     /// When the phase began.
     pub since_ms: i64,
-    /// The last broadcast used B-frames, which browsers play badly; OBS should turn them off.
+    /// The current or last broadcast uses B-frames, which browsers play badly; OBS should turn
+    /// them off.
     pub b_frames: bool,
 }
 
@@ -92,16 +94,21 @@ impl Default for IngestStatus {
 pub struct IngestState {
     status: Arc<Mutex<IngestStatus>>,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// Set by the bridge the moment the broadcast shows B-frames.
+    b_frames: AtomicBool,
 }
 
 impl IngestState {
     /// What the door is doing now.
     #[must_use]
     pub fn status(&self) -> IngestStatus {
-        self.status
+        let mut status = self
+            .status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        status.b_frames = self.b_frames.load(Ordering::Relaxed);
+        status
     }
 }
 
@@ -235,15 +242,12 @@ async fn receive(app: &Arc<App>, socket: tokio::net::TcpStream, ip: IpAddr) {
         ffmpeg: app.config.media.ffmpeg.clone(),
         kbps: SOUND_KBPS,
     };
-    let ended = bridge::forward(session, &app.media, Some(&sound)).await;
+    // B-frames show as soon as they arrive and stay noted until the next broadcast.
+    let b_frames = &app.rtmp_ingest.b_frames;
+    b_frames.store(false, Ordering::Relaxed);
+    let ended = bridge::forward(session, &app.media, Some(&sound), Some(b_frames)).await;
     let detail = match &ended {
-        Ok(forwarded) => {
-            status
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .b_frames = forwarded.b_frames;
-            String::new()
-        }
+        Ok(_) => String::new(),
         Err(error) => error.to_string(),
     };
     tracing::info!(%ip, ?ended, "the RTMP broadcast ended");

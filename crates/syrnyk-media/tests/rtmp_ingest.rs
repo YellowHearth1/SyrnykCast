@@ -272,7 +272,7 @@ async fn a_broadcast_over_rtmp_reaches_viewers() {
                 ffmpeg: "ffmpeg".into(),
                 kbps: 96,
             };
-            syrnyk_media::rtmp::bridge::forward(ingest, &relay, Some(&sound)).await
+            syrnyk_media::rtmp::bridge::forward(ingest, &relay, Some(&sound), None).await
         }
     });
     let status = relay.status();

@@ -15,7 +15,9 @@ function statusText(status) {
   const parts = [PHASES[status.phase] || status.phase];
   if (status.phase === 'failed' && status.detail) parts[0] += `: ${status.detail}`;
   else if (status.detail) parts.push(`Останній етер завершився з помилкою: ${status.detail}`);
-  if (status.b_frames) parts.push('Останній етер мав B-кадри, а браузери їх погано показують. В OBS у «Вивід» поставте B-кадри: 0.');
+  if (status.b_frames) parts.push(status.phase === 'receiving'
+    ? 'Етер має B-кадри, а браузери їх погано показують. Зупиніть трансляцію, в OBS у «Вивід» поставте B-кадри: 0 і почніть знову.'
+    : 'Останній етер мав B-кадри, а браузери їх погано показують. В OBS у «Вивід» поставте B-кадри: 0.');
   return parts.join(' ');
 }
 
