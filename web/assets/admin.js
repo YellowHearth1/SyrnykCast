@@ -771,13 +771,13 @@ function supportUkraineCard() {
             el('button', { type: 'button', text: 'Вище', disabled: index === 0, onclick: () => move(-1) }),
             el('button', { type: 'button', text: 'Нижче', disabled: index === links.length - 1, onclick: () => move(1) }),
             el('button', { type: 'button', text: 'Прибрати', onclick: () => { links.splice(index, 1); render(); save(); } })),
-          el('div', { class: 'row' }, el('div', { class: 'grow' }, edit('name', { maxLength: 60, placeholder: 'Назва фонду' })),
-            el('div', { class: 'grow' }, edit('url', { type: 'url', maxLength: 300, placeholder: 'https://…' }))),
-          edit('note', { maxLength: 120, placeholder: 'Рядок під назвою, наприклад назва збору (необов\'язково)' }),
+          el('div', { class: 'row' }, el('div', { class: 'grow' }, edit('name', { maxLength: 60, placeholder: 'Назва фонду', 'aria-label': 'Назва фонду' })),
+            el('div', { class: 'grow' }, edit('url', { type: 'url', maxLength: 300, placeholder: 'https://…', 'aria-label': 'Адреса фонду' }))),
+          edit('note', { maxLength: 120, placeholder: 'Рядок під назвою, наприклад назва збору (необов\'язково)', 'aria-label': 'Рядок під назвою' }),
           el('details', {}, el('summary', { text: 'Для англійського інтерфейсу' }),
-            el('div', { class: 'stack' }, edit('name_en', { maxLength: 60, placeholder: 'Name' }),
-              edit('note_en', { maxLength: 120, placeholder: 'Line under the name' }),
-              edit('url_en', { type: 'url', maxLength: 300, placeholder: 'https://… (порожньо — та сама адреса)' }))));
+            el('div', { class: 'stack' }, edit('name_en', { maxLength: 60, placeholder: 'Name', 'aria-label': 'Назва англійською' }),
+              edit('note_en', { maxLength: 120, placeholder: 'Line under the name', 'aria-label': 'Рядок під назвою англійською' }),
+              edit('url_en', { type: 'url', maxLength: 300, placeholder: 'https://… (порожньо — та сама адреса)', 'aria-label': 'Адреса для англійського інтерфейсу' }))));
       }));
       const full = links.length >= 6;
       const missing = funds.filter((fund) => !links.some((link) => link.url === fund.url));
@@ -1097,7 +1097,7 @@ function channelGoalsCard() {
 function categoriesCard(categories) {
   const names = [...categories];
   const list = el('div', {});
-  const added = input('', { maxLength: 40, placeholder: 'Друзі каналу' });
+  const added = input('', { maxLength: 40, placeholder: 'Друзі каналу', 'aria-label': 'Нова категорія' });
   const draw = () => list.replaceChildren(...(names.length ? names.map((name, index) => el('div', { class: 'list-row' },
     el('b', { class: 'grow', text: name }),
     el('button', { type: 'button', class: 'ghost', text: 'Вище', disabled: index === 0, onclick: () => { names.splice(index - 1, 0, names.splice(index, 1)[0]); draw(); } }),
@@ -1461,7 +1461,7 @@ function lookPreview() {
     el('div', { class: 'preview-body' },
       el('div', {}, el('div', { class: 'preview-video' }, el('span', {}, 'Відео', el('small', { text: 'тут буде трансляція' }))),
         el('div', { class: 'game-strip' }, el('small', { text: 'Гра' }), el('span', { text: 'No Man\'s Sky' }), el('b', { text: '›' }))),
-      el('div', { class: 'chat' }, messages, el('div', { class: 'composer' }, el('form', {}, el('input', { placeholder: 'Повідомлення в чат', tabIndex: -1 }), el('button', { type: 'button', text: '➤', tabIndex: -1 }))))),
+      el('div', { class: 'chat' }, messages, el('div', { class: 'composer' }, el('form', {}, el('input', { placeholder: 'Повідомлення в чат', tabIndex: -1, 'aria-label': 'Поле чату на зразку' }), el('button', { type: 'button', text: '➤', tabIndex: -1 }))))),
     el('div', { class: 'preview-controls' }, el('button', { class: 'primary', type: 'button', text: 'Головна кнопка', tabIndex: -1 }), el('button', { type: 'button', text: 'Звичайна', tabIndex: -1 }),
       el('button', { class: 'danger', type: 'button', text: 'Небезпечна', tabIndex: -1 }), el('a', { href: '#look', text: 'Посилання', tabIndex: -1 }),
       el('span', { class: 'note', text: 'Другорядний текст' }), el('span', { class: 'good', text: 'Збережено' }), el('span', { class: 'err', text: 'Помилка' })));
@@ -1578,7 +1578,7 @@ async function lookPanel() {
 
   const number = (key, label, [min, max, step], unit, hint) => {
     const output = el('output', { text: `${state.layout[key]}${unit}` });
-    const slider = el('input', { type: 'range', min, max, step, value: state.layout[key], oninput: () => { state.layout[key] = Number(slider.value); output.textContent = `${slider.value}${unit}`; refresh(); } });
+    const slider = el('input', { type: 'range', min, max, step, value: state.layout[key], 'aria-label': label, oninput: () => { state.layout[key] = Number(slider.value); output.textContent = `${slider.value}${unit}`; refresh(); } });
     return el('label', { class: 'field range-field' }, el('span', { class: 'row' }, el('span', { class: 'grow', text: label }), output), hint ? el('small', { text: hint }) : null, slider);
   };
   const select = (key, label, names) => {
@@ -1587,7 +1587,7 @@ async function lookPanel() {
     return field(label, box);
   };
 
-  const exportBox = el('textarea', { spellcheck: false, placeholder: 'Сюди можна вставити опис теми, скопійований з іншого сайту SyrnykCast.' });
+  const exportBox = el('textarea', { spellcheck: false, placeholder: 'Сюди можна вставити опис теми, скопійований з іншого сайту SyrnykCast.', 'aria-label': 'Опис теми' });
   const css = el('textarea', { value: s.custom_css, spellcheck: false });
   const header = el('textarea', { value: s.custom_header_html, spellcheck: false });
   const footer = el('textarea', { value: s.custom_footer_html, spellcheck: false });

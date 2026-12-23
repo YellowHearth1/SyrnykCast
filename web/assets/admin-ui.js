@@ -28,7 +28,19 @@ export async function run(action, success = 'Збережено.') {
   }
 }
 
-export const field = (label, control, hint) => el('label', { class: 'field' }, label, hint ? el('small', { text: hint }) : null, control);
+/**
+ * A labelled control. A <label> names only its first control, so a second one inside (a colour
+ * picker next to its own «own colour» box, say) takes the same words as its aria-label.
+ */
+export const field = (label, control, hint) => {
+  const node = el('label', { class: 'field' }, label, hint ? el('small', { text: hint }) : null, control);
+  if (typeof label === 'string') {
+    for (const box of node.querySelectorAll('input:not([type=checkbox]):not([type=radio]), select, textarea')) {
+      if (box !== node.control && !box.getAttribute('aria-label')) box.setAttribute('aria-label', label);
+    }
+  }
+  return node;
+};
 export const input = (value, props = {}) => el('input', { value: value ?? '', ...props });
 
 export const check = (label, checked) => {

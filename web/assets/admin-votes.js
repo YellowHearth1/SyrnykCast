@@ -23,7 +23,7 @@ function choicesEditor(placeholders) {
   const fields = [];
   const add = (value = '') => {
     if (fields.length >= 5) return;
-    const box = input(value, { maxLength: 50, placeholder: placeholders[fields.length] || `Варіант ${fields.length + 1}` });
+    const box = input(value, { maxLength: 50, placeholder: placeholders[fields.length] || `Варіант ${fields.length + 1}`, 'aria-label': `Варіант ${fields.length + 1}` });
     fields.push(box);
     list.append(box);
     more.hidden = fields.length >= 5;

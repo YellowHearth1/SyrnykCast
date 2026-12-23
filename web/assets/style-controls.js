@@ -45,6 +45,8 @@ export function colour(obj, key, changed, { optional = null, fallback = '#ffc23d
     changed();
   });
   if (!optional) return picker;
+  // The box beside names the picker too, for a screen reader that reaches it on its own.
+  if (!picker.getAttribute('aria-label')) picker.setAttribute('aria-label', optional);
   own = check(optional, Boolean(obj[key]));
   own.box.addEventListener('input', () => { obj[key] = own.box.checked ? picker.value : null; changed(); });
   return el('div', { class: 'row' }, own, picker);

@@ -666,7 +666,7 @@ export async function alertsPanel() {
     const layout = choose(settings, 'layout', [['above', 'Картинка над текстом'], ['side', 'Картинка ліворуч'], ['over', 'Текст поверх картинки']], shared.refresh);
     const gap = input(settings.gap / 10, { type: 'number', min: 0, max: 10, step: 0.5 });
     gap.addEventListener('input', () => { settings.gap = Math.round(Number(gap.value) * 10) || 0; });
-    const css = el('textarea', { value: settings.custom_css, rows: 8, spellcheck: false, placeholder: '.alert-title { letter-spacing: .05em; }' });
+    const css = el('textarea', { value: settings.custom_css, rows: 8, spellcheck: false, placeholder: '.alert-title { letter-spacing: .05em; }', 'aria-label': 'Власний CSS сповіщень' });
     css.addEventListener('input', () => { settings.custom_css = css.value; });
     const editors = KINDS.map((kind) => kindEditor(kind, settings, { save, test, datalist }));
     const donatello = check('Донати Donatello показувати нашими сповіщеннями «Підтримка»', settings.donatello === true);

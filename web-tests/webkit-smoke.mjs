@@ -359,14 +359,17 @@ async function namedButtons(session) {
   const nameless = 'return [...document.querySelectorAll("button")].filter((button) => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden" && !button.textContent.trim() && !button.getAttribute("aria-label") && !button.title && !button.getAttribute("aria-labelledby")).map((button) => button.id || button.className || button.outerHTML.slice(0, 80));';
   // A field's name comes from its <label>, aria-label or title; a placeholder vanishes as one types.
   const unlabelled = 'return [...document.querySelectorAll("input:not([type=hidden]), select, textarea")].filter((field) => field.getClientRects().length && !field.labels?.length && !field.getAttribute("aria-label") && !field.title && !field.getAttribute("aria-labelledby")).map((field) => field.id || field.name || field.className || field.outerHTML.slice(0, 80));';
-  for (const [path, selector] of [['/', '#share'], ['/admin', '.card'], ['/studio', '.studio-main'], ['/help', 'h1']]) {
+  const sections = ['home', 'stats', 'alerts', 'commands', 'friends', 'timers', 'quotes', 'start', 'security', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'requests', 'cinema', 'votes', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
+  const problems = [];
+  for (const [path, selector] of [['/', '#share'], ...sections.map((name) => [`/admin#${name}`, '.card']), ['/studio', '.studio-main'], ['/help', 'h1']]) {
     await visit(session, path, selector, `named-${path.slice(1) || 'home'}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
     const found = await js(nameless);
-    check(!found.length, `buttons with no name on ${path}: ${JSON.stringify(found)}`);
+    if (found.length) problems.push(`buttons with no name on ${path}: ${JSON.stringify(found)}`);
     const fields = await js(unlabelled);
-    check(!fields.length, `fields with no label on ${path}: ${JSON.stringify(fields)}`);
+    if (fields.length) problems.push(`fields with no label on ${path}: ${JSON.stringify(fields)}`);
   }
+  check(!problems.length, problems.join('\n'));
 }
 
 /**
