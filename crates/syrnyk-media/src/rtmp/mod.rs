@@ -12,6 +12,7 @@
 //! which makes the platform end the broadcast at once.
 
 mod chunk;
+pub mod ingest;
 
 use crate::amf0::{self, Value};
 use crate::flv::{TAG_SCRIPT, Tag};

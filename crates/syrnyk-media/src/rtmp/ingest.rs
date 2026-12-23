@@ -1,0 +1,398 @@
+//! Receiving a broadcast over RTMP, for OBS set up the old way and other programs that cannot
+//! send WHIP (ROADMAP «Прийом RTMP для старих налаштувань»).
+//!
+//! The broadcaster connects, sends `connect`, `releaseStream`, `FCPublish`, `createStream` and
+//! `publish` with the stream key as the stream's name, then FLV tags as audio and video messages.
+//! The key is checked before any media is accepted; a wrong key gets `NetStream.Publish.BadName`
+//! and the connection ends. Everything that arrives is untrusted: messages have a size limit,
+//! each step a time limit, and AMF nesting a depth limit (`amf0`).
+
+use super::chunk::{ChunkReader, Message, write_message};
+use super::{
+    CSID_COMMAND, CSID_CONTROL, HANDSHAKE, MSG_ACK, MSG_COMMAND_AMF0, MSG_DATA_AMF0,
+    MSG_PEER_BANDWIDTH, MSG_SET_CHUNK_SIZE, MSG_USER_CONTROL, MSG_WINDOW_ACK, OUT_CHUNK, RtmpError,
+    STEP_TIMEOUT, Stage, WINDOW, command, noise,
+};
+use crate::amf0::{self, Value};
+use crate::flv::{TAG_AUDIO, TAG_VIDEO};
+use std::collections::VecDeque;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+/// AMF 3 command, which some programs send: one zero byte, then AMF 0.
+const MSG_COMMAND_AMF3: u8 = 17;
+/// A keyframe of 8K at 100 Mbit/s stays below this.
+const MAX_MESSAGE: usize = 12 * 1024 * 1024;
+/// How long the broadcaster may stay silent once streaming before the connection counts as lost.
+const SILENCE: std::time::Duration = std::time::Duration::from_secs(20);
+/// User control event: the stream begins.
+const STREAM_BEGIN: u16 = 0;
+/// The stream id this side gives in `createStream`.
+const STREAM_ID: u32 = 1;
+
+/// One piece of media from the broadcaster, as an FLV tag body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Media {
+    /// An audio tag: one byte of sound format, then (for AAC) the packet type and data.
+    Audio {
+        /// Milliseconds since the start.
+        timestamp: u32,
+        /// The tag body.
+        data: Vec<u8>,
+    },
+    /// A video tag: frame type and codec, then (for H.264) the packet type, offset and data.
+    Video {
+        /// Milliseconds since the start.
+        timestamp: u32,
+        /// The tag body.
+        data: Vec<u8>,
+    },
+}
+
+/// A broadcaster whose key was accepted.
+pub struct Ingest<S> {
+    io: S,
+    reader: ChunkReader,
+    pending: VecDeque<Message>,
+    received: u64,
+    acknowledged: u64,
+    /// The stream's name without the key, for the logs: the part after the key's `?`, if any.
+    pub app: String,
+}
+
+/// Answers the handshake and the commands, and checks the stream key with `accepts`.
+///
+/// # Errors
+/// Fails when the other side does not speak RTMP, stops answering, or sends a wrong key; for a
+/// wrong key the broadcaster has already been told `NetStream.Publish.BadName`.
+pub async fn accept<S, F>(mut io: S, accepts: F) -> Result<Ingest<S>, RtmpError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    F: Fn(&str) -> bool,
+{
+    step(handshake(&mut io), Stage::Connect).await??;
+    let mut session = Ingest {
+        io,
+        reader: ChunkReader::with_limit(MAX_MESSAGE),
+        pending: VecDeque::new(),
+        received: 0,
+        acknowledged: 0,
+        app: String::new(),
+    };
+    loop {
+        let values = step(session.next_command(), Stage::Connect).await??;
+        let name = values
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let transaction = values.get(1).and_then(Value::as_number).unwrap_or(0.0);
+        match name.as_str() {
+            "connect" => {
+                session.app = values
+                    .get(2)
+                    .and_then(|object| object.get("app"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(64)
+                    .collect();
+                let mut out = Vec::new();
+                write_message(
+                    &mut out,
+                    CSID_CONTROL,
+                    MSG_WINDOW_ACK,
+                    0,
+                    0,
+                    &WINDOW.to_be_bytes(),
+                    OUT_CHUNK,
+                );
+                let mut bandwidth = WINDOW.to_be_bytes().to_vec();
+                bandwidth.push(2);
+                write_message(
+                    &mut out,
+                    CSID_CONTROL,
+                    MSG_PEER_BANDWIDTH,
+                    0,
+                    0,
+                    &bandwidth,
+                    128,
+                );
+                write_message(
+                    &mut out,
+                    CSID_CONTROL,
+                    MSG_SET_CHUNK_SIZE,
+                    0,
+                    0,
+                    &u32::try_from(OUT_CHUNK).unwrap_or(4096).to_be_bytes(),
+                    128,
+                );
+                let answer = command(
+                    "_result",
+                    transaction,
+                    &[
+                        Value::Object(vec![
+                            ("fmsVer".into(), Value::text("FMS/3,5,7,7009")),
+                            ("capabilities".into(), Value::Number(31.0)),
+                        ]),
+                        status("status", "NetConnection.Connect.Success", "Connected."),
+                    ],
+                );
+                write_message(
+                    &mut out,
+                    CSID_COMMAND,
+                    MSG_COMMAND_AMF0,
+                    0,
+                    0,
+                    &answer,
+                    OUT_CHUNK,
+                );
+                session.send(&out).await?;
+            }
+            "createStream" => {
+                let answer = command(
+                    "_result",
+                    transaction,
+                    &[Value::Null, Value::Number(f64::from(STREAM_ID))],
+                );
+                let mut out = Vec::new();
+                write_message(
+                    &mut out,
+                    CSID_COMMAND,
+                    MSG_COMMAND_AMF0,
+                    0,
+                    0,
+                    &answer,
+                    OUT_CHUNK,
+                );
+                session.send(&out).await?;
+            }
+            "publish" => {
+                let named = values.get(3).and_then(Value::as_str).unwrap_or_default();
+                // OBS and FFmpeg may add «?…» after the key; the key is what comes before.
+                let key = named.split('?').next().unwrap_or_default();
+                let mut out = Vec::new();
+                if key.is_empty() || !accepts(key) {
+                    let refusal = command(
+                        "onStatus",
+                        0.0,
+                        &[
+                            Value::Null,
+                            status("error", "NetStream.Publish.BadName", "Wrong stream key."),
+                        ],
+                    );
+                    write_message(
+                        &mut out,
+                        CSID_COMMAND,
+                        MSG_COMMAND_AMF0,
+                        STREAM_ID,
+                        0,
+                        &refusal,
+                        OUT_CHUNK,
+                    );
+                    let _ = session.send(&out).await;
+                    return Err(RtmpError::Refused {
+                        stage: Stage::Publish,
+                        code: "NetStream.Publish.BadName".into(),
+                        description: "wrong stream key".into(),
+                    });
+                }
+                let mut begin = STREAM_BEGIN.to_be_bytes().to_vec();
+                begin.extend_from_slice(&STREAM_ID.to_be_bytes());
+                write_message(
+                    &mut out,
+                    CSID_CONTROL,
+                    MSG_USER_CONTROL,
+                    0,
+                    0,
+                    &begin,
+                    OUT_CHUNK,
+                );
+                let started = command(
+                    "onStatus",
+                    0.0,
+                    &[
+                        Value::Null,
+                        status("status", "NetStream.Publish.Start", "Publishing."),
+                    ],
+                );
+                write_message(
+                    &mut out,
+                    CSID_COMMAND,
+                    MSG_COMMAND_AMF0,
+                    STREAM_ID,
+                    0,
+                    &started,
+                    OUT_CHUNK,
+                );
+                session.send(&out).await?;
+                return Ok(session);
+            }
+            // `releaseStream`, `FCPublish` and the like need no answer to go on; one keeps
+            // programs that wait for it happy.
+            _ if transaction > 0.0 => {
+                let answer = command("_result", transaction, &[Value::Null, Value::Undefined]);
+                let mut out = Vec::new();
+                write_message(
+                    &mut out,
+                    CSID_COMMAND,
+                    MSG_COMMAND_AMF0,
+                    0,
+                    0,
+                    &answer,
+                    OUT_CHUNK,
+                );
+                session.send(&out).await?;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Ingest<S> {
+    /// The next audio or video tag; `None` once the broadcaster ends the stream or closes.
+    ///
+    /// # Errors
+    /// Fails when the connection breaks, stays silent too long or sends a broken message.
+    pub async fn next(&mut self) -> Result<Option<Media>, RtmpError> {
+        loop {
+            while let Some(message) = self.pending.pop_front() {
+                match message.kind {
+                    TAG_AUDIO => {
+                        return Ok(Some(Media::Audio {
+                            timestamp: message.timestamp,
+                            data: message.payload,
+                        }));
+                    }
+                    TAG_VIDEO => {
+                        return Ok(Some(Media::Video {
+                            timestamp: message.timestamp,
+                            data: message.payload,
+                        }));
+                    }
+                    MSG_COMMAND_AMF0 | MSG_COMMAND_AMF3 => {
+                        let values = command_values(&message);
+                        let name = values.first().and_then(Value::as_str).unwrap_or_default();
+                        if matches!(name, "deleteStream" | "FCUnpublish" | "closeStream") {
+                            return Ok(None);
+                        }
+                    }
+                    // `@setDataFrame` with the stream's description: nothing here needs it.
+                    MSG_DATA_AMF0 => {}
+                    _ => {}
+                }
+            }
+            match tokio::time::timeout(SILENCE, self.read_more()).await {
+                Ok(Ok(true)) => {}
+                Ok(Ok(false)) => return Ok(None),
+                Ok(Err(error)) => return Err(error),
+                Err(_) => return Err(RtmpError::Timeout(Stage::Streaming)),
+            }
+        }
+    }
+
+    /// Reads from the network into `pending`; `false` once the other side closed.
+    async fn read_more(&mut self) -> Result<bool, RtmpError> {
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let count = self
+            .io
+            .read(&mut buffer)
+            .await
+            .map_err(|error| RtmpError::Io(error.kind().to_string()))?;
+        if count == 0 {
+            return Ok(false);
+        }
+        self.received += count as u64;
+        // The acknowledgement this side owes for the window it announced.
+        if self.received - self.acknowledged >= u64::from(WINDOW) {
+            self.acknowledged = self.received;
+            let mut out = Vec::new();
+            write_message(
+                &mut out,
+                CSID_CONTROL,
+                MSG_ACK,
+                0,
+                0,
+                &(self.received as u32).to_be_bytes(),
+                OUT_CHUNK,
+            );
+            self.send(&out).await?;
+        }
+        self.pending.extend(self.reader.push(&buffer[..count])?);
+        Ok(true)
+    }
+
+    async fn next_command(&mut self) -> Result<Vec<Value>, RtmpError> {
+        loop {
+            while let Some(message) = self.pending.pop_front() {
+                if matches!(message.kind, MSG_COMMAND_AMF0 | MSG_COMMAND_AMF3) {
+                    return Ok(command_values(&message));
+                }
+            }
+            if !self.read_more().await? {
+                return Err(RtmpError::Closed(Stage::Connect));
+            }
+        }
+    }
+
+    async fn send(&mut self, bytes: &[u8]) -> Result<(), RtmpError> {
+        step(self.io.write_all(bytes), Stage::Connect)
+            .await?
+            .map_err(|error| RtmpError::Io(error.kind().to_string()))
+    }
+}
+
+/// The values of a command message, AMF 0 or AMF 3 with its leading zero.
+fn command_values(message: &Message) -> Vec<Value> {
+    let body = if message.kind == MSG_COMMAND_AMF3 {
+        message.payload.get(1..).unwrap_or_default()
+    } else {
+        &message.payload
+    };
+    amf0::read_all(body)
+}
+
+/// A status object of `onStatus` and `_result`.
+fn status(level: &str, code: &str, description: &str) -> Value {
+    Value::Object(vec![
+        ("level".into(), Value::text(level)),
+        ("code".into(), Value::text(code)),
+        ("description".into(), Value::text(description)),
+    ])
+}
+
+/// The server's half of the plain handshake: S0 and S1 after C0, S2 echoing C1, then C2.
+async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(io: &mut S) -> Result<(), RtmpError> {
+    let mut version = [0_u8; 1];
+    io.read_exact(&mut version)
+        .await
+        .map_err(|_| RtmpError::Handshake)?;
+    if version[0] != 3 {
+        return Err(RtmpError::Handshake);
+    }
+    let mut hello = vec![0_u8; HANDSHAKE];
+    io.read_exact(&mut hello)
+        .await
+        .map_err(|_| RtmpError::Handshake)?;
+    let mut answer = vec![3_u8];
+    answer.extend_from_slice(&[0; 8]);
+    answer.extend(noise(HANDSHAKE - 8));
+    answer.extend_from_slice(&hello);
+    io.write_all(&answer)
+        .await
+        .map_err(|error| RtmpError::Io(error.kind().to_string()))?;
+    let mut echo = vec![0_u8; HANDSHAKE];
+    io.read_exact(&mut echo)
+        .await
+        .map_err(|_| RtmpError::Handshake)?;
+    Ok(())
+}
+
+/// One step within the time limit.
+async fn step<T, E>(
+    future: impl std::future::Future<Output = Result<T, E>>,
+    stage: Stage,
+) -> Result<Result<T, E>, RtmpError> {
+    tokio::time::timeout(STEP_TIMEOUT, future)
+        .await
+        .map_err(|_| RtmpError::Timeout(stage))
+}

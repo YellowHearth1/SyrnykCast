@@ -46,11 +46,13 @@ pub(super) fn write_message(
     }
 }
 
-/// One whole message from the server.
+/// One whole message from the other side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Message {
     pub(super) kind: u8,
     pub(super) payload: Vec<u8>,
+    /// Milliseconds, as the sender counts them.
+    pub(super) timestamp: u32,
 }
 
 /// What a chunk stream remembers for headers that leave fields out.
@@ -64,24 +66,33 @@ struct ChunkStream {
     partial: Vec<u8>,
 }
 
-/// Reassembles the server's messages from chunks of any of the four header forms.
+/// Reassembles the other side's messages from chunks of any of the four header forms.
 pub(super) struct ChunkReader {
     buffer: Vec<u8>,
     chunk: usize,
     streams: HashMap<u32, ChunkStream>,
+    /// The largest message accepted.
+    limit: usize,
 }
 
 impl Default for ChunkReader {
     fn default() -> Self {
-        Self {
-            buffer: Vec::new(),
-            chunk: DEFAULT_CHUNK,
-            streams: HashMap::new(),
-        }
+        Self::with_limit(MAX_INCOMING)
     }
 }
 
 impl ChunkReader {
+    /// A reader that accepts messages up to `limit` bytes: a broadcaster's keyframes are larger
+    /// than anything a platform answers.
+    pub(super) fn with_limit(limit: usize) -> Self {
+        Self {
+            buffer: Vec::new(),
+            chunk: DEFAULT_CHUNK,
+            streams: HashMap::new(),
+            limit,
+        }
+    }
+
     /// Adds bytes and returns the messages completed by them.
     pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<Message>, RtmpError> {
         self.buffer.extend_from_slice(bytes);
@@ -96,7 +107,7 @@ impl ChunkReader {
                             message.payload[2],
                             message.payload[3],
                         ]);
-                        self.chunk = (size as usize).clamp(1, MAX_INCOMING);
+                        self.chunk = (size as usize).clamp(1, self.limit);
                     } else if message.kind == MSG_ABORT && message.payload.len() >= 4 {
                         let csid = u32::from_be_bytes([
                             message.payload[0],
@@ -152,8 +163,8 @@ impl ChunkReader {
         if format <= 1 {
             stream.length = field(3) as usize;
             stream.kind = data[at + 6];
-            if stream.length > MAX_INCOMING {
-                return Err(RtmpError::Io("oversized message from the server".into()));
+            if stream.length > self.limit {
+                return Err(RtmpError::Io("oversized RTMP message".into()));
             }
         }
         at += header;
@@ -198,6 +209,7 @@ impl ChunkReader {
         let message = finished.then(|| Message {
             kind: stream.kind,
             payload: std::mem::take(&mut stream.partial),
+            timestamp: stream.timestamp,
         });
         self.streams.insert(csid, stream);
         self.buffer.drain(..at);
