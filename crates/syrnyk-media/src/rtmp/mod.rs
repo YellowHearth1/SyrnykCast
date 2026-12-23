@@ -14,6 +14,7 @@
 pub mod bridge;
 mod chunk;
 pub mod ingest;
+pub mod sound;
 
 use crate::amf0::{self, Value};
 use crate::flv::{TAG_SCRIPT, Tag};

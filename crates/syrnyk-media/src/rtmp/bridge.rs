@@ -5,20 +5,23 @@
 //! relay answers as it answers OBS, and the pictures go over loopback UDP. The relay needs no
 //! second way in, and everything it does for a broadcast (quality layers, recording, clips,
 //! restreams) works the same. H.264 arrives as FLV packs it and leaves as Annex B, with the
-//! parameter sets before each keyframe.
+//! parameter sets before each keyframe; AAC becomes Opus through FFmpeg (`sound`).
 
 use super::RtmpError;
 use super::ingest::{Ingest, Media};
+use super::sound::{self, AacConfig, OPUS_RATE};
 use crate::avc::{AvcConfig, VideoTag};
 use crate::relay::{MediaRelay, RelayError};
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, TrySendError, sync_channel};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
+};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use str0m::change::SdpAnswer;
 use str0m::format::Codec;
-use str0m::media::{Direction, MediaKind, MediaTime, Mid};
+use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use thiserror::Error;
@@ -55,22 +58,58 @@ pub struct Forwarded {
     pub pictures: u64,
     /// Pictures dropped because the link fell behind or had not started yet.
     pub dropped: u64,
+    /// Sound frames dropped because FFmpeg fell behind.
+    pub dropped_sound: u64,
     /// The stream uses B-frames, which browsers play badly over WebRTC.
     pub b_frames: bool,
 }
 
-/// One picture for the sending thread.
-struct Picture {
+/// How the sound is turned into Opus.
+#[derive(Debug, Clone)]
+pub struct Sound {
+    /// The FFmpeg program.
+    pub ffmpeg: String,
+    /// Opus bitrate.
+    pub kbps: u32,
+}
+
+/// One picture or sound packet for the sending thread.
+struct Sample {
+    video: bool,
+    /// RTP time: 90 kHz for video, 48 kHz for sound.
     time: u64,
+    /// When it was captured, as this computer counts, so both tracks report the same moments.
+    captured: Instant,
     data: Vec<u8>,
 }
 
+/// The broadcaster's clock against this computer's: the first media's time and when it came.
+#[derive(Clone, Default)]
+struct Clock(Arc<OnceLock<(Instant, u32)>>);
+
+impl Clock {
+    fn at(&self, ms: u32) -> Instant {
+        let (start, first) = *self.0.get_or_init(|| (Instant::now(), ms));
+        let offset = i64::from(ms) - i64::from(first);
+        let shift = Duration::from_millis(offset.unsigned_abs());
+        if offset >= 0 {
+            start + shift
+        } else {
+            start.checked_sub(shift).unwrap_or(start)
+        }
+    }
+}
+
 /// Forwards the broadcast until the broadcaster stops; the relay then reports the end as it does
-/// for OBS over WHIP.
+/// for OBS over WHIP. Without `sound` viewers get the picture alone.
 ///
 /// # Errors
 /// Fails when the relay refuses, the local link breaks or the broadcaster's connection fails.
-pub async fn forward<S>(mut ingest: Ingest<S>, relay: &MediaRelay) -> Result<Forwarded, BridgeError>
+pub async fn forward<S>(
+    mut ingest: Ingest<S>,
+    relay: &MediaRelay,
+    sound: Option<&Sound>,
+) -> Result<Forwarded, BridgeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -94,12 +133,15 @@ where
     let mut rtc = Rtc::builder()
         .clear_codecs()
         .enable_h264(true)
+        .enable_opus(true, false)
         .build(Instant::now());
     rtc.add_local_candidate(
         Candidate::host(local, "udp").map_err(|error| BridgeError::Link(error.to_string()))?,
     );
     let mut change = rtc.sdp_api();
     let video = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+    let audio =
+        sound.map(|_| change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None));
     let (offer, pending) = change
         .apply()
         .ok_or_else(|| BridgeError::Link("no offer".into()))?;
@@ -131,13 +173,14 @@ where
         }
     }
 
-    let (pictures, queue) = sync_channel(QUEUE);
+    let (samples, queue) = sync_channel(QUEUE);
     let connected = Arc::new(AtomicBool::new(false));
     let link = Link {
         rtc,
         socket,
         local,
         video,
+        audio,
         queue,
         connected: Arc::clone(&connected),
     };
@@ -150,7 +193,10 @@ where
     }
 
     let started = Instant::now();
-    let mut config: Option<AvcConfig> = None;
+    let clock = Clock::default();
+    let mut avc: Option<AvcConfig> = None;
+    let mut aac: Option<AacConfig> = None;
+    let mut to_ffmpeg: Option<tokio::sync::mpsc::Sender<Vec<u8>>> = None;
     let mut waiting_for_keyframe = true;
     let mut forwarded = Forwarded::default();
     let result = loop {
@@ -159,9 +205,46 @@ where
             Ok(None) => break Ok(()),
             Err(error) => break Err(error.into()),
         };
-        // The sound joins in the next slice; until then viewers get the picture alone.
-        let Media::Video { timestamp, data } = media else {
-            continue;
+        if !connected.load(Ordering::Relaxed) && started.elapsed() > CONNECT_TIMEOUT {
+            break Err(BridgeError::Link("the relay did not connect".into()));
+        }
+        let (timestamp, data) = match media {
+            Media::Video { timestamp, data } => (timestamp, data),
+            Media::Audio { timestamp, data } => {
+                let Some(sound) = sound else { continue };
+                // AAC is sound format 10; packet type 0 is its set-up, 1 a frame.
+                if data.first().map(|first| first >> 4) != Some(10) || data.len() < 3 {
+                    continue;
+                }
+                if data[1] == 0 {
+                    aac = AacConfig::parse(&data[2..]);
+                    continue;
+                }
+                let Some(config) = aac else { continue };
+                if to_ffmpeg.is_none() {
+                    let timing = (timestamp, clock.clone());
+                    match start_sound(
+                        sound,
+                        config,
+                        timing,
+                        samples.clone(),
+                        Arc::clone(&connected),
+                    ) {
+                        Ok(sender) => to_ffmpeg = Some(sender),
+                        Err(error) => {
+                            tracing::warn!(%error, "FFmpeg did not start; the broadcast goes on without sound");
+                            aac = None;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(sender) = &to_ffmpeg
+                    && sender.try_send(data[2..].to_vec()).is_err()
+                {
+                    forwarded.dropped_sound += 1;
+                }
+                continue;
+            }
         };
         let Some(tag) = VideoTag::parse(&data) else {
             if data
@@ -173,34 +256,33 @@ where
             continue;
         };
         if tag.config {
-            config = AvcConfig::parse(tag.body);
+            avc = AvcConfig::parse(tag.body);
             continue;
         }
         if tag.composition_ms != 0 {
             forwarded.b_frames = true;
         }
-        if !connected.load(Ordering::Relaxed) {
-            if started.elapsed() > CONNECT_TIMEOUT {
-                break Err(BridgeError::Link("the relay did not connect".into()));
-            }
+        if !connected.load(Ordering::Relaxed) || (waiting_for_keyframe && !tag.keyframe) {
             forwarded.dropped += 1;
             continue;
         }
-        if waiting_for_keyframe && !tag.keyframe {
-            forwarded.dropped += 1;
-            continue;
-        }
-        let Some(data) = config
+        let Some(data) = avc
             .as_ref()
-            .and_then(|config| config.to_annex_b(tag.body, tag.keyframe))
+            .and_then(|avc| avc.to_annex_b(tag.body, tag.keyframe))
         else {
             forwarded.dropped += 1;
             continue;
         };
         // WebRTC carries the moment a picture is shown.
-        let shown = i64::from(timestamp) + i64::from(tag.composition_ms);
-        let time = u64::try_from(shown).unwrap_or_default() * 90;
-        match pictures.try_send(Picture { time, data }) {
+        let shown = u32::try_from(i64::from(timestamp) + i64::from(tag.composition_ms))
+            .unwrap_or(timestamp);
+        let sample = Sample {
+            video: true,
+            time: u64::from(shown) * 90,
+            captured: clock.at(shown),
+            data,
+        };
+        match samples.try_send(sample) {
             Ok(()) => {
                 waiting_for_keyframe = false;
                 forwarded.pictures += 1;
@@ -215,9 +297,54 @@ where
             }
         }
     };
-    drop(pictures);
+    drop(samples);
+    drop(to_ffmpeg);
     relay.close(session.id);
     result.map(|()| forwarded)
+}
+
+/// Starts FFmpeg for the sound: AAC frames go in through the returned queue, Opus packets come
+/// out into the sending thread's queue, timed from the first frame's moment.
+fn start_sound(
+    sound: &Sound,
+    config: AacConfig,
+    (first_ms, clock): (u32, Clock),
+    samples: SyncSender<Sample>,
+    connected: Arc<AtomicBool>,
+) -> std::io::Result<tokio::sync::mpsc::Sender<Vec<u8>>> {
+    let sound::Transcoder {
+        child,
+        mut input,
+        output,
+    } = sound::Transcoder::start(&sound.ffmpeg, sound.kbps)?;
+    let (frames, mut queue) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+    tokio::spawn(async move {
+        // Kept here so FFmpeg stops when the frames stop.
+        let _child = child;
+        while let Some(frame) = queue.recv().await {
+            if !sound::write_aac(&mut input, config, &frame).await {
+                break;
+            }
+        }
+    });
+    let per_ms = u64::from(OPUS_RATE / 1_000);
+    tokio::spawn(async move {
+        let mut time = u64::from(first_ms) * per_ms;
+        sound::read_opus(output, |packet, length| {
+            let ms = u32::try_from(time / per_ms).unwrap_or(u32::MAX);
+            let sample = Sample {
+                video: false,
+                time,
+                captured: clock.at(ms),
+                data: packet,
+            };
+            time += u64::from(length);
+            !connected.load(Ordering::Relaxed)
+                || !matches!(samples.try_send(sample), Err(TrySendError::Disconnected(_)))
+        })
+        .await;
+    });
+    Ok(frames)
 }
 
 /// The sending side: a WebRTC broadcaster on loopback.
@@ -226,7 +353,8 @@ struct Link {
     socket: UdpSocket,
     local: SocketAddr,
     video: Mid,
-    queue: Receiver<Picture>,
+    audio: Option<Mid>,
+    queue: Receiver<Sample>,
     connected: Arc<AtomicBool>,
 }
 
@@ -285,8 +413,8 @@ impl Link {
             });
             loop {
                 match next {
-                    Ok(picture) => {
-                        if !self.send(picture) {
+                    Ok(sample) => {
+                        if !self.send(sample) {
                             return;
                         }
                     }
@@ -298,25 +426,31 @@ impl Link {
         }
     }
 
-    /// Hands one picture to WebRTC; `false` when the link cannot send any more.
-    fn send(&mut self, picture: Picture) -> bool {
-        let Some(writer) = self.rtc.writer(self.video) else {
+    /// Hands one picture or sound packet to WebRTC; `false` when the link cannot send any more.
+    fn send(&mut self, sample: Sample) -> bool {
+        let (mid, codec, time) = if sample.video {
+            (
+                Some(self.video),
+                Codec::H264,
+                MediaTime::from_90khz(sample.time),
+            )
+        } else {
+            (
+                self.audio,
+                Codec::Opus,
+                MediaTime::new(sample.time, Frequency::FORTY_EIGHT_KHZ),
+            )
+        };
+        let Some(writer) = mid.and_then(|mid| self.rtc.writer(mid)) else {
             return true;
         };
         let Some(pt) = writer
             .payload_params()
-            .find(|params| params.spec().codec == Codec::H264)
+            .find(|params| params.spec().codec == codec)
             .map(|params| params.pt())
         else {
             return false;
         };
-        writer
-            .write(
-                pt,
-                Instant::now(),
-                MediaTime::from_90khz(picture.time),
-                picture.data,
-            )
-            .is_ok()
+        writer.write(pt, sample.captured, time, sample.data).is_ok()
     }
 }

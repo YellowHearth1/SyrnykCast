@@ -160,6 +160,8 @@ struct Viewer {
     socket: std::net::UdpSocket,
     local: std::net::SocketAddr,
     pictures: Vec<Vec<u8>>,
+    audio: Option<str0m::media::Mid>,
+    sound_packets: usize,
 }
 
 impl Viewer {
@@ -172,10 +174,12 @@ impl Viewer {
         let mut rtc = str0m::Rtc::builder()
             .clear_codecs()
             .enable_h264(true)
+            .enable_opus(true, false)
             .build(std::time::Instant::now());
         rtc.add_local_candidate(str0m::Candidate::host(local, "udp").unwrap());
         let mut change = rtc.sdp_api();
         change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let audio = change.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         let (offer, pending) = change.apply().unwrap();
         let started = relay
             .watch(offer.to_sdp_string(), syrnyk_media::QualityChoice::High)
@@ -192,6 +196,8 @@ impl Viewer {
             socket,
             local,
             pictures: Vec::new(),
+            audio: Some(audio),
+            sound_packets: 0,
         }
     }
 
@@ -203,6 +209,9 @@ impl Viewer {
                 Output::Timeout(_) => break,
                 Output::Transmit(packet) => {
                     let _ = self.socket.send_to(&packet.contents, packet.destination);
+                }
+                Output::Event(Event::MediaData(data)) if Some(data.mid) == self.audio => {
+                    self.sound_packets += 1;
                 }
                 Output::Event(Event::MediaData(data)) => self.pictures.push(data.data.to_vec()),
                 Output::Event(_) => {}
@@ -258,7 +267,13 @@ async fn a_broadcast_over_rtmp_reaches_viewers() {
         .unwrap();
     let forwarding = tokio::spawn({
         let relay = std::sync::Arc::clone(&relay);
-        async move { syrnyk_media::rtmp::bridge::forward(ingest, &relay).await }
+        async move {
+            let sound = syrnyk_media::rtmp::bridge::Sound {
+                ffmpeg: "ffmpeg".into(),
+                kbps: 96,
+            };
+            syrnyk_media::rtmp::bridge::forward(ingest, &relay, Some(&sound)).await
+        }
     });
     let status = relay.status();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -295,7 +310,8 @@ async fn a_broadcast_over_rtmp_reaches_viewers() {
         let shown = status.borrow().clone();
         let layer = &shown.layers[0];
         assert_eq!((layer.width, layer.height), (640, 360), "{shown:?}");
-        if (25..=35).contains(&layer.fps) {
+        // Opus comes through FFmpeg at about 96 kbit/s.
+        if (25..=35).contains(&layer.fps) && shown.audio_kbps >= 40 && viewer.sound_packets >= 25 {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "{shown:?}");
