@@ -2,10 +2,11 @@
 // WebKitWebDriver (W3C WebDriver) under X11. It needs no browser download: Ubuntu's
 // webkit2gtk-driver and libwebkit2gtk-4.1 packages are enough, so it runs where Playwright's own
 // browsers cannot be fetched. Each page must draw its main parts and report no script error.
-// Run after `cargo build -p syrnykcast`, with a display: xvfb-run -a node webkit-smoke.mjs
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+// Run after `cargo build -p syrnykcast` (and `cargo build -p syrnyk-media --example test_broadcaster`
+// for the checks during a stream), with a display: xvfb-run -a node webkit-smoke.mjs
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check, until, startProcess } from './support.mjs';
 
@@ -447,6 +448,49 @@ async function cardOrder(session) {
 }
 
 /**
+ * A live stream from the test broadcaster (`cargo build -p syrnyk-media --example test_broadcaster`),
+ * so what works only during a stream is seen too: the tomato button shows, a throw aimed at the
+ * player lands there with the name, and the studio says who threw it (В-581). WebKitGTK here has
+ * no WebRTC, so the picture itself is not played.
+ */
+async function liveStream(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const caster = process.env.BROADCASTER_BIN || join(dirname(process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast')), 'examples/test_broadcaster');
+  if (!existsSync(caster)) { console.log(`webkit smoke: no ${caster}, the live checks are skipped`); return; }
+  const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
+  const saved = await inPage(session, 'fetch("/api/v1/admin/tomatoes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: true, price: 0, pause_seconds: 1 })]);
+  check(saved === 200, `free tomatoes: ${saved}`);
+  const broadcaster = startProcess(children, caster, [base, key], { env: process.env });
+  await until('the live stream', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live)
+    .catch((error) => { throw new Error(`${error.message}\nbroadcaster: ${broadcaster.out} ${broadcaster.log}`); });
+  let errors = await visit(session, '/', '#share', 'live');
+  await until('the tomato button during the stream', async () => js('const button = document.getElementById("tomato"); return !!button && !button.hidden;'));
+  const button = await wd('POST', `/session/${session}/element`, { using: 'css selector', value: '#tomato' });
+  await wd('POST', `/session/${session}/element/${Object.values(button)[0]}/click`, {});
+  const player = await wd('POST', `/session/${session}/element`, { using: 'css selector', value: '#player' });
+  const origin = { 'element-6066-11e4-a52e-4f735466cecf': Object.values(player)[0] };
+  await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
+    { type: 'pointerMove', duration: 0, origin, x: -100, y: 40 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
+  await until('the splat on the player', async () => js('return document.querySelector("#player .tomato-splat .tomato-name")?.textContent === "Олена";'));
+  const spot = await js(`const player = document.getElementById('player').getBoundingClientRect(); const splat = document.querySelector('#player .tomato-splat').getBoundingClientRect();
+    return { x: (splat.left + splat.width / 2 - player.left) / player.width, y: (splat.top + splat.height / 2 - player.top) / player.height };`);
+  // A frame for the picture to catch up: the screenshot shows what was last drawn.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  writeFileSync(join(results, 'webkit-live-tomato.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  check(spot.x < 0.5 && spot.y > 0.5, `the splat where the pointer was: ${JSON.stringify(spot)}`);
+  // The studio names the thrower in its chat.
+  errors = errors.concat(await visit(session, '/studio', '.studio-main', 'live-studio'));
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  const thrown = await inPage(session, 'fetch("/api/v1/tomatoes", { method: "POST", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ x: 500, y: 500 })]);
+  check(thrown === 200, `a throw seen by the studio: ${thrown}`);
+  await until('the studio line', async () => js('return [...document.querySelectorAll(".chat-error.good")].some((node) => node.textContent.includes("Помідор від Олена"));'));
+  broadcaster.kill();
+  await until('the stream over', async () => !(await (await fetch(`${base}/api/v1/status`)).json()).live);
+  await inPage(session, 'fetch("/api/v1/admin/tomatoes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: false, price: 1, pause_seconds: 10 })]);
+  if (errors.length) throw new Error(`live stream: ${errors.join('; ')}`);
+}
+
+/**
  * «Донати й збори» (В-625): one list of every way to give. With the envelope added earlier and
  * nothing else connected, it counts one, and its button opens that source's own section.
  */
@@ -643,6 +687,7 @@ async function main() {
     await chatReadAloud(session);
     await economyMode(session);
     await cardOrder(session);
+    await liveStream(session);
     await namedButtons(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
