@@ -313,6 +313,9 @@ pub struct App {
     /// Open chat connections from each address, so that one address cannot keep thousands open.
     /// The first number is all of them together.
     pub chat_sockets: Mutex<crate::http::OpenSockets>,
+    /// The ratings viewers see, counted at most once a minute for each period.
+    pub ratings_cache:
+        tokio::sync::Mutex<HashMap<crate::stats::Period, (i64, crate::stats::Ratings)>>,
     /// Webhook delivery queue.
     pub webhook_queue: tokio::sync::mpsc::Sender<crate::webhooks::Job>,
     /// Links whose previews the background worker fetches (`link_previews`).

@@ -20,7 +20,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const WEEK_MS: i64 = 7 * DAY_MS;
 
 /// Which stretch of time is counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Period {
     /// The last 7 days.
@@ -333,6 +333,31 @@ const RATED: &str =
 /// # Errors
 /// Fails when the database fails.
 pub async fn ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
+    // Counting a month of chat reads every message of the month: on a large site that is a large
+    // part of a second, and the list is open to everyone. One count serves everybody for a
+    // minute; people asking meanwhile wait for it instead of counting again.
+    let mut cache = app.ratings_cache.lock().await;
+    let now = now_ms();
+    if let Some((counted, ratings)) = cache.get(&period)
+        && now.saturating_sub(*counted) < RATINGS_FRESH_MS
+        && now >= *counted
+    {
+        return Ok(ratings.clone());
+    }
+    let ratings = count_ratings(app, period).await?;
+    cache.insert(period, (now, ratings.clone()));
+    Ok(ratings)
+}
+
+/// How long one count of the ratings is shown.
+const RATINGS_FRESH_MS: i64 = 60_000;
+
+/// Forgets the counted ratings, so that a change shows at once.
+async fn forget_ratings(app: &App) {
+    app.ratings_cache.lock().await.clear();
+}
+
+async fn count_ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
     let enabled = shown(app).await?;
     if !enabled {
         return Ok(Ratings {
@@ -444,7 +469,9 @@ pub async fn shown(app: &App) -> Result<bool, AppError> {
 /// # Errors
 /// Fails when the settings cannot be written.
 pub async fn show(app: &App, shown: bool) -> Result<(), AppError> {
-    app.save_setting(SHOWN_KEY, &shown).await
+    app.save_setting(SHOWN_KEY, &shown).await?;
+    forget_ratings(app).await;
+    Ok(())
 }
 
 /// A person's own choice to stay out of the ratings.
@@ -461,6 +488,8 @@ pub async fn hide_person(app: &App, person_id: String, hidden: bool) -> Result<(
             .map(|_| ())
         })
         .await?;
+    // Someone who asked to stay out leaves the lists now, not a minute later.
+    forget_ratings(app).await;
     Ok(())
 }
 
