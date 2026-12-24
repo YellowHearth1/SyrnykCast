@@ -895,6 +895,70 @@ mod tests {
         }
     }
 
+    /// Text made of pieces that feeds and addresses use, in any order, with multibyte letters.
+    fn noise(seed: u64) -> String {
+        const PIECES: [&str; 24] = [
+            "<entry>",
+            "</entry>",
+            "<yt:videoId>",
+            "</yt:videoId>",
+            "<title>",
+            "</title>",
+            "<published>",
+            "</published>",
+            "2026-12-20T18:00:00",
+            ".",
+            "+02:00",
+            "Z",
+            "&amp;",
+            "&",
+            "<",
+            ">",
+            "UC",
+            "abcdefghijklmnopqrstuvwxyz",
+            "ї",
+            "🧀",
+            "/",
+            "@",
+            ":",
+            "https://",
+        ];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut text = String::new();
+        for _ in 0..(seed % 40) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            text.push_str(PIECES[usize::try_from(state % 24).unwrap()]);
+        }
+        text
+    }
+
+    #[test]
+    fn any_text_is_safe_to_read() {
+        let server = Url::parse("https://tube.example.ua/").unwrap();
+        for seed in 1..=2_000_u64 {
+            let text = noise(seed);
+            let _ = youtube_feed(&text);
+            let _ = youtube_page_channel(&text);
+            let _ = rfc3339_ms(&text);
+            let _ = html_text(&text);
+            let _ = video_source(&text);
+            let _ = post_source(&text);
+            let _ = spotify_source(&text);
+            let json = json!({"data": [{"name": text, "url": text, "publishedAt": text, "thumbnailPath": text}]});
+            let _ = peertube_videos(&json, &server);
+            let _ = fediverse_statuses(
+                &json!([{"content": text, "url": text, "created_at": text}]),
+                &server,
+            );
+            let _ = bluesky_feed(
+                &json!({"feed": [{"post": {"uri": text, "record": {"text": text, "createdAt": text}}}]}),
+                "olena.bsky.social",
+            );
+        }
+    }
+
     #[test]
     fn spotify_addresses_are_read_or_refused() {
         let id = "37i9dQZF1DXcBWIGoYBM5M";
