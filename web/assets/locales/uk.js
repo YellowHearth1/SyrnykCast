@@ -944,6 +944,8 @@ export default {
   voteSignIn: 'Увійдіть, щоб голосувати чи ставити бали.',
   voteEnded: 'Голосування завершено.',
   voteLater: 'Пізніше',
+  voteAnnouncePoll: 'Нове голосування: {question}',
+  voteAnnouncePrediction: 'Новий прогноз: {question}',
   voteShow: 'Відкрити',
   voteEndedShort: 'завершено',
   voteFree: 'Натисніть на варіант: перший голос безплатний.',

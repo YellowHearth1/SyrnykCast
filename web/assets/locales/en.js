@@ -944,6 +944,8 @@ export default {
   voteSignIn: 'Sign in to vote or bet points.',
   voteEnded: 'The poll is over.',
   voteLater: 'Later',
+  voteAnnouncePoll: 'New poll: {question}',
+  voteAnnouncePrediction: 'New prediction: {question}',
   voteShow: 'Open',
   voteEndedShort: 'over',
   voteFree: 'Press an answer: the first vote is free.',

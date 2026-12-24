@@ -260,6 +260,8 @@ async function foldedPoll(session) {
   const started = await inPage(session, 'fetch("/api/v1/votes/poll", { method: "POST", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ question: 'Яку гру далі?', options: ['Hitman', 'Stalker'], duration_seconds: 120, extra_vote_cost: 0 })]);
   check(started === 200, `starting a poll in WebKit: ${started}`);
   let errors = await visit(session, '/', '.votes .votes-card', 'poll-open');
+  // A screen reader hears of the poll once, from a quiet live region, not from the ticking card.
+  await until('the poll announced', async () => js('const region = document.getElementById("votes-announce"); return !!region && region.getAttribute("aria-live") === "polite" && /Яку гру далі\?/.test(region.textContent);'));
   await js('document.querySelector(".votes-later").click();');
   await until('the folded poll', async () => js('return !!document.querySelector(".votes .votes-chip") && !document.querySelector(".votes .votes-card");'));
   errors = errors.concat(await visit(session, '/', '.votes .votes-chip', 'poll-folded'));

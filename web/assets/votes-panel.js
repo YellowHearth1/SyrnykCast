@@ -129,6 +129,28 @@ function foldedChip(data, unfold) {
     el('span', { class: 'votes-chip-open', text: t('voteShow') }));
 }
 
+/** Choices already announced to screen readers on this page. */
+const announced = new Set();
+
+/**
+ * Tells a screen reader once that a poll or prediction started (В-637): the cards' timers tick
+ * every second, so the cards themselves are not a live region.
+ */
+function announce(data) {
+  const news = [];
+  if (data?.poll && !data.poll.ended) news.push([`p:${data.poll.question}:${data.poll.ends_at}`, t('voteAnnouncePoll').replace('{question}', data.poll.question)]);
+  if (data?.prediction?.state === 'open') news.push([`b:${data.prediction.title}:${data.prediction.locks_at}`, t('voteAnnouncePrediction').replace('{question}', data.prediction.title)]);
+  const fresh = news.filter(([key]) => !announced.has(key));
+  if (!fresh.length) return;
+  fresh.forEach(([key]) => announced.add(key));
+  let region = document.getElementById('votes-announce');
+  if (!region) {
+    region = el('p', { id: 'votes-announce', class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
+    document.body.append(region);
+  }
+  region.textContent = fresh.map(([, text]) => text).join(' ');
+}
+
 /** Draws the running poll and prediction into the chat's box, or hides it when there is none. */
 export async function showVotes(chat) {
   const box = chat.votesBox;
@@ -141,6 +163,7 @@ export async function showVotes(chat) {
   try { folded = sessionStorage.getItem(FOLDED_KEY) || ''; } catch { folded = ''; }
   // The streamer chooses where the choice shows (В-636): above the chat, over the video, or both.
   const shown = chat.votesOverVideo ? data?.place?.over_video !== false : data?.place?.above_chat !== false;
+  if (shown && !chat.votesOverVideo) announce(data);
   const cards = shown ? [data?.poll ? pollCard(chat, data.poll, reload) : null, data?.prediction ? predictionCard(chat, data.prediction, reload) : null].filter(Boolean) : [];
   box.hidden = !cards.length;
   if (!cards.length) { box.replaceChildren(); return; }
