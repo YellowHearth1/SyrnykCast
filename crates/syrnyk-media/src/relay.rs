@@ -1725,6 +1725,109 @@ mod tests {
         change.apply().unwrap().0.to_sdp_string()
     }
 
+    /// An offer of a broadcaster that sends video and sound.
+    fn broadcaster_offer() -> String {
+        let mut client = Rtc::builder()
+            .clear_codecs()
+            .enable_h264(true)
+            .enable_opus(true, false)
+            .build(Instant::now());
+        let candidate = Candidate::host(SocketAddr::from(([192, 0, 2, 1], 5000)), "udp").unwrap();
+        client.add_local_candidate(candidate);
+        let mut change = client.sdp_api();
+        change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        change.apply().unwrap().0.to_sdp_string()
+    }
+
+    /// A real offer damaged at random: lines dropped, doubled or swapped, numbers made huge,
+    /// bytes changed, the end cut off.
+    fn damaged_offer(offer: &str, seed: u64) -> String {
+        const NUMBERS: [&str; 6] = ["0", "-1", "4294967296", "99999999999999999999", "65535", ""];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut lines: Vec<String> = offer.lines().map(str::to_owned).collect();
+        for _ in 0..(1 + next() % 6) {
+            let at = usize::try_from(next() % lines.len().max(1) as u64).unwrap();
+            match next() % 6 {
+                0 if !lines.is_empty() => {
+                    lines.remove(at);
+                }
+                1 if !lines.is_empty() => lines.insert(at, lines[at].clone()),
+                2 if lines.len() > 1 => {
+                    let other = usize::try_from(next() % lines.len() as u64).unwrap();
+                    lines.swap(at, other);
+                }
+                3 if !lines.is_empty() => {
+                    let number = NUMBERS[usize::try_from(next() % 6).unwrap()];
+                    let line: String = lines[at]
+                        .split(' ')
+                        .map(|word| {
+                            if word.bytes().all(|b| b.is_ascii_digit()) && !word.is_empty() {
+                                number
+                            } else {
+                                word
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    lines[at] = line;
+                }
+                4 if !lines.is_empty() => {
+                    let mut bytes = lines[at].clone().into_bytes();
+                    if !bytes.is_empty() {
+                        let byte = usize::try_from(next() % bytes.len() as u64).unwrap();
+                        bytes[byte] = b"=: /;,0a\x00\xff"[usize::try_from(next() % 10).unwrap()];
+                    }
+                    lines[at] = String::from_utf8_lossy(&bytes).into_owned();
+                }
+                _ => lines.truncate(at),
+            }
+        }
+        lines.join("\r\n") + "\r\n"
+    }
+
+    #[test]
+    fn damaged_offers_never_break_the_relay() {
+        // Offers come from anyone who opens the player, and the relay runs every session on one
+        // thread: a panic there would stop the video for everybody.
+        let offers = [viewer_offer(), broadcaster_offer()];
+        let mut accepted = 0;
+        for round in 0..5_u64 {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let (_commands, inbox) = mpsc::channel();
+            let (status, _status) = watch::channel(RelayStatus::default());
+            let config = RelayConfig {
+                bind: socket.local_addr().unwrap(),
+                announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+                announce_local: None,
+                max_viewers: 100_000,
+            };
+            let mut relay = Relay::new(socket, config, inbox, status);
+            for case in 0..200_u64 {
+                let seed = round * 1_000 + case + 1;
+                let offer = damaged_offer(&offers[usize::try_from(seed % 2).unwrap()], seed);
+                let role = if seed % 3 == 0 {
+                    Role::Publisher
+                } else {
+                    Role::Viewer
+                };
+                accepted += usize::from(
+                    relay
+                        .start_session(role, &offer, QualityChoice::High, None)
+                        .is_ok(),
+                );
+            }
+        }
+        // Some damage leaves an offer usable, so the negotiation after the parser is reached too.
+        assert!(accepted > 50, "only {accepted} offers got past the parser");
+    }
+
     #[test]
     fn one_address_outside_home_networks_gets_a_limited_number_of_players() {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
