@@ -67,13 +67,25 @@ struct ChunkStream {
 }
 
 /// Reassembles the other side's messages from chunks of any of the four header forms.
+///
+/// Work stays in proportion to the bytes received, whatever the chunk size: each chunk is added to
+/// its message where it lies, and the bytes read are dropped once per push. Before this, every
+/// chunk copied its whole unfinished message, so one 12 MiB message in 128-byte chunks cost
+/// minutes of processor time from anyone who could reach the port.
 pub(super) struct ChunkReader {
     buffer: Vec<u8>,
+    /// Where the unread bytes of `buffer` start.
+    start: usize,
     chunk: usize,
     streams: HashMap<u32, ChunkStream>,
     /// The largest message accepted.
     limit: usize,
+    /// Bytes held in unfinished messages of all chunk streams together.
+    held: usize,
 }
+
+/// Most chunk streams one connection may use; OBS and FFmpeg use a handful.
+const MAX_STREAMS: usize = 64;
 
 impl Default for ChunkReader {
     fn default() -> Self {
@@ -83,23 +95,30 @@ impl Default for ChunkReader {
 
 impl ChunkReader {
     /// A reader that accepts messages up to `limit` bytes: a broadcaster's keyframes are larger
-    /// than anything a platform answers.
+    /// than anything a platform answers. Unfinished messages together may hold twice that.
     pub(super) fn with_limit(limit: usize) -> Self {
         Self {
             buffer: Vec::new(),
+            start: 0,
             chunk: DEFAULT_CHUNK,
             streams: HashMap::new(),
             limit,
+            held: 0,
         }
+    }
+
+    /// Changes the largest message accepted from now on, as when a broadcaster's key was accepted.
+    pub(super) fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
     }
 
     /// Adds bytes and returns the messages completed by them.
     pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<Message>, RtmpError> {
         self.buffer.extend_from_slice(bytes);
         let mut messages = Vec::new();
-        loop {
-            match self.next_chunk()? {
-                Some(Some(message)) => {
+        let result = loop {
+            match self.next_chunk() {
+                Ok(Some(Some(message))) => {
                     if message.kind == MSG_SET_CHUNK_SIZE && message.payload.len() >= 4 {
                         let size = u32::from_be_bytes([
                             message.payload[0] & 0x7f,
@@ -116,21 +135,26 @@ impl ChunkReader {
                             message.payload[3],
                         ]);
                         if let Some(stream) = self.streams.get_mut(&csid) {
-                            stream.partial.clear();
+                            self.held -= stream.partial.len();
+                            stream.partial = Vec::new();
                         }
                     }
                     messages.push(message);
                 }
-                Some(None) => {}
-                None => return Ok(messages),
+                Ok(Some(None)) => {}
+                Ok(None) => break Ok(messages),
+                Err(error) => break Err(error),
             }
-        }
+        };
+        self.buffer.drain(..self.start);
+        self.start = 0;
+        result
     }
 
     /// Reads one chunk: `None` when more bytes are needed, `Some(None)` for a chunk that did not
-    /// finish a message.
+    /// finish a message. Nothing changes until the whole chunk is there.
     fn next_chunk(&mut self) -> Result<Option<Option<Message>>, RtmpError> {
-        let data = &self.buffer;
+        let data = &self.buffer[self.start..];
         let Some(&first) = data.first() else {
             return Ok(None);
         };
@@ -150,33 +174,36 @@ impl ChunkReader {
         if data.len() < at + header {
             return Ok(None);
         }
-        let mut stream = self.streams.get(&csid).cloned().unwrap_or_default();
+        let known = self.streams.get(&csid);
+        if known.is_none() && self.streams.len() >= MAX_STREAMS {
+            return Err(RtmpError::Io("too many RTMP chunk streams".into()));
+        }
         let field = |offset: usize| {
             u32::from(data[at + offset]) << 16
                 | u32::from(data[at + offset + 1]) << 8
                 | u32::from(data[at + offset + 2])
         };
-        let mut time_field = None;
-        if format <= 2 {
-            time_field = Some(field(0));
-        }
-        if format <= 1 {
-            stream.length = field(3) as usize;
-            stream.kind = data[at + 6];
-            if stream.length > self.limit {
-                return Err(RtmpError::Io("oversized RTMP message".into()));
-            }
+        let time_field = (format <= 2).then(|| field(0));
+        let (length, kind) = if format <= 1 {
+            (field(3) as usize, data[at + 6])
+        } else {
+            known.map_or((0, 0), |stream| (stream.length, stream.kind))
+        };
+        if length > self.limit {
+            return Err(RtmpError::Io("oversized RTMP message".into()));
         }
         at += header;
-        if format <= 2 {
-            // These forms always begin a new message; a broken earlier one is dropped.
-            stream.partial.clear();
-        }
+        // Forms 0 to 2 always begin a new message; a broken earlier one is dropped.
+        let have = if format <= 2 {
+            0
+        } else {
+            known.map_or(0, |stream| stream.partial.len())
+        };
         let extended = match time_field {
             Some(value) => value == 0x00ff_ffff,
-            None => stream.extended,
+            None => known.is_some_and(|stream| stream.extended),
         };
-        let mut time = time_field.unwrap_or(stream.delta);
+        let mut time = time_field.unwrap_or_else(|| known.map_or(0, |stream| stream.delta));
         if extended {
             if data.len() < at + 4 {
                 return Ok(None);
@@ -184,10 +211,22 @@ impl ChunkReader {
             time = u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
             at += 4;
         }
-        let missing = stream.length.saturating_sub(stream.partial.len());
-        let take = missing.min(self.chunk);
+        let take = length.saturating_sub(have).min(self.chunk);
         if data.len() < at + take {
             return Ok(None);
+        }
+        let dropped = known.map_or(0, |stream| stream.partial.len()) - have;
+        if self.held - dropped + take > self.limit.saturating_mul(2) {
+            return Err(RtmpError::Io("too much unfinished RTMP data".into()));
+        }
+
+        // The whole chunk is here: now the stream changes.
+        let body = at..at + take;
+        let stream = self.streams.entry(csid).or_default();
+        stream.length = length;
+        stream.kind = kind;
+        if format <= 2 {
+            stream.partial.clear();
         }
         if stream.partial.is_empty() {
             match format {
@@ -203,17 +242,20 @@ impl ChunkReader {
             }
         }
         stream.extended = extended;
-        stream.partial.extend_from_slice(&data[at..at + take]);
-        at += take;
-        let finished = stream.partial.len() >= stream.length;
-        let message = finished.then(|| Message {
+        stream
+            .partial
+            .extend_from_slice(&self.buffer[self.start + body.start..self.start + body.end]);
+        self.held = self.held - dropped + take;
+        self.start += body.end;
+        if stream.partial.len() < stream.length {
+            return Ok(Some(None));
+        }
+        self.held -= stream.partial.len();
+        Ok(Some(Some(Message {
             kind: stream.kind,
             payload: std::mem::take(&mut stream.partial),
             timestamp: stream.timestamp,
-        });
-        self.streams.insert(csid, stream);
-        self.buffer.drain(..at);
-        Ok(Some(message))
+        })))
     }
 }
 
@@ -329,5 +371,59 @@ mod tests {
         assert_eq!(window.count(600), Some(1_200));
         assert_eq!(window.count(900), None);
         assert_eq!(window.count(100), Some(2_200));
+    }
+
+    #[test]
+    fn a_large_message_in_small_chunks_costs_little() {
+        // Before, each 128-byte chunk copied the whole unfinished message: 2 MiB took about two
+        // seconds of a fast processor and 12 MiB more than a minute.
+        let payload: Vec<u8> = (0..2 * 1024 * 1024_u32).map(|i| i as u8).collect();
+        let mut wire = Vec::new();
+        write_message(&mut wire, 6, 9, 1, 0, &payload, DEFAULT_CHUNK);
+        let mut reader = ChunkReader::with_limit(12 * 1024 * 1024);
+        let started = std::time::Instant::now();
+        let mut messages = Vec::new();
+        for piece in wire.chunks(64 * 1024) {
+            messages.extend(reader.push(piece).unwrap());
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].payload, payload);
+        assert_eq!(reader.held, 0);
+        assert!(reader.buffer.is_empty());
+    }
+
+    /// The first chunk of a message of `length` bytes on chunk stream `csid` (64 to 319).
+    fn first_chunk(csid: u32, length: u32, body: usize) -> Vec<u8> {
+        let mut chunk = vec![0, u8::try_from(csid - 64).unwrap(), 0, 0, 0];
+        chunk.extend_from_slice(&length.to_be_bytes()[1..]);
+        chunk.push(9);
+        chunk.extend_from_slice(&1_u32.to_le_bytes());
+        chunk.extend(std::iter::repeat_n(0, body));
+        chunk
+    }
+
+    #[test]
+    fn unfinished_messages_and_chunk_streams_are_limited() {
+        // Many chunk streams, each with the start of a message that never ends.
+        let mut reader = ChunkReader::with_limit(1024 * 1024);
+        let wire: Vec<u8> = (64..64 + u32::try_from(MAX_STREAMS).unwrap() + 1)
+            .flat_map(|csid| first_chunk(csid, 1000, DEFAULT_CHUNK))
+            .collect();
+        let error = reader.push(&wire).unwrap_err();
+        assert!(error.to_string().contains("chunk streams"), "{error}");
+
+        // Unfinished messages together may hold twice the largest message.
+        let mut reader = ChunkReader::with_limit(1024);
+        reader.chunk = 600;
+        let wire: Vec<u8> = (64..70)
+            .flat_map(|csid| first_chunk(csid, 1000, 600))
+            .collect();
+        let error = reader.push(&wire).unwrap_err();
+        assert!(error.to_string().contains("unfinished"), "{error}");
     }
 }

@@ -22,6 +22,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 const MSG_COMMAND_AMF3: u8 = 17;
 /// A keyframe of 8K at 100 Mbit/s stays below this.
 const MAX_MESSAGE: usize = 12 * 1024 * 1024;
+/// Until the key is accepted only commands come, and they are small: someone without the key can
+/// make the server hold little.
+const MAX_COMMAND: usize = 64 * 1024;
 /// How long the broadcaster may stay silent once streaming before the connection counts as lost.
 const SILENCE: std::time::Duration = std::time::Duration::from_secs(20);
 /// User control event: the stream begins.
@@ -72,7 +75,7 @@ where
     step(handshake(&mut io), Stage::Connect).await??;
     let mut session = Ingest {
         io,
-        reader: ChunkReader::with_limit(MAX_MESSAGE),
+        reader: ChunkReader::with_limit(MAX_COMMAND),
         pending: VecDeque::new(),
         received: 0,
         acknowledged: 0,
@@ -225,6 +228,7 @@ where
                     OUT_CHUNK,
                 );
                 session.send(&out).await?;
+                session.reader.set_limit(MAX_MESSAGE);
                 return Ok(session);
             }
             // `releaseStream`, `FCPublish` and the like need no answer to go on; one keeps
@@ -495,5 +499,35 @@ mod tests {
                 assert!(accepted, "seed {seed}: the right key was refused");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn before_the_key_a_large_message_is_refused_at_once() {
+        let (server, mut client) = duplex(1 << 20);
+        let mut first = handshake_bytes();
+        // A message header that announces 1 MiB on the command stream.
+        let mut big = Vec::new();
+        super::write_message(
+            &mut big,
+            3,
+            MSG_COMMAND_AMF0,
+            0,
+            0,
+            &vec![0; 1024 * 1024],
+            128,
+        );
+        first.extend_from_slice(&big[..12 + 128]);
+        tokio::spawn(async move {
+            let _ = client.write_all(&first).await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let refused =
+            tokio::time::timeout(std::time::Duration::from_secs(2), accept(server, |_| true))
+                .await
+                .expect("the server waited for the rest of the message");
+        let Err(error) = refused else {
+            panic!("a stranger's large message got through");
+        };
+        assert!(error.to_string().contains("oversized"), "{error}");
     }
 }
