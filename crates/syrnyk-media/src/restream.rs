@@ -752,10 +752,7 @@ fn without_key(words: &str, key: &str) -> String {
 
 /// The last lines FFmpeg wrote, which usually say what went wrong.
 pub(crate) fn log_tail(path: &Path) -> String {
-    let mut text = String::new();
-    if let Ok(mut file) = std::fs::File::open(path) {
-        let _ = file.read_to_string(&mut text);
-    }
+    let text = read_log(path);
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -766,6 +763,32 @@ pub(crate) fn log_tail(path: &Path) -> String {
     } else {
         tail.chars().take(400).collect()
     }
+}
+
+/// The most of an FFmpeg log that is read: its start, where FFmpeg says what it could not open,
+/// and its end, where it says why it stopped. A log that grew through a long broadcast is not
+/// read whole into memory.
+const LOG_READ_BYTES: u64 = 64 * 1024;
+
+/// An FFmpeg log, or its start and end when it is longer than [`LOG_READ_BYTES`].
+pub(crate) fn read_log(path: &Path) -> String {
+    use std::io::{Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let size = file.metadata().map_or(0, |meta| meta.len());
+    let mut bytes = Vec::new();
+    if size <= LOG_READ_BYTES {
+        let _ = file.read_to_end(&mut bytes);
+    } else {
+        let half = LOG_READ_BYTES / 2;
+        let _ = (&mut file).take(half).read_to_end(&mut bytes);
+        bytes.push(b'\n');
+        if file.seek(SeekFrom::Start(size - half)).is_ok() {
+            let _ = file.take(half).read_to_end(&mut bytes);
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The problem behind a publishing error, and the words to show with it.
@@ -798,6 +821,26 @@ pub fn explain(error: &RtmpError) -> (Problem, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_log_is_read_by_its_start_and_end() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ffmpeg.log");
+        let mut text = String::from("Unknown encoder 'h264_nvenc'\n");
+        while text.len() < 1024 * 1024 {
+            text.push_str("Non-monotonic DTS in output stream\n");
+        }
+        text.push_str("Conversion failed!\n");
+        std::fs::write(&path, &text).unwrap();
+        let read = read_log(&path);
+        assert!(read.len() <= LOG_READ_BYTES as usize + 1);
+        assert!(read.starts_with("Unknown encoder"));
+        assert!(log_tail(&path).ends_with("Conversion failed!"));
+        std::fs::write(&path, "short\n").unwrap();
+        assert_eq!(read_log(&path), "short\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use crate::h264::{AccessUnits, is_keyframe};
     use crate::timeline::{START, epoch};
     use std::time::Duration;

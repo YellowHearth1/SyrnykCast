@@ -855,7 +855,7 @@ impl Feeder {
             self.gpu = false;
         }
         self.retry_after = Some(Instant::now() + RETRY_AFTER);
-        let log = std::fs::read_to_string(self.dir.join(LOG)).unwrap_or_default();
+        let log = crate::restream::read_log(&self.dir.join(LOG));
         let cause = failure_cause(&log).or_else(|| failure_cause(&problem));
         self.state
             .send_replace(TranscodeState::Failed { problem, cause });
@@ -876,7 +876,7 @@ impl Feeder {
 
     /// The last lines FFmpeg wrote, which usually say what went wrong.
     fn log_tail(&self) -> String {
-        let text = std::fs::read_to_string(self.dir.join(LOG)).unwrap_or_default();
+        let text = crate::restream::read_log(&self.dir.join(LOG));
         let lines: Vec<&str> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
