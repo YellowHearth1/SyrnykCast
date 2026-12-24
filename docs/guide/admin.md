@@ -190,7 +190,8 @@ waiting.
   «Зберегти й перевірити» (save and check): the server reads their open feeds at once, without keys, shows what
   viewers will see, and then looks every half hour. The server keeps the video's picture itself. A post behind a content
   warning shows only the warning. If YouTube does not name the channel behind an `@` address, paste one like
-  `youtube.com/channel/UC…`.
+  `youtube.com/channel/UC…`. A Spotify playlist, album, artist or podcast link goes here too: viewers get a «Turn on the
+  Spotify player» button, and Spotify's player loads only after the press, as Spotify then sees the visit.
 - **Minute of silence:** at 9:00 Kyiv time during a stream the bot reminds the chat about the nationwide minute of
   silence. By default it is on only on sites with Ukrainian as the main language. Your choice with the box is kept and
   does not change, even if you change the site's language.

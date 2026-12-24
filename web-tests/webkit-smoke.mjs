@@ -441,7 +441,7 @@ async function latestCard(session) {
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
   const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-  put.run('latest', JSON.stringify({ enabled: true, video: 'https://tube.example.ua/c/olena', post: '@olena@social.example.ua' }));
+  put.run('latest', JSON.stringify({ enabled: true, video: 'https://tube.example.ua/c/olena', post: '@olena@social.example.ua', spotify: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M' }));
   put.run('latest_found', JSON.stringify({
     video: { title: 'Будуємо ферму до весни', url: 'https://tube.example.ua/w/abc123', published_ms: 1797789600000, picture: '', platform: 'peertube' },
     post: { text: 'Сьогодні етер о 20:00, гратимемо до півночі', url: 'https://social.example.ua/@olena/2', published_ms: 1797789600000, platform: 'fediverse' },
@@ -453,6 +453,8 @@ async function latestCard(session) {
     return card && card.getClientRects().length ? { text: card.textContent, links: [...card.querySelectorAll('a')].map((link) => link.href) } : null;`));
   check(/Будуємо ферму до весни/.test(seen.text) && /о 20:00/.test(seen.text) && /PeerTube/.test(seen.text) && /Fediverse/.test(seen.text), `the latest card: ${seen.text}`);
   check(seen.links.includes('https://tube.example.ua/w/abc123') && seen.links.includes('https://social.example.ua/@olena/2'), `the latest card's links: ${seen.links}`);
+  // Spotify's player waits for a press: no frame, and nothing from Spotify, until then.
+  check(await js('return !document.querySelector(".latest-card iframe") && [...document.querySelectorAll(".latest-card button")].some((button) => /Spotify/.test(button.textContent));'), 'the Spotify button before a press');
   await js('document.querySelector(".latest-card").scrollIntoView();');
   writeFileSync(join(results, 'webkit-latest.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   if (errors.length) throw new Error(`latest card: ${errors.join('; ')}`);

@@ -15554,12 +15554,38 @@ async fn the_newest_video_and_post_show_only_when_the_streamer_turns_them_on() {
             .await;
         assert_eq!(status, 400, "{video} {post}: {refused}");
     }
-    // Saved off, nothing is read and nothing shows.
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/latest",
+            json!({"enabled": false, "spotify": "https://evil.example/playlist/37i9dQZF1DXcBWIGoYBM5M"}),
+        )
+        .await;
+    assert_eq!(status, 400, "{refused}");
+    // Saved off, nothing is read and nothing shows; Spotify's address is kept in one form.
+    let mut off = off;
+    off["spotify"] = json!("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M");
     let (status, saved) = owner.put("/api/v1/admin/latest", off).await;
     assert_eq!(status, 200, "{saved}");
+    let kept = owner.get("/api/v1/admin/latest").await.1;
+    assert_eq!(kept["settings"]["video"], "https://tube.example.ua/c/olena");
     assert_eq!(
-        owner.get("/api/v1/admin/latest").await.1["settings"]["video"],
-        "https://tube.example.ua/c/olena"
+        kept["settings"]["spotify"],
+        "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+    );
+    let policy = |response: &reqwest::Response| {
+        response
+            .headers()
+            .get("content-security-policy")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // A page may frame Spotify only while the card shows it.
+    let page = visitor.raw(reqwest::Method::GET, "/", None).await;
+    assert!(
+        !policy(&page).contains("open.spotify.com"),
+        "{}",
+        policy(&page)
     );
     assert_eq!(visitor.get("/api/v1/latest").await.1, Value::Null);
 
@@ -15573,13 +15599,27 @@ async fn the_newest_video_and_post_show_only_when_the_streamer_turns_them_on() {
     h.app
         .save_setting(
             "latest",
-            &json!({"enabled": true, "video": "https://tube.example.ua/c/olena", "post": "@olena@social.example.ua"}),
+            &json!({"enabled": true, "video": "https://tube.example.ua/c/olena", "post": "@olena@social.example.ua",
+                "spotify": "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"}),
         )
         .await
         .unwrap();
     let shown = visitor.get("/api/v1/latest").await.1;
     assert_eq!(shown["video"]["title"], "Ферма");
     assert_eq!(shown["post"]["platform"], "fediverse");
+    assert_eq!(
+        shown["spotify"],
+        json!({"kind": "playlist", "id": "37i9dQZF1DXcBWIGoYBM5M"})
+    );
+    let page = visitor.raw(reqwest::Method::GET, "/", None).await;
+    assert!(
+        policy(&page)
+            .split("frame-src")
+            .nth(1)
+            .is_some_and(|frames| frames.contains("https://open.spotify.com")),
+        "{}",
+        policy(&page)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

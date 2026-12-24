@@ -343,14 +343,22 @@ async fn offline_export(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiR
         .into_response())
 }
 
-/// The viewer's page may show the game's page from the catalog's site, and only that site in a
-/// frame. The frame is created when someone opens it, and it is sandboxed by the page's script.
+/// The viewer's page may show the game's page from the catalog's site and Spotify's player when
+/// the streamer set one (В-117), and only those in a frame. Each frame is created when someone
+/// opens it, and it is sandboxed by the page's script.
 async fn viewer_page(state: State<Arc<App>>, headers: HeaderMap) -> Response {
     let origin = super::local::request_origin(&state);
-    let catalog = crate::games::catalog_origin(&state);
+    let mut frames: Vec<String> = crate::games::catalog_origin(&state).into_iter().collect();
+    if crate::latest::spotify_shown(&state).await.unwrap_or(false) {
+        frames.push("https://open.spotify.com".into());
+    }
     let mut response = render_page(&state, "index.html", proxy_footer_note(&state, &headers));
-    if let Some(catalog) = catalog {
-        let policy = format!("{}; frame-src {catalog}", super::policy_for(&origin));
+    if !frames.is_empty() {
+        let policy = format!(
+            "{}; frame-src {}",
+            super::policy_for(&origin),
+            frames.join(" ")
+        );
         if let Ok(value) = HeaderValue::from_str(&policy) {
             response
                 .headers_mut()

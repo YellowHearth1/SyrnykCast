@@ -38,6 +38,18 @@ pub struct LatestSettings {
     pub video: String,
     /// A Bluesky or Fediverse profile, as pasted; empty for none.
     pub post: String,
+    /// A Spotify playlist, album, artist or podcast, as pasted; empty for none.
+    pub spotify: String,
+}
+
+/// What Spotify's player shows: its kind and id, as in `open.spotify.com/<kind>/<id>`. Viewers'
+/// pages load Spotify's own player only when someone presses its button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spotify {
+    /// `playlist`, `album`, `artist`, `show` or `episode`.
+    pub kind: String,
+    /// Spotify's 22-letter id.
+    pub id: String,
 }
 
 /// The newest video.
@@ -76,6 +88,8 @@ pub struct Found {
     pub video: Option<Video>,
     /// The newest post, when a profile is set and has one.
     pub post: Option<Post>,
+    /// Spotify's player, when the streamer set one; it needs no reading.
+    pub spotify: Option<Spotify>,
 }
 
 /// Why an address was refused or could not be read; the text is for the streamer.
@@ -91,6 +105,11 @@ pub enum LatestError {
         "Адреса допису має бути профілем Bluesky (bsky.app/profile/назва чи назва.bsky.social) або Fediverse (https://сервер/@назва чи @назва@сервер)."
     )]
     BadPost,
+    /// Not a Spotify address this card can show.
+    #[error(
+        "Адреса Spotify має вести на плейлист, альбом, виконавця чи подкаст: open.spotify.com/playlist/…"
+    )]
+    BadSpotify,
     /// A YouTube page that did not name its channel.
     #[error(
         "YouTube не показав ідентифікатор цього каналу. Вставте адресу виду youtube.com/channel/UC…: її дає «Поділитися каналом» → «Копіювати ідентифікатор каналу»."
@@ -295,6 +314,45 @@ pub fn post_source(text: &str) -> Result<PostSource, LatestError> {
             Ok(PostSource::Fediverse { server, name })
         }
         _ => Err(LatestError::BadPost),
+    }
+}
+
+/// Reads a pasted Spotify address: `https://open.spotify.com/playlist/<id>?si=…`, with or without
+/// a language part such as `/intl-uk/`, or `spotify:playlist:<id>`.
+///
+/// # Errors
+/// Fails on anything else.
+pub fn spotify_source(text: &str) -> Result<Spotify, LatestError> {
+    const KINDS: [&str; 5] = ["playlist", "album", "artist", "show", "episode"];
+    let text = text.trim();
+    let parts: Vec<String> = if let Some(rest) = text.strip_prefix("spotify:") {
+        rest.split(':').map(str::to_owned).collect()
+    } else {
+        let url = https(text).ok_or(LatestError::BadSpotify)?;
+        if url.host_str() != Some("open.spotify.com") {
+            return Err(LatestError::BadSpotify);
+        }
+        url.path_segments()
+            .map(|segments| {
+                segments
+                    .filter(|part| !part.is_empty() && !part.starts_with("intl-"))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    match parts.as_slice() {
+        [kind, id]
+            if KINDS.contains(&kind.as_str())
+                && id.len() == 22
+                && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
+        {
+            Ok(Spotify {
+                kind: kind.clone(),
+                id: id.clone(),
+            })
+        }
+        _ => Err(LatestError::BadSpotify),
     }
 }
 
@@ -647,11 +705,22 @@ pub async fn settings(app: &App) -> Result<LatestSettings, AppError> {
 /// # Errors
 /// Fails when the database fails.
 pub async fn shown(app: &App) -> Result<Option<Found>, AppError> {
-    if !settings(app).await?.enabled {
+    let settings = settings(app).await?;
+    if !settings.enabled {
         return Ok(None);
     }
-    let found: Found = app.load_setting(FOUND_KEY).await?.unwrap_or_default();
-    Ok((found.video.is_some() || found.post.is_some()).then_some(found))
+    let mut found: Found = app.load_setting(FOUND_KEY).await?.unwrap_or_default();
+    found.spotify = spotify_source(&settings.spotify).ok();
+    Ok((found.video.is_some() || found.post.is_some() || found.spotify.is_some()).then_some(found))
+}
+
+/// Whether viewers' pages may load Spotify's player: the card is on and has one.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn spotify_shown(app: &App) -> Result<bool, AppError> {
+    let settings = settings(app).await?;
+    Ok(settings.enabled && spotify_source(&settings.spotify).is_ok())
 }
 
 /// Reads both feeds, keeps what was found and returns it. A feed that fails keeps what it showed
@@ -681,11 +750,18 @@ pub async fn refresh(app: &App, settings: &LatestSettings) -> Result<Found, Late
             Err(_) => before.post.clone(),
         }
     };
-    let found = Found { video, post };
+    let found = Found {
+        video,
+        post,
+        spotify: None,
+    };
     if found != before {
         app.save_setting(FOUND_KEY, &found).await?;
     }
-    Ok(found)
+    Ok(Found {
+        spotify: spotify_source(&settings.spotify).ok(),
+        ..found
+    })
 }
 
 /// Checks the addresses, reads the feeds once and saves the settings.
@@ -699,6 +775,12 @@ pub async fn save(
 ) -> Result<Found, LatestError> {
     settings.video = settings.video.trim().to_owned();
     settings.post = settings.post.trim().to_owned();
+    settings.spotify = settings.spotify.trim().to_owned();
+    if !settings.spotify.is_empty() {
+        let spotify = spotify_source(&settings.spotify)?;
+        // Kept in one form, so the page and the frame rule agree.
+        settings.spotify = format!("https://open.spotify.com/{}/{}", spotify.kind, spotify.id);
+    }
     if !settings.video.is_empty() {
         video_source(&settings.video)?;
     }
@@ -810,6 +892,31 @@ mod tests {
             "https://bsky.app/feed",
         ] {
             assert!(post_source(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn spotify_addresses_are_read_or_refused() {
+        let id = "37i9dQZF1DXcBWIGoYBM5M";
+        let playlist = Spotify {
+            kind: "playlist".into(),
+            id: id.into(),
+        };
+        for good in [
+            format!("https://open.spotify.com/playlist/{id}?si=abc"),
+            format!("open.spotify.com/intl-uk/playlist/{id}"),
+            format!("spotify:playlist:{id}"),
+        ] {
+            assert_eq!(spotify_source(&good).unwrap(), playlist, "{good}");
+        }
+        for bad in [
+            String::new(),
+            format!("https://evil.example/playlist/{id}"),
+            format!("https://open.spotify.com/track/{id}"),
+            "https://open.spotify.com/playlist/short".into(),
+            format!("https://open.spotify.com/playlist/{id}/extra"),
+        ] {
+            assert!(spotify_source(&bad).is_err(), "{bad}");
         }
     }
 

@@ -483,6 +483,24 @@ function renderAbout(target) {
   addSiteQr(target);
 }
 
+/**
+ * Spotify's own player for the streamer's playlist (В-117). It loads only when the viewer presses
+ * the button, as Spotify then sees the visit; the page's frame rule allows Spotify and nothing more.
+ */
+function spotifyPlayer({ kind, id }) {
+  const section = el('section', { class: 'latest-item' }, el('h3', { text: t('latestSpotify') }));
+  const note = el('p', { class: 'note', text: t('latestSpotifyNote') });
+  const start = el('button', { type: 'button', text: t('latestSpotifyStart'), onclick: () => {
+    const frame = el('iframe', { class: 'latest-spotify', src: `https://open.spotify.com/embed/${kind}/${id}`, title: t('latestSpotify'),
+      allow: 'encrypted-media; clipboard-write', loading: 'lazy', referrerPolicy: 'no-referrer' });
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
+    start.replaceWith(frame);
+    note.remove();
+  } });
+  section.append(start, note);
+  return section;
+}
+
 const PLATFORMS = { youtube: 'YouTube', peertube: 'PeerTube', bluesky: 'Bluesky', fediverse: 'Fediverse' };
 
 /**
@@ -491,7 +509,7 @@ const PLATFORMS = { youtube: 'YouTube', peertube: 'PeerTube', bluesky: 'Bluesky'
  */
 async function addLatest(target) {
   const found = await api('/api/v1/latest').catch(() => null);
-  if (!found?.video && !found?.post) return;
+  if (!found?.video && !found?.post && !found?.spotify) return;
   const date = new Intl.DateTimeFormat(language, { dateStyle: 'medium' });
   const meta = (item) => el('p', { class: 'note latest-meta', text: `${PLATFORMS[item.platform] || ''} · ${date.format(item.published_ms)}` });
   const link = (href, ...children) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', class: 'latest-link' }, ...children);
@@ -505,7 +523,8 @@ async function addLatest(target) {
     el('blockquote', { class: 'latest-text', text: found.post.text }),
     el('p', { class: 'latest-title' }, link(found.post.url, document.createTextNode(t('latestOpenPost')))),
     meta(found.post)) : null;
-  const card = el('article', { class: 'panel latest-card' }, video, post);
+  const spotify = found.spotify ? spotifyPlayer(found.spotify) : null;
+  const card = el('article', { class: 'panel latest-card' }, video, post, spotify);
   let panels = target.querySelector('.panels');
   if (!panels) { panels = el('div', { class: 'panels' }); target.append(panels); }
   panels.append(card);
