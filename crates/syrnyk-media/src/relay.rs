@@ -1067,6 +1067,7 @@ impl Relay {
         quality: QualityChoice,
         from: Option<IpAddr>,
     ) -> Result<StartedSession, RelayError> {
+        let from = from.map(address_group);
         if role == Role::Viewer {
             let viewers = self
                 .sessions
@@ -1657,6 +1658,19 @@ pub fn home_network(ip: IpAddr) -> bool {
     }
 }
 
+/// The group an address counts in for per-address limits: an IPv4 address itself, and for IPv6
+/// its /64 network, because one home or one rented server gets a whole /64 and can take a new
+/// address from it for every request.
+#[must_use]
+pub fn address_group(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => IpAddr::V4(ip),
+        IpAddr::V6(ip) => IpAddr::V6(std::net::Ipv6Addr::from(
+            u128::from(ip) & !u128::from(u64::MAX),
+        )),
+    }
+}
+
 /// A datagram from a private network was addressed to the local candidate.
 fn local_destination(local: Option<SocketAddr>, source: SocketAddr) -> Option<SocketAddr> {
     local.filter(|_| home_network(source.ip()))
@@ -1749,6 +1763,16 @@ mod tests {
             .unwrap();
         relay.sessions.remove(first);
         start(&mut relay, stranger).unwrap();
+        // A whole IPv6 /64 counts as one address.
+        let network = |last: u16| IpAddr::from([0x2001, 0xdb8, 1, 2, 0, 0, 0, last]);
+        for last in 0..u16::try_from(VIEWERS_PER_ADDRESS).unwrap() {
+            start(&mut relay, network(last)).unwrap();
+        }
+        assert!(matches!(
+            start(&mut relay, network(999)),
+            Err(RelayError::TooManyFromOneAddress)
+        ));
+        start(&mut relay, IpAddr::from([0x2001, 0xdb8, 1, 3, 0, 0, 0, 1])).unwrap();
         assert!(home_network("::ffff:10.0.0.1".parse().unwrap()));
         assert!(!home_network("2001:db8::1".parse().unwrap()));
     }

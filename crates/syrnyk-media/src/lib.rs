@@ -20,5 +20,5 @@ pub mod transcode;
 
 pub use relay::{
     MediaRelay, QualityChoice, RelayConfig, RelayError, RelayStatus, VIEWERS_PER_ADDRESS,
-    home_network,
+    address_group, home_network,
 };

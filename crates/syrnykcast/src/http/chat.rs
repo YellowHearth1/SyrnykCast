@@ -167,6 +167,7 @@ pub type OpenSockets = (usize, HashMap<IpAddr, u32>);
 /// Counts one more connection from `address`, unless that address or the server has as many as
 /// it may.
 fn take_place(open: &mut OpenSockets, address: IpAddr) -> bool {
+    let address = syrnyk_media::address_group(address);
     let (total, each) = open;
     let count = each.entry(address).or_default();
     // Behind a local reverse proxy that the configuration does not name, every viewer comes from
@@ -185,6 +186,7 @@ fn take_place(open: &mut OpenSockets, address: IpAddr) -> bool {
 
 /// Forgets one connection from `address`.
 fn free_place(open: &mut OpenSockets, address: IpAddr) {
+    let address = syrnyk_media::address_group(address);
     let (total, each) = open;
     if let Some(count) = each.get_mut(&address) {
         *count -= 1;
@@ -825,6 +827,23 @@ mod tests {
         }
         super::free_place(&mut open, stranger);
         assert!(super::take_place(&mut open, stranger));
+        // One IPv6 /64 is one address.
+        for last in 0..super::SOCKETS_PER_ADDRESS {
+            assert!(super::take_place(
+                &mut open,
+                format!("2001:db8:1:2::{last:x}").parse().unwrap()
+            ));
+        }
+        assert!(!super::take_place(
+            &mut open,
+            "2001:db8:1:2:ffff::1".parse().unwrap()
+        ));
+        for last in 0..super::SOCKETS_PER_ADDRESS {
+            super::free_place(
+                &mut open,
+                format!("2001:db8:1:2::{last:x}").parse().unwrap(),
+            );
+        }
         let total = 2 * super::SOCKETS_PER_ADDRESS as usize + 6;
         assert_eq!(open.0, total);
         // Everything closed leaves nothing behind.

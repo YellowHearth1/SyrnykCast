@@ -159,7 +159,9 @@ impl TcpDoor {
                     let from_same = self
                         .links
                         .iter()
-                        .filter(|link| link.peer.ip() == peer.ip())
+                        .filter(|link| {
+                            crate::address_group(link.peer.ip()) == crate::address_group(peer.ip())
+                        })
                         .count();
                     if self.links.len() >= MAX_LINKS
                         || from_same >= MAX_LINKS_PER_ADDRESS
