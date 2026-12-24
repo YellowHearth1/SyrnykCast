@@ -995,6 +995,15 @@ ul.support-list { padding-left: 0; list-style: none; }
 .own-site-sections .own-site-link { padding: 4px 10px; border-radius: 999px; background: var(--raised); border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: .93rem; }
 .own-site-sections .own-site-link:hover { border-color: var(--accent); }
 
+/* The streamer's newest video and post (В-117). */
+.latest-card { display: grid; gap: 14px; }
+.latest-item h3 { margin: 0 0 8px; }
+.latest-picture { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius); margin-bottom: 8px; background: var(--raised); }
+.latest-title { margin: 0; font-weight: 600; }
+.latest-title a { color: var(--text); }
+.latest-text { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
+.latest-meta { margin: 2px 0 0; }
+
 /* ---- Subscribers' own packs ------------------------------------- */
 .pack-card { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .pack-card h3 { margin: 0; font-size: 1rem; }

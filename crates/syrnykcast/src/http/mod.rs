@@ -37,6 +37,7 @@ mod chat_link;
 mod design_suggestions;
 mod emoji_favourites;
 mod fluxer_community;
+mod latest;
 mod my_data;
 pub(crate) mod pages;
 mod privatbank;
@@ -624,6 +625,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(privatbank::routes())
         .merge(tomatoes::routes())
         .merge(tts::routes())
+        .merge(latest::routes())
         .merge(rtmp_ingest::routes())
         .merge(about_order::routes())
         .merge(saved_media::routes())

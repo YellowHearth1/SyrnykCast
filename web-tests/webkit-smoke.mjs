@@ -430,6 +430,35 @@ async function chatReadAloud(session) {
 }
 
 /**
+ * «Останнє відео й допис» (В-117): the owner's card in «Сайт», then the card under the stream with
+ * what the feeds gave. This machine reaches no outside site, so the found items are written
+ * straight into the site's database, as the half-hourly reading would.
+ */
+async function latestCard(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  let errors = await visit(session, '/admin#site', '.card', 'admin-latest');
+  await until('the latest card in «Сайт»', async () => js('return [...document.querySelectorAll(".card h2")].some((node) => node.textContent === "Останнє відео й допис") && !!document.querySelector("input[placeholder^=\'https://www.youtube.com\']");'));
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  put.run('latest', JSON.stringify({ enabled: true, video: 'https://tube.example.ua/c/olena', post: '@olena@social.example.ua' }));
+  put.run('latest_found', JSON.stringify({
+    video: { title: 'Будуємо ферму до весни', url: 'https://tube.example.ua/w/abc123', published_ms: 1797789600000, picture: '', platform: 'peertube' },
+    post: { text: 'Сьогодні етер о 20:00, гратимемо до півночі', url: 'https://social.example.ua/@olena/2', published_ms: 1797789600000, platform: 'fediverse' },
+  }));
+  db.close();
+  errors = errors.concat(await visit(session, '/', '.channel-row', 'viewer-latest'));
+  await js('document.getElementById("tab-about")?.click();');
+  const seen = await until('the latest card under the stream', async () => js(`const card = document.querySelector('.latest-card');
+    return card && card.getClientRects().length ? { text: card.textContent, links: [...card.querySelectorAll('a')].map((link) => link.href) } : null;`));
+  check(/Будуємо ферму до весни/.test(seen.text) && /о 20:00/.test(seen.text) && /PeerTube/.test(seen.text) && /Fediverse/.test(seen.text), `the latest card: ${seen.text}`);
+  check(seen.links.includes('https://tube.example.ua/w/abc123') && seen.links.includes('https://social.example.ua/@olena/2'), `the latest card's links: ${seen.links}`);
+  await js('document.querySelector(".latest-card").scrollIntoView();');
+  writeFileSync(join(results, 'webkit-latest.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  if (errors.length) throw new Error(`latest card: ${errors.join('; ')}`);
+}
+
+/**
  * Economy mode (В-486): ticked in «Вигляд», it hides avatars and link pictures, stops motion and
  * keeps the automatic quality at the lightest; unticked, the page is as before.
  */
@@ -797,6 +826,7 @@ async function main() {
     await stickerBan(session);
     await chatReadAloud(session);
     await economyMode(session);
+    await latestCard(session);
     await cardOrder(session);
     await liveStream(session);
     await rtmpDoor(session);

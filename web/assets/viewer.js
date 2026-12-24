@@ -448,7 +448,7 @@ const renderedAbout = new WeakSet();
  * «channel». «Підтримайте оборону України» keeps its own first-or-last choice.
  */
 const CARD_CLASSES = [['cinema-card', 'cinema'], ['fund-goal-card', 'fund_goal'], ['channel-goals-card', 'channel_goals'],
-  ['subscribers-card', 'subscribers'], ['site-qr-card', 'site_qr'], ['own-site', 'own_site'], ['about-ratings', 'ratings'], ['support-board', 'support_board']];
+  ['subscribers-card', 'subscribers'], ['site-qr-card', 'site_qr'], ['own-site', 'own_site'], ['latest-card', 'latest'], ['about-ratings', 'ratings'], ['support-board', 'support_board']];
 let cardOrder = null;
 function cardPlace(card, order) {
   if (card.classList.contains('support-ukraine')) return card.classList.contains('at-end') ? 1000 : -1;
@@ -479,7 +479,36 @@ function renderAbout(target) {
   addCinemaCard(target);
   addSupportUkraine(target);
   addOwnSite(target);
+  addLatest(target);
   addSiteQr(target);
+}
+
+const PLATFORMS = { youtube: 'YouTube', peertube: 'PeerTube', bluesky: 'Bluesky', fediverse: 'Fediverse' };
+
+/**
+ * The streamer's newest video and post (В-117), read by the server from public feeds. The video's
+ * picture comes from this site; links open the other site only when pressed.
+ */
+async function addLatest(target) {
+  const found = await api('/api/v1/latest').catch(() => null);
+  if (!found?.video && !found?.post) return;
+  const date = new Intl.DateTimeFormat(language, { dateStyle: 'medium' });
+  const meta = (item) => el('p', { class: 'note latest-meta', text: `${PLATFORMS[item.platform] || ''} · ${date.format(item.published_ms)}` });
+  const link = (href, ...children) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', class: 'latest-link' }, ...children);
+  const video = found.video ? el('section', { class: 'latest-item' },
+    el('h3', { text: t('latestVideo') }),
+    found.video.picture ? link(found.video.url, el('img', { class: 'latest-picture', src: `/avatars/${found.video.picture}`, alt: '', loading: 'lazy' })) : null,
+    el('p', { class: 'latest-title' }, link(found.video.url, document.createTextNode(found.video.title))),
+    meta(found.video)) : null;
+  const post = found.post ? el('section', { class: 'latest-item' },
+    el('h3', { text: t('latestPost') }),
+    el('blockquote', { class: 'latest-text', text: found.post.text }),
+    el('p', { class: 'latest-title' }, link(found.post.url, document.createTextNode(t('latestOpenPost')))),
+    meta(found.post)) : null;
+  const card = el('article', { class: 'panel latest-card' }, video, post);
+  let panels = target.querySelector('.panels');
+  if (!panels) { panels = el('div', { class: 'panels' }); target.append(panels); }
+  panels.append(card);
 }
 
 /**

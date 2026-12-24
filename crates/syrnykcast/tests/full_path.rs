@@ -15523,6 +15523,66 @@ fn process_use() -> (f64, u64) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_newest_video_and_post_show_only_when_the_streamer_turns_them_on() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let visitor = Browser::new(&h.base);
+    assert_eq!(visitor.get("/api/v1/latest").await.1, Value::Null);
+    assert!(
+        owner.get("/api/v1/about-order").await.1["order"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("latest"))
+    );
+
+    // Only the owner chooses, and only channels and profiles the card can read.
+    let off = json!({"enabled": false, "video": "https://tube.example.ua/c/olena", "post": "@olena@social.example.ua"});
+    assert_eq!(
+        visitor.put("/api/v1/admin/latest", off.clone()).await.0,
+        401
+    );
+    for (video, post) in [
+        ("https://www.youtube.com/watch?v=abc", ""),
+        ("", "https://social.example.ua/@olena/123"),
+        ("http://tube.example.ua/c/olena", ""),
+    ] {
+        let (status, refused) = owner
+            .put(
+                "/api/v1/admin/latest",
+                json!({"enabled": false, "video": video, "post": post}),
+            )
+            .await;
+        assert_eq!(status, 400, "{video} {post}: {refused}");
+    }
+    // Saved off, nothing is read and nothing shows.
+    let (status, saved) = owner.put("/api/v1/admin/latest", off).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(
+        owner.get("/api/v1/admin/latest").await.1["settings"]["video"],
+        "https://tube.example.ua/c/olena"
+    );
+    assert_eq!(visitor.get("/api/v1/latest").await.1, Value::Null);
+
+    // What the feeds gave shows once the card is on.
+    let found = json!({
+        "video": {"title": "Ферма", "url": "https://tube.example.ua/w/abc", "published_ms": 1_797_789_600_000_i64, "picture": "", "platform": "peertube"},
+        "post": {"text": "Етер о 20:00", "url": "https://social.example.ua/@olena/2", "published_ms": 1_797_789_600_000_i64, "platform": "fediverse"}
+    });
+    h.app.save_setting("latest_found", &found).await.unwrap();
+    assert_eq!(visitor.get("/api/v1/latest").await.1, Value::Null);
+    h.app
+        .save_setting(
+            "latest",
+            &json!({"enabled": true, "video": "https://tube.example.ua/c/olena", "post": "@olena@social.example.ua"}),
+        )
+        .await
+        .unwrap();
+    let shown = visitor.get("/api/v1/latest").await.1;
+    assert_eq!(shown["video"]["title"], "Ферма");
+    assert_eq!(shown["post"]["platform"], "fediverse");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops_it() {
     let h = harness().await;
     let owner = owner(&h).await;

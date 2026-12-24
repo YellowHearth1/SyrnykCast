@@ -244,6 +244,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     tokio::spawn(crate::security::run_reminders(Arc::clone(app)));
     tokio::spawn(crate::games::run_refresh(Arc::clone(app)));
     tokio::spawn(crate::directory::run(Arc::clone(app)));
+    tokio::spawn(crate::latest::run(Arc::clone(app)));
     tokio::spawn(crate::geo::run(Arc::clone(app)));
     tokio::spawn(crate::tunnel::run(Arc::clone(app)));
     tokio::spawn(crate::dyndns::run(

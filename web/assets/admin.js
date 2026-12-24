@@ -21,6 +21,7 @@ import { NAME_HUES, readableColor, setBadgeTints, toneColor } from './name-color
 import { guardRegion } from './region-gate.js';
 import { qrSvg } from './qr-draw.js';
 import { rtmpIngestCard } from './admin-rtmp.js';
+import { latestCard } from './admin-latest.js';
 
 /**
  * A section's code loads when the section is first opened: the panel has dozens of sections, and
@@ -854,7 +855,7 @@ function sitePanel() {
   const relay = { to_twitch: check('Пересилати чат у Twitch', s.relay.to_twitch), to_youtube: check('Пересилати чат у YouTube', s.relay.to_youtube), to_syrnykcast: check('Показувати чат платформ на сайті', s.relay.to_syrnykcast), notices: check('Розповідати іншим платформам про підписки, рейди й підтримку', s.relay.notices) };
   const catalogUrl = input(s.game_catalog_url, { type: 'url', inputMode: 'url', placeholder: 'https://' });
   const catalogName = input(s.game_catalog_name, { maxLength: 60 });
-  return [channelCard(), freeSiteCard(), siteLanguageCard(), supportUkraineCard(), ownSiteCard(),
+  return [channelCard(), freeSiteCard(), siteLanguageCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
     directoryCard(), pushCard(),
     card('Каталог ігор', field('Адреса каталогу', catalogUrl, 'Сторінки ігор і попередження беруться з цього сайту. На ваш сервер каталог не завантажується. Порожнє поле вимикає його.'), field('Назва джерела', catalogName),
       el('button', { type: 'button', text: 'Зберегти каталог', onclick: () => saveSettings((next) => Object.assign(next, { game_catalog_url: catalogUrl.value, game_catalog_name: catalogName.value })) })),
@@ -1050,7 +1051,7 @@ function channelPanel() {
 /** Names of the cards under the stream (В-575), as `about_order::CARDS` lists them. */
 const ABOUT_CARDS = {
   cinema: 'Кінозал', support_board: 'Підтримка каналу', channel: 'Опис каналу, правила й ваші панелі', ratings: 'Рейтинги глядачів',
-  fund_goal: 'Ціль збору', channel_goals: 'Цілі каналу', subscribers: 'Підписники', own_site: 'Ваш сайт', site_qr: 'QR-код сайту',
+  fund_goal: 'Ціль збору', channel_goals: 'Цілі каналу', subscribers: 'Підписники', own_site: 'Ваш сайт', latest: 'Останнє відео й допис', site_qr: 'QR-код сайту',
 };
 
 /** «Порядок карток під етером» (В-575): where the built-in cards stand around the streamer's panels. */

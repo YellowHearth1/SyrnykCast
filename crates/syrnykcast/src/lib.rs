@@ -44,6 +44,7 @@ pub mod geo;
 pub mod http;
 pub mod images;
 pub mod kofi;
+pub mod latest;
 pub mod lifecycle;
 pub mod link_previews;
 pub mod link_safety;

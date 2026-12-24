@@ -2,7 +2,7 @@
 //!
 //! The streamer's own panels move among themselves with «Вище» and «Нижче»; this list places the
 //! site's built-in cards around them: the film in «Кінозал», support, the goals, the subscribers,
-//! the streamer's own site and the site's QR code. The card «Підтримайте оборону України» keeps
+//! the streamer's own site, its newest video and post, and the site's QR code. The card «Підтримайте оборону України» keeps
 //! its own first-or-last choice and is not in the list.
 
 use crate::app::{App, AppError};
@@ -13,7 +13,7 @@ const KEY: &str = "about_order";
 
 /// Every card the list places, in the order a new site shows them. `channel` is the streamer's
 /// description, rules and panels together.
-pub const CARDS: [&str; 9] = [
+pub const CARDS: [&str; 10] = [
     "cinema",
     "support_board",
     "channel",
@@ -22,6 +22,7 @@ pub const CARDS: [&str; 9] = [
     "channel_goals",
     "subscribers",
     "own_site",
+    "latest",
     "site_qr",
 ];
 

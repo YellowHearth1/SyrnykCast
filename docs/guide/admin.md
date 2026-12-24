@@ -185,6 +185,12 @@ waiting.
     the card completely.
   - An empty heading and text mean built-in words in the viewer's language. Viewers see your own words as they are.
   - If you already changed the card before, it stays as you saved it.
+- **Latest video and post:** a card under the stream with the newest video of a YouTube or PeerTube channel and the
+  newest post on Bluesky or the Fediverse (Mastodon and compatible). Paste the channel and profile addresses and press
+  «Зберегти й перевірити» (save and check): the server reads their open feeds at once, without keys, shows what
+  viewers will see, and then looks every half hour. The server keeps the video's picture itself. A post behind a content
+  warning shows only the warning. If YouTube does not name the channel behind an `@` address, paste one like
+  `youtube.com/channel/UC…`.
 - **Minute of silence:** at 9:00 Kyiv time during a stream the bot reminds the chat about the nationwide minute of
   silence. By default it is on only on sites with Ukrainian as the main language. Your choice with the box is kept and
   does not change, even if you change the site's language.
