@@ -155,7 +155,7 @@ The interface ships in Ukrainian and English, and every language is one file. To
 
 ## Security
 
-The server runs without root, and Landlock prevents it from reading your home folder. Stored keys are encrypted. GPU tests and image processing run in a separate process with no TCP network access. See [docs/SECURITY.md](docs/SECURITY.md).
+The server runs without root, and Landlock prevents it from reading your home folder. Stored keys are encrypted. GPU tests and image processing run in a separate process with no TCP network access. One address may keep only a limited number of connections open (a whole IPv6 /64 counts as one), so a single visitor cannot use up the server; your own computer and home network are not limited. See [docs/SECURITY.md](docs/SECURITY.md).
 
 The encryption of the Lystuvalka messaging protocol is built from known open protocols and libraries. Where each
 piece comes from, its version, licence, standard and audits are listed in
