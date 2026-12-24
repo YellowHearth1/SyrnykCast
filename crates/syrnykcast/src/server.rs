@@ -329,7 +329,9 @@ pub async fn serve(
     open_local_door(&app).await;
     open_tunnel_door(&app).await;
     let service = crate::http::router(app).into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, service)
+    // `tap_io` only lends the door the connect-info that axum gives its own listeners.
+    let door = axum::serve::ListenerExt::tap_io(crate::door::Door::new(listener), |_| {});
+    axum::serve(door, service)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())

@@ -1660,9 +1660,13 @@ pub fn home_network(ip: IpAddr) -> bool {
 
 /// The group an address counts in for per-address limits: an IPv4 address itself, and for IPv6
 /// its /64 network, because one home or one rented server gets a whole /64 and can take a new
-/// address from it for every request.
+/// address from it for every request. Home-network addresses stay as they are, so that
+/// [`home_network`] still knows them (`::1` would otherwise become `::`).
 #[must_use]
 pub fn address_group(ip: IpAddr) -> IpAddr {
+    if home_network(ip) {
+        return ip.to_canonical();
+    }
     match ip.to_canonical() {
         IpAddr::V4(ip) => IpAddr::V4(ip),
         IpAddr::V6(ip) => IpAddr::V6(std::net::Ipv6Addr::from(
@@ -1774,6 +1778,12 @@ mod tests {
         ));
         start(&mut relay, IpAddr::from([0x2001, 0xdb8, 1, 3, 0, 0, 0, 1])).unwrap();
         assert!(home_network("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(home_network(address_group("::1".parse().unwrap())));
+        assert!(home_network(address_group("fd00::5".parse().unwrap())));
+        assert_eq!(
+            address_group("2001:db8:1:2:3:4:5:6".parse().unwrap()),
+            "2001:db8:1:2::".parse::<IpAddr>().unwrap()
+        );
         assert!(!home_network("2001:db8::1".parse().unwrap()));
     }
 

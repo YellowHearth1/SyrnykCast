@@ -29,6 +29,7 @@ pub mod design_suggestions;
 pub mod directory;
 pub mod disk;
 pub mod donatello;
+pub mod door;
 pub mod dyndns;
 pub mod emoji_favourites;
 pub mod emoji_import;
