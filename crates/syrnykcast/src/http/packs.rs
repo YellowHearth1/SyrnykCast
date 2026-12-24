@@ -21,13 +21,38 @@ const MINUTE_MS: u64 = 60_000;
 /// Uploads per address per minute, as for the channel's emoji.
 const UPLOADS_PER_MINUTE: usize = 30;
 
-pub(super) fn routes() -> Router<Arc<App>> {
+/// Uploads are refused before their body is read: a stranger, or a person past the upload limit,
+/// cannot make the server hold many large bodies in memory only to turn them away.
+async fn require_uploader(
+    State(app): State<Arc<App>>,
+    peer: Peer,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if request.method() == axum::http::Method::POST {
+        let ip = client_ip(&app, request.headers(), peer.0);
+        if let Err(error) = limit(&app, "pack_upload", ip, UPLOADS_PER_MINUTE, MINUTE_MS) {
+            return error.into_response();
+        }
+    }
+    if let Err(error) = require_viewer(&app, request.headers()).await {
+        return error.into_response();
+    }
+    next.run(request).await
+}
+
+pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
     let uploads = Router::new()
         .route(
             "/api/v1/me/packs/{id}/items/{name}",
             post(upload).delete(remove_item).put(mark_item),
         )
-        .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES));
+        .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(app),
+            require_uploader,
+        ));
     Router::new()
         .merge(uploads)
         .route("/api/v1/me/packs", get(mine).post(create))
@@ -142,19 +167,12 @@ struct UploadQuery {
 /// the owner instead of being refused, so the owner decides (`docs/PACKS.md`).
 async fn upload(
     State(app): State<Arc<App>>,
-    peer: Peer,
     headers: HeaderMap,
     Path((id, name)): Path<(String, String)>,
     Query(query): Query<UploadQuery>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
-    limit(
-        &app,
-        "pack_upload",
-        client_ip(&app, &headers, peer.0),
-        UPLOADS_PER_MINUTE,
-        MINUTE_MS,
-    )?;
+    // The address limit was counted before the body was read (`require_uploader`).
     let viewer = require_viewer(&app, &headers).await?;
     packs::allowed(&app, &viewer.id).await??;
     let kind = packs::kind_of_own(&app, viewer.id.clone(), id.clone())

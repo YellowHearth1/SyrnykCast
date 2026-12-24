@@ -16007,3 +16007,38 @@ async fn chat_connections_close_cleanly_and_the_home_network_is_not_limited() {
     }
     assert_eq!(left, 0, "closed chat connections kept their places");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn large_uploads_from_strangers_are_refused_before_their_body_arrives() {
+    // Every upload route takes up to 64 MiB. A stranger who announces such a body and sends only
+    // its first bytes must be turned away at once, not kept until the whole body is in memory.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let h = harness().await;
+    let host = h.base.trim_start_matches("http://").to_owned();
+    for path in [
+        "/api/v1/admin/alerts/image",
+        "/api/v1/admin/alerts/font",
+        "/api/v1/me/packs/x/items/y",
+        "/api/v1/admin/emotes/kitty",
+        "/api/v1/admin/stickers/kitty",
+        "/api/v1/admin/game-cover",
+    ] {
+        let mut stream = tokio::net::TcpStream::connect(&host).await.unwrap();
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+            60 * 1024 * 1024
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(&[0_u8; 1024]).await.unwrap();
+        let mut answer = vec![0_u8; 64];
+        let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut answer))
+            .await
+            .unwrap_or_else(|_| panic!("{path} waited for the whole body of a stranger"))
+            .unwrap();
+        let line = String::from_utf8_lossy(&answer[..read]).into_owned();
+        assert!(
+            line.starts_with("HTTP/1.1 401") || line.starts_with("HTTP/1.1 403"),
+            "{path}: {line}"
+        );
+    }
+}

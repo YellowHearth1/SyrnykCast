@@ -32,13 +32,30 @@ const TESTS_PER_MINUTE: usize = 30;
 /// Follow clicks per address per minute.
 const FOLLOWS_PER_MINUTE: usize = 20;
 
-pub(super) fn routes() -> Router<Arc<App>> {
+/// Uploads are refused before their body is read, so a stranger cannot make the server hold
+/// many large bodies in memory only to turn them away.
+async fn require_manager(
+    State(app): State<Arc<App>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    match require_permission(&app, request.headers(), MANAGE).await {
+        Ok(_) => next.run(request).await,
+        Err(error) => error.into_response(),
+    }
+}
+
+pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
     let uploads = Router::new()
         .route("/api/v1/admin/alerts/image", post(upload_image))
         .route("/api/v1/admin/alerts/sound", post(upload_sound))
         .route("/api/v1/admin/alerts/font", post(upload_font))
         .layer(DefaultBodyLimit::max(
             MAX_UPLOAD_BYTES.max(alerts::MAX_FONT_BYTES),
+        ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(app),
+            require_manager,
         ));
     Router::new()
         .merge(uploads)

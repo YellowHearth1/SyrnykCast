@@ -128,6 +128,9 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
   not answer three pings, is closed.
 - **Answers of other services.** Sign-in through one's own Mastodon or PeerTube server, Fluxer, monobank, PrivatBank,
   Donatello, YouTube and the cinema read whole answers; now at most 1 MiB each (`netguard::read_json`).
+- **Large uploads.** The routes for alert pictures, sounds and fonts and for one's own sticker and emoji packs read
+  the whole body, up to 64 MiB, before they checked who sent it; a stranger could make the server hold many such bodies.
+  Like the other uploads, they now refuse before the body is read.
 - **Database under load.** Long counts (the streamer's statistics, the ratings) held the only database connection, so the
   chat waited: 1.7 s for the chat history with a million messages. They now use a read-only connection.
 - **Checks.** ESLint (when installed) and WebKit now also look for failing code in every panel card and on every page.
