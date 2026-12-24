@@ -1560,4 +1560,12 @@ export default {
   // ── Watch streaks: ordinal words ──
   // Ordinal words by number, separated by commas, starting from 0 (so the third word is for 2). English leaves it empty and writes 2nd, 3rd…; a language with its own words lists them here.
   streakOrdinals: '',
+
+  // ── The page shown while the streamer's server is off (offline.html) ──
+  offlinePageTitle: '{name} is offline now',
+  offlineServerOff: 'The server is switched off now',
+  offlineExplain: 'The streamer runs this site during streams. The page opens by itself when the server is back online.',
+  offlineRetry: 'Try now',
+  offlineNext: 'Next stream',
+  offlineWhere: 'Where to talk',
 };

@@ -1560,4 +1560,12 @@ export default {
   // ── Watch streaks: ordinal words ──
   // Ordinal words by number, separated by commas, starting from 0 (so the third word is for 2). English leaves it empty and writes 2nd, 3rd…; a language with its own words lists them here.
   streakOrdinals: ",,Друга,Третя,Четверта,П'ята,Шоста,Сьома,Восьма,Дев'ята,Десята",
+
+  // ── The page shown while the streamer's server is off (offline.html) ──
+  offlinePageTitle: '{name} зараз не в мережі',
+  offlineServerOff: 'Сервер зараз вимкнено',
+  offlineExplain: "Стример запускає цей сайт під час етерів. Сторінка відкриється сама, коли сервер знову з'явиться в мережі.",
+  offlineRetry: 'Спробувати зараз',
+  offlineNext: 'Наступний етер',
+  offlineWhere: 'Де поспілкуватися',
 };

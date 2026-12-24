@@ -399,6 +399,12 @@ async function namedButtons(session) {
     for (const text of await js(CODE_FAILED)) problems.push(`${path}: a part failed: ${text}`);
   }
   check(!problems.length, problems.join('\n'));
+  // The page for a switched-off server speaks the viewer's language, as the rest of the site does.
+  await visit(session, '/offline', '#off-title', 'offline-language');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const offline = await js('return { lang: navigator.language.slice(0, 2), page: document.documentElement.lang, title: document.getElementById("off-title").textContent };');
+  const english = offline.lang !== 'uk' && offline.lang !== 'be';
+  check(offline.page === (english ? 'en' : 'uk') && (english ? offline.title === 'The server is switched off now' : offline.title === 'Сервер зараз вимкнено'), `the offline page in the viewer's language: ${JSON.stringify(offline)}`);
 }
 
 /**
