@@ -54,6 +54,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0043_design_suggestions.sql"),
     include_str!("../migrations/0044_pack_use.sql"),
     include_str!("../migrations/0045_fluxer_roles.sql"),
+    include_str!("../migrations/0046_audit_indexes.sql"),
 ];
 
 /// How many migrations this version knows: the schema version a database ends up with. An
@@ -147,5 +148,37 @@ impl Db {
         .await
         .map_err(|_| DbError::Worker)?
         .map_err(DbError::from)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn looks_into_the_audit_log_use_its_indexes() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-db-audit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("test.db")).unwrap();
+        let plans = db
+            .run(|db| {
+                let plan = |sql: &str| -> rusqlite::Result<String> {
+                    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let rows = statement.query_map([], |row| row.get::<_, String>(3))?;
+                    Ok(rows.collect::<Result<Vec<_>, _>>()?.join("; "))
+                };
+                Ok([
+                    plan("SELECT at FROM audit WHERE target = 'p' AND action IN ('a', 'b') ORDER BY at DESC, rowid DESC LIMIT 20")?,
+                    plan("SELECT at, target FROM audit WHERE action = 'owner_login' ORDER BY id DESC LIMIT 10")?,
+                    plan("SELECT action, target, MAX(at) FROM audit WHERE action IN ('a', 'b') GROUP BY action, target")?,
+                ])
+            })
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(plans[0].contains("audit_target"), "{}", plans[0]);
+        assert!(plans[1].contains("audit_action"), "{}", plans[1]);
+        assert!(plans[2].contains("audit_action"), "{}", plans[2]);
     }
 }
