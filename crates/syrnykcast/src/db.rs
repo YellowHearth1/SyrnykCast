@@ -56,6 +56,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0045_fluxer_roles.sql"),
     include_str!("../migrations/0046_audit_indexes.sql"),
     include_str!("../migrations/0047_person_indexes.sql"),
+    include_str!("../migrations/0048_message_notices.sql"),
 ];
 
 /// How many migrations this version knows: the schema version a database ends up with. An
@@ -176,6 +177,7 @@ mod tests {
                     plan("SELECT platform FROM platform_links WHERE person_id = 'p'")?,
                     plan("SELECT EXISTS(SELECT 1 FROM person_roles WHERE role_id = 'owner')")?,
                     plan("SELECT token_hash FROM sessions WHERE person_id = 'p'")?,
+                    plan("SELECT text FROM messages WHERE notice IS NOT NULL AND hidden = 0 ORDER BY sent_at DESC LIMIT 10")?,
                 ])
             })
             .await
@@ -187,5 +189,6 @@ mod tests {
         assert!(plans[3].contains("platform_links_person"), "{}", plans[3]);
         assert!(plans[4].contains("person_roles_role"), "{}", plans[4]);
         assert!(plans[5].contains("sessions_person"), "{}", plans[5]);
+        assert!(plans[6].contains("messages_notices"), "{}", plans[6]);
     }
 }
