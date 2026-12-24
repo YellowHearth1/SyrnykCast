@@ -26,6 +26,8 @@ COPY --from=build /src/target/release/syrnykcast /usr/local/bin/syrnykcast
 # (third_party/nudenet/README.md); the server installs it into the data folder at start.
 COPY third_party/nudenet/320n.onnx third_party/nudenet/LICENSE third_party/nudenet/README.md /usr/share/syrnykcast/nudenet/
 ENV SYRNYKCAST_IN_CONTAINER=1
+# Two malloc arenas: memory freed after a broadcast is reused instead of kept per thread.
+ENV MALLOC_ARENA_MAX=2
 USER 10001:10001
 VOLUME /data
 EXPOSE 8080/tcp 8081/tcp 8189/udp 8189/tcp

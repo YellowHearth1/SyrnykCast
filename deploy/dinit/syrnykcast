@@ -1,7 +1,8 @@
 # Native SyrnykCast service. Not needed when SyrnykCast runs in Docker.
 # Check it before enabling: scripts/check-dinit.sh
 type = process
-command = /usr/bin/syrnykcast serve --config /etc/syrnykcast/config.toml
+# MALLOC_ARENA_MAX=2: memory freed after a broadcast is reused instead of kept per thread.
+command = /usr/bin/env MALLOC_ARENA_MAX=2 /usr/bin/syrnykcast serve --config /etc/syrnykcast/config.toml
 run-as = syrnykcast
 restart = true
 restart-delay = 5
