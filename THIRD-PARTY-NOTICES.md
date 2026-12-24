@@ -43,7 +43,8 @@ were not changed.
 [Ubuntu Sans](https://github.com/canonical/Ubuntu-Sans-fonts) font version 1.006, Copyright 2010, 2011 Canonical Ltd.,
 Ubuntu Font Licence 1.0. The full licence text: [web/assets/fonts/UFL.txt](web/assets/fonts/UFL.txt). These are the web
 subsets Canonical itself cut by alphabet (`webfont-subsets` in the release); the files were not changed, only renamed for
-the address. Ubuntu and Canonical are registered trademarks of Canonical Ltd.; the font's name is shown only as its name
+the address. The desktop and Android app carries the same three files and licence in `apps/syrnykcast-app/ui/fonts/`
+(the check compares them with the site's). Ubuntu and Canonical are registered trademarks of Canonical Ltd.; the font's name is shown only as its name
 in the font choice.
 
 ## Material Design Icons

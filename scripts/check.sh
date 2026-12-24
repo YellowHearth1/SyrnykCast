@@ -52,6 +52,8 @@ if command -v cargo-audit >/dev/null; then cargo audit; else skipped+=("cargo au
 if command -v cargo-deny >/dev/null; then cargo deny check advisories licenses bans sources; else skipped+=("cargo deny"); fi
 
 step "Застосунок для комп'ютера й Android"
+# The app ships the site's Ubuntu Sans files (В-384); a copy that drifts from them fails here.
+for font in apps/syrnykcast-app/ui/fonts/*; do cmp -s "$font" "web/assets/fonts/$(basename "$font")" || { echo "Шрифт застосунку відрізняється від сайтового: $font"; exit 1; }; done
 # Tauri needs WebKitGTK to build; machines without it, such as CI, report the step as skipped.
 if pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
   (cd apps/syrnykcast-app && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked)
