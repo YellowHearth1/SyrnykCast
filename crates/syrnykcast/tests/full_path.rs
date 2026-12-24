@@ -16042,3 +16042,24 @@ async fn large_uploads_from_strangers_are_refused_before_their_body_arrives() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_socket_announcing_a_huge_frame_is_closed_at_once() {
+    // A frame is read whole before the message limit is looked at, so the frame limit must be as
+    // small: otherwise every chat socket could make the server hold 16 MiB.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let h = harness().await;
+    let viewer = Browser::new(&h.base);
+    let mut socket = viewer.socket().await;
+    let tokio_tungstenite::MaybeTlsStream::Plain(stream) = socket.get_mut() else {
+        panic!("a plain connection was expected");
+    };
+    let mut header = vec![0x81_u8, 0xFF];
+    header.extend_from_slice(&(10_u64 * 1024 * 1024).to_be_bytes());
+    header.extend_from_slice(&[1, 2, 3, 4]);
+    header.extend_from_slice(&[0_u8; 512]);
+    stream.write_all(&header).await.unwrap();
+    let mut rest = Vec::new();
+    let closed = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
+    assert!(closed.is_ok(), "the server kept waiting for a 10 MiB frame");
+}

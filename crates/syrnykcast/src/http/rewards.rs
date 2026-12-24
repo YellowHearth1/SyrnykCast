@@ -800,7 +800,10 @@ async fn app_events(
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let token = require_app(&app, &headers, peer).await?;
+    // Programs only listen here, so nothing they send needs room (the library allows 64 MiB).
     Ok(upgrade
+        .max_message_size(APP_FRAME_BYTES)
+        .max_frame_size(APP_FRAME_BYTES)
         .on_upgrade(move |socket| run_app_socket(app, socket, token))
         .into_response())
 }
@@ -810,6 +813,9 @@ async fn app_events(
 /// of `channel_event`. Programs made for older versions skip frames and kinds they do not know and
 /// never ask for the new scope, so nothing breaks for them.
 const APP_API_VERSION: u32 = 4;
+
+/// The largest frame a program may send on its event socket.
+const APP_FRAME_BYTES: usize = 4 * 1024;
 
 /// Events a program needs: new redemptions, handled ones, changes of the reward list, and channel
 /// events it may play in OBS.

@@ -152,8 +152,11 @@ async fn websocket(
     let viewer = current_viewer(&app, &headers).await?;
     let slot =
         SocketSlot::take(&app, client_ip(&app, &headers, peer.0)).ok_or(ApiError::TooMany)?;
+    // Both limits: one frame is read whole before the message limit is looked at, and the
+    // library lets a frame be 16 MiB.
     Ok(upgrade
         .max_message_size(MAX_FRAME_BYTES)
+        .max_frame_size(MAX_FRAME_BYTES)
         .on_upgrade(move |socket| async move {
             run_socket(Arc::clone(&app), socket, viewer).await;
             drop(slot);

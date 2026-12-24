@@ -139,6 +139,9 @@ fn listing(app: &App, site: String, joined: i64) -> Listing {
     }
 }
 
+/// The largest frame a relay may send back.
+const RELAY_ANSWER_BYTES: usize = 256 * 1024;
+
 /// Relays the owner listed that may be contacted.
 fn usable_relays(app: &App) -> Vec<String> {
     app.site()
@@ -157,9 +160,14 @@ fn usable_relays(app: &App) -> Vec<String> {
 /// Sends the note to one relay and waits for its `OK`.
 async fn send_to(relay: &str, event: &Event) -> RelayResult {
     let outcome = timeout(RELAY_TIMEOUT, async {
-        let (mut socket, _) = tokio_tungstenite::connect_async(relay)
-            .await
-            .map_err(|_| "не вдалося з'єднатися".to_owned())?;
+        // A relay only answers `OK`; an answer the size the library allows (64 MiB) is refused.
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(RELAY_ANSWER_BYTES))
+            .max_frame_size(Some(RELAY_ANSWER_BYTES));
+        let (mut socket, _) =
+            tokio_tungstenite::connect_async_with_config(relay, Some(config), false)
+                .await
+                .map_err(|_| "не вдалося з'єднатися".to_owned())?;
         let message = json!(["EVENT", event]).to_string();
         socket
             .send(Message::Text(message.into()))
