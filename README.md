@@ -73,7 +73,8 @@ The built-in bot joins SyrnykCast, Twitch and YouTube chats, censors forbidden w
 
 A fresh site starts in the «Syrnyk with blueberries» theme (its light pair is «Sour cream»), with nothing of anyone's brand: you pick a theme, a name and a picture, and build your own look from there. What you get:
 
-- **Watching:** WebRTC video in the browser, quality layers from OBS simulcast and an **audio only** mode that stops video traffic entirely; theatre mode, chat on any side, a viewer's own design.
+- **Watching:** WebRTC video in the browser, quality layers from OBS simulcast and an **audio only** mode that stops video traffic entirely; theatre mode, chat on any side, a viewer's own design. Where a network blocks WebRTC, the stream plays through the site itself, a few seconds behind.
+- **OBS as it is:** WHIP is the main way in, and an older RTMP setup works too once the owner opens the RTMP door in the panel; the studio warns when viewers get no sound, too few frames or B-frames ([guide](docs/guide/obs.md)).
 - **One chat for three platforms:** the bot relays messages between your site, Twitch and YouTube, deletes, times out and bans on the platform the person wrote from, and keeps a filter queue. Its account is always a separate one, never your channel.
 - **Twitch and YouTube without a plugin:** OBS sends one broadcast to your site and the server forwards it to Twitch and YouTube over RTMPS, so «Stop Streaming» in OBS ends it everywhere. Stream keys stay encrypted on the server and never reach FFmpeg or the logs ([guide](docs/guide/restream.md)).
 - **Alerts and widgets for OBS:** follows, subscriptions, raids, Super Chats and redemptions with dozens of effects, your own fonts and sounds (free CC0 jingles included), a chat overlay and an emote wall.
@@ -120,6 +121,7 @@ Version 0.0.1 is ready for testing, not for public use.
 | Fluxer community for subscribers | Covered by automated tests against an imitation of the Fluxer API; not tried on a real community yet |
 | Phone width | The viewer page, the owner's panel and the studio are checked in WebKitGTK at a narrow width, in both languages |
 | Linking the Twitch bot with a code | Covered by automated tests; waits for the shared public Twitch application to be registered |
+| RTMP from OBS | Tested with FFmpeg sending H.264 and AAC: viewers get the picture and Opus sound; in WebKitGTK the backup way through the site plays it |
 | Audio only | Tested with an FFmpeg stream in Chromium: no video bytes reach the viewer, sound keeps playing |
 | Firefox | The viewer page, video, chat positions and designs are tested automatically in Firefox 159 |
 | Setup wizard | Local mode tested. Applying Caddy and firewall changes tested only against a simulated system |
