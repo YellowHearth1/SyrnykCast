@@ -12,6 +12,7 @@ pub mod kept;
 
 use crate::app::{App, AppError};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use syrnyk_media::clip_buffer::{BUFFER_SECONDS, BufferView, ClipBuffer, DEFAULT_SECONDS};
@@ -874,6 +875,47 @@ pub struct BufferHeld {
     pub height: u32,
 }
 
+/// Whether FFmpeg starts, and the encoders it has. Asking means starting FFmpeg twice, a large
+/// part of a second on an old computer, so a found FFmpeg is asked once while the server runs; a
+/// missing one is looked for again each time, so that installing it shows at once.
+async fn ffmpeg_and_encoders(ffmpeg: String) -> (bool, Vec<String>) {
+    static FOUND: std::sync::LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+    if let Some(encoders) = FOUND
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&ffmpeg)
+    {
+        return (true, encoders.clone());
+    }
+    let (started, encoders) = tokio::task::spawn_blocking({
+        let ffmpeg = ffmpeg.clone();
+        move || {
+            let started = std::process::Command::new(&ffmpeg)
+                .arg("-version")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            let encoders = if started {
+                syrnyk_media::record::available_encoders(&ffmpeg)
+            } else {
+                Vec::new()
+            };
+            (started, encoders)
+        }
+    })
+    .await
+    .unwrap_or_default();
+    if started {
+        FOUND
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(ffmpeg, encoders.clone());
+    }
+    (started, encoders)
+}
+
 /// The owner's panel.
 ///
 /// # Errors
@@ -890,22 +932,7 @@ pub async fn view(app: &App) -> Result<RecordingsView, AppError> {
     let recordings = list(app).await?;
     let dir = folder(app);
     let ffmpeg = app.config.media.ffmpeg.clone();
-    let (found, encoders) = tokio::task::spawn_blocking(move || {
-        let started = std::process::Command::new(&ffmpeg)
-            .arg("-version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        let encoders = if started {
-            syrnyk_media::record::available_encoders(&ffmpeg)
-        } else {
-            Vec::new()
-        };
-        (started, encoders)
-    })
-    .await
-    .unwrap_or_default();
+    let (found, encoders) = ffmpeg_and_encoders(ffmpeg).await;
     let free_bytes = crate::disk::free_bytes(if dir.exists() {
         &dir
     } else {
