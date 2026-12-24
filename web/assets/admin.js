@@ -1,34 +1,16 @@
 // Owner settings. Secrets are never displayed back except the stream key and webhook secret.
 import { api, el, $, formatTime } from './common.js';
 import { watchTerms } from './glossary.js';
-import { donationsPanel } from './admin-donations.js';
 import { insertText, wrapSelection } from './panel-text.js';
 import { card, check, commandRow, copyRow, field, flash, input, outsideLink, run } from './admin-ui.js';
 import { startPanel } from './admin-start.js';
-import { loginPanel } from './admin-login.js';
 import { filterQueueView } from './filter-queue.js';
-import { admissionPanel } from './admin-admission.js';
 import { homePanel } from './admin-home.js';
-import { alertsPanel } from './admin-alerts.js';
-import { chatOverlayPanel } from './admin-chat-overlay.js';
-import { commandsPanel } from './admin-commands.js';
-import { timersPanel } from './admin-timers.js';
-import { autoRepliesPanel } from './admin-auto-replies.js';
-import { quotesPanel } from './admin-quotes.js';
-import { friendsPanel } from './admin-friends.js';
-import { votesPanel } from './admin-votes.js';
-import { statsPanel } from './admin-stats.js';
 import { restreamCard } from './admin-restream.js';
 import { recordingsCard } from './admin-recordings.js';
-import { movingPanel } from './admin-moving.js';
 import { networkStatusCards } from './admin-network.js';
 import { followThanksCard } from './admin-follow.js';
 import { chatShieldCard } from './admin-chat-shield.js';
-import { kofiPanel } from './admin-kofi.js';
-import { monobankPanel } from './admin-monobank.js';
-import { fluxerPanel } from './admin-fluxer.js';
-import { privatbankPanel } from './admin-privatbank.js';
-import { buyMeACoffeePanel } from './admin-buy-me-a-coffee.js';
 import { aiReportButton } from './ai-report.js';
 import { codeLine, manualPanel } from './manual-setup.js';
 import { FONT_TYPES, IMAGE_TYPES, choose, colour, fileSlot, hasUkrainianLetters, shownWhen, slider } from './style-controls.js';
@@ -38,9 +20,14 @@ import { SUB_STEP_MONTHS, stepPicture } from './sub-steps.js';
 import { fitCapHeights, watchCapHeights } from './cap-height.js';
 import { NAME_HUES, readableColor, setBadgeTints, toneColor } from './name-colors.js';
 import { guardRegion } from './region-gate.js';
-import { messagingPanel } from './admin-messaging.js';
 import { qrSvg } from './qr-draw.js';
 import { rtmpIngestCard } from './admin-rtmp.js';
+
+/**
+ * A section's code loads when the section is first opened: the panel has dozens of sections, and
+ * the owner opens a few of them at a time.
+ */
+const lazy = (file, name) => (...args) => import(file).then((module) => module[name](...args));
 
 // Technical words get explanations for newcomers (В-495, В-496).
 watchTerms();
@@ -54,10 +41,10 @@ let me;
 /** Opened when the address names no section. */
 let firstPanel = 'start';
 const PANELS = {
-  home: ['Головна', homePanel], stats: ['Статистика', () => statsPanel()], alerts: ['Сповіщення', () => alertsPanel()], chat_overlay: ['Чат на екрані', () => chatOverlayPanel(data.settings.bot_name)], commands: ['Команди бота', () => commandsPanel(data.settings.game_title)], friends: ['Друзі каналу', friendsPanel], timers: ['Таймери бота', timersPanel], auto_replies: ['Авто-відповіді', autoRepliesPanel], quotes: ['Цитати', quotesPanel],
+  home: ['Головна', homePanel], stats: ['Статистика', () => lazy('./admin-stats.js', 'statsPanel')()], alerts: ['Сповіщення', () => lazy('./admin-alerts.js', 'alertsPanel')()], chat_overlay: ['Чат на екрані', () => lazy('./admin-chat-overlay.js', 'chatOverlayPanel')(data.settings.bot_name)], commands: ['Команди бота', () => lazy('./admin-commands.js', 'commandsPanel')(data.settings.game_title)], friends: ['Друзі каналу', lazy('./admin-friends.js', 'friendsPanel')], timers: ['Таймери бота', lazy('./admin-timers.js', 'timersPanel')], auto_replies: ['Авто-відповіді', lazy('./admin-auto-replies.js', 'autoRepliesPanel')], quotes: ['Цитати', lazy('./admin-quotes.js', 'quotesPanel')],
   start: ['Що зробити спершу', () => startPanel(() => show('start'))], security: ['Безпека', securityPanel], channel: ['Канал', channelPanel], stream: ['Трансляція', streamPanel],
-  login: ['Вхід', () => loginPanel(data, refresh)], accounts: ['Бот і платформи', accountsPanel], donations: ['Донати й збори', () => donationsPanel((section) => show(section))], donatello: ['Donatello', donatelloPanel], monobank: ['monobank', () => monobankPanel(() => show('monobank'))], fluxer: ['Спільнота Fluxer', () => fluxerPanel(() => show('fluxer'))], privatbank: ['ПриватБанк', () => privatbankPanel(() => show('privatbank'))], kofi: ['Ko-fi', () => kofiPanel(() => show('kofi'))], buy_me_a_coffee: ['Buy Me a Coffee', () => buyMeACoffeePanel(() => show('buy_me_a_coffee'))], requests: ['Замовлення відео', requestsPanel], cinema: ['Кінозал', cinemaPanel], votes: ['Голосування й ставки', votesPanel], moving: ['Перенесення сайту', movingPanel], subscriptions: ['Підписки', subscriptionsPanel], emotes: ['Емоджі', emotesPanel], look: ['Вигляд', lookPanel], site: ['Сайт', sitePanel],
-  words: ['Заборонені слова', wordsPanel], caught: ['Видалено фільтром', caughtPanel], admission: ['Допуск у чат', () => admissionPanel(data.settings, saveSettings)], people: ['Люди й ролі', peoplePanel], rewards: ['Нагороди', rewardsPanel], achievements: ['Досягнення', achievementsPanel], webhooks: ['Вебхуки', webhooksPanel], messaging: ['Особисті повідомлення', messagingPanel], network: ['Домен і мережа', networkPanel],
+  login: ['Вхід', () => lazy('./admin-login.js', 'loginPanel')(data, refresh)], accounts: ['Бот і платформи', accountsPanel], donations: ['Донати й збори', () => lazy('./admin-donations.js', 'donationsPanel')((section) => show(section))], donatello: ['Donatello', donatelloPanel], monobank: ['monobank', () => lazy('./admin-monobank.js', 'monobankPanel')(() => show('monobank'))], fluxer: ['Спільнота Fluxer', () => lazy('./admin-fluxer.js', 'fluxerPanel')(() => show('fluxer'))], privatbank: ['ПриватБанк', () => lazy('./admin-privatbank.js', 'privatbankPanel')(() => show('privatbank'))], kofi: ['Ko-fi', () => lazy('./admin-kofi.js', 'kofiPanel')(() => show('kofi'))], buy_me_a_coffee: ['Buy Me a Coffee', () => lazy('./admin-buy-me-a-coffee.js', 'buyMeACoffeePanel')(() => show('buy_me_a_coffee'))], requests: ['Замовлення відео', requestsPanel], cinema: ['Кінозал', cinemaPanel], votes: ['Голосування й ставки', lazy('./admin-votes.js', 'votesPanel')], moving: ['Перенесення сайту', lazy('./admin-moving.js', 'movingPanel')], subscriptions: ['Підписки', subscriptionsPanel], emotes: ['Емоджі', emotesPanel], look: ['Вигляд', lookPanel], site: ['Сайт', sitePanel],
+  words: ['Заборонені слова', wordsPanel], caught: ['Видалено фільтром', caughtPanel], admission: ['Допуск у чат', () => lazy('./admin-admission.js', 'admissionPanel')(data.settings, saveSettings)], people: ['Люди й ролі', peoplePanel], rewards: ['Нагороди', rewardsPanel], achievements: ['Досягнення', achievementsPanel], webhooks: ['Вебхуки', webhooksPanel], messaging: ['Особисті повідомлення', lazy('./admin-messaging.js', 'messagingPanel')], network: ['Домен і мережа', networkPanel],
 };
 /** An icon for every section, so the menu can be scanned by shape as well as by word. */
 const NAV_ICONS = {
