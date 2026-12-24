@@ -29,8 +29,11 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 /// Pictures waiting for the sending thread; about four seconds at 60 frames a second.
 const QUEUE: usize = 256;
-/// How long the sending thread waits for a picture before it looks at the network again.
-const POLL: Duration = Duration::from_millis(2);
+/// The longest the sending thread sleeps when WebRTC asks for nothing sooner, so it notices that
+/// the broadcast ended.
+const LONGEST_WAIT: Duration = Duration::from_millis(250);
+/// How often the thread reading the relay's packets looks whether the link is still there.
+const READ_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the relay may take to accept the bridge.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -71,6 +74,33 @@ pub struct Sound {
     pub ffmpeg: String,
     /// Opus bitrate.
     pub kbps: u32,
+}
+
+/// What wakes the sending thread: something to send, or a packet the relay sent back (its
+/// replies, receiver reports, requests for a keyframe). One queue for both lets the thread sleep
+/// until either comes, instead of looking at the socket every few milliseconds.
+enum Item {
+    Send(Sample),
+    Arrived(Vec<u8>, SocketAddr),
+}
+
+/// Set when either end of the link stops: the broadcast ended or the link broke.
+#[derive(Clone, Default)]
+struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    fn stopped(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Raises [`Stop`] when dropped, however the side holding it ends.
+struct StopOnDrop(Stop);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// One picture or sound packet for the sending thread.
@@ -126,7 +156,10 @@ where
             .map_err(|_| BridgeError::Link("address".into()))?
     };
     let socket = UdpSocket::bind(bind).map_err(link_error)?;
-    socket.set_nonblocking(true).map_err(link_error)?;
+    // The sending thread only sends; a thread of its own sleeps in `recv_from` for the replies.
+    socket
+        .set_read_timeout(Some(READ_TIMEOUT))
+        .map_err(link_error)?;
     let local = socket.local_addr().map_err(link_error)?;
     let mut rtc = Rtc::builder()
         .clear_codecs()
@@ -164,6 +197,10 @@ where
 
     let (samples, queue) = sync_channel(QUEUE);
     let connected = Arc::new(AtomicBool::new(false));
+    let stop = Stop::default();
+    // Stops both threads of the link when this function ends.
+    let _stop = StopOnDrop(stop.clone());
+    let reader = socket.try_clone().map_err(link_error)?;
     let link = Link {
         rtc,
         socket,
@@ -172,10 +209,16 @@ where
         audio,
         queue,
         connected: Arc::clone(&connected),
+        stop: stop.clone(),
     };
     std::thread::Builder::new()
         .name("rtmp-bridge".into())
         .spawn(move || link.run())
+        .map_err(link_error)?;
+    let arrived = samples.clone();
+    std::thread::Builder::new()
+        .name("rtmp-bridge-in".into())
+        .spawn(move || read_replies(&reader, &arrived, &stop))
         .map_err(link_error)?;
 
     let started = Instant::now();
@@ -273,7 +316,7 @@ where
             captured: clock.at(shown),
             data,
         };
-        match samples.try_send(sample) {
+        match samples.try_send(Item::Send(sample)) {
             Ok(()) => {
                 waiting_for_keyframe = false;
                 forwarded.pictures += 1;
@@ -299,7 +342,7 @@ fn start_sound(
     sound: &Sound,
     config: AacConfig,
     (first_ms, clock): (u32, Clock),
-    samples: SyncSender<Sample>,
+    samples: SyncSender<Item>,
     connected: Arc<AtomicBool>,
 ) -> std::io::Result<tokio::sync::mpsc::Sender<Vec<u8>>> {
     let sound::Transcoder {
@@ -330,7 +373,10 @@ fn start_sound(
             };
             time += u64::from(length);
             !connected.load(Ordering::Relaxed)
-                || !matches!(samples.try_send(sample), Err(TrySendError::Disconnected(_)))
+                || !matches!(
+                    samples.try_send(Item::Send(sample)),
+                    Err(TrySendError::Disconnected(_))
+                )
         })
         .await;
     });
@@ -353,6 +399,28 @@ impl Drop for Ending<'_> {
     }
 }
 
+/// Hands the relay's packets to the sending thread until the link stops. A full queue drops a
+/// packet, as the network would; WebRTC asks again.
+fn read_replies(socket: &UdpSocket, link: &SyncSender<Item>, stop: &Stop) {
+    let mut buffer = vec![0_u8; 2_000];
+    while !stop.stopped() {
+        match socket.recv_from(&mut buffer) {
+            Ok((length, source)) => {
+                let packet = Item::Arrived(buffer[..length].to_vec(), source);
+                if let Err(TrySendError::Disconnected(_)) = link.try_send(packet) {
+                    return;
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return,
+        }
+    }
+}
+
 /// The sending side: a WebRTC broadcaster on loopback.
 struct Link {
     rtc: Rtc,
@@ -360,17 +428,18 @@ struct Link {
     local: SocketAddr,
     video: Mid,
     audio: Option<Mid>,
-    queue: Receiver<Sample>,
+    queue: Receiver<Item>,
     connected: Arc<AtomicBool>,
+    stop: Stop,
 }
 
 impl Link {
     fn run(mut self) {
-        let mut buffer = vec![0_u8; 2_000];
+        let _stop = StopOnDrop(self.stop.clone());
         loop {
-            loop {
+            let wake = loop {
                 match self.rtc.poll_output() {
-                    Ok(Output::Timeout(_)) => break,
+                    Ok(Output::Timeout(at)) => break at,
                     Ok(Output::Transmit(packet)) => {
                         let _ = self.socket.send_to(&packet.contents, packet.destination);
                     }
@@ -385,24 +454,30 @@ impl Link {
                     }
                     Ok(Output::Event(_)) => {}
                 }
+            };
+            if self.stop.stopped() {
+                return;
             }
-            while let Ok((length, source)) = self.socket.recv_from(&mut buffer) {
-                let Ok(contents) = buffer[..length].try_into() else {
-                    continue;
+            // Sleeps until something comes or WebRTC has work of its own (a retransmission, a
+            // report, the connection check).
+            let wait = wake
+                .saturating_duration_since(Instant::now())
+                .min(LONGEST_WAIT);
+            let mut next = self.queue.recv_timeout(wait).map_err(|error| match error {
+                RecvTimeoutError::Timeout => TryRecvError::Empty,
+                RecvTimeoutError::Disconnected => TryRecvError::Disconnected,
+            });
+            loop {
+                let handled = match next {
+                    Ok(Item::Send(sample)) => self.send(sample),
+                    Ok(Item::Arrived(packet, source)) => self.arrived(&packet, source),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
                 };
-                let receive = Receive {
-                    proto: Protocol::Udp,
-                    source,
-                    destination: self.local,
-                    contents,
-                };
-                if self
-                    .rtc
-                    .handle_input(Input::Receive(Instant::now(), receive))
-                    .is_err()
-                {
+                if !handled {
                     return;
                 }
+                next = self.queue.try_recv();
             }
             if self
                 .rtc
@@ -412,24 +487,23 @@ impl Link {
             {
                 return;
             }
-            // Waiting for the next picture is also the pause between looks at the network.
-            let mut next = self.queue.recv_timeout(POLL).map_err(|error| match error {
-                RecvTimeoutError::Timeout => TryRecvError::Empty,
-                RecvTimeoutError::Disconnected => TryRecvError::Disconnected,
-            });
-            loop {
-                match next {
-                    Ok(sample) => {
-                        if !self.send(sample) {
-                            return;
-                        }
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return,
-                }
-                next = self.queue.try_recv();
-            }
         }
+    }
+
+    /// Gives WebRTC a packet from the relay; `false` when the link broke.
+    fn arrived(&mut self, packet: &[u8], source: SocketAddr) -> bool {
+        let Ok(contents) = packet.try_into() else {
+            return true;
+        };
+        let receive = Receive {
+            proto: Protocol::Udp,
+            source,
+            destination: self.local,
+            contents,
+        };
+        self.rtc
+            .handle_input(Input::Receive(Instant::now(), receive))
+            .is_ok()
     }
 
     /// Hands one picture or sound packet to WebRTC; `false` when the link cannot send any more.
