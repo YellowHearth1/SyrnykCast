@@ -112,6 +112,27 @@ Checked by hand by the rules in `AGENTS.md`, without outside auditors. No code t
   limit, pictures are processed by the isolated helper, as in the audit of 19 November.
 - **Dependencies and secrets.** `cargo audit`, `cargo deny` and gitleaks on 29.11.2026 found nothing.
 
+## Audit of 24 December 2026
+
+Network inputs reviewed by hand, with fixes in the same day's commits and a test for each.
+
+- **RTMP door.** Joining chunks copied the whole unfinished message on every chunk: anyone without the key could make a
+  2 MiB message cost about 2 s of processor time, and 12 MiB more than a minute. Now the work grows with the bytes;
+  before the key is accepted a message may be at most 64 KiB, unfinished messages together at most twice the largest
+  one, and a connection at most 64 chunk streams.
+- **Connections from one address.** `axum::serve` sets no limits, so one address could keep thousands of connections open
+  (a "slowloris"). The site now keeps at most 256 connections from one address and closes a connection that sends
+  nothing in 30 s; one address keeps at most 40 chat connections and 32 players. A whole IPv6 /64 counts as one
+  address. Addresses of this computer and of home networks are not limited, because behind a local proxy or
+  `cloudflared` all visitors come from one of them. A chat or program socket that stops reading for 20 s, or does
+  not answer three pings, is closed.
+- **Answers of other services.** Sign-in through one's own Mastodon or PeerTube server, Fluxer, monobank, PrivatBank,
+  Donatello, YouTube and the cinema read whole answers; now at most 1 MiB each (`netguard::read_json`).
+- **Database under load.** Long counts (the streamer's statistics, the ratings) held the only database connection, so the
+  chat waited: 1.7 s for the chat history with a million messages. They now use a read-only connection.
+- **Checks.** ESLint (when installed) and WebKit now also look for failing code in every panel card and on every page.
+  A card in the emoji section did not open because of such an error, and is fixed.
+
 ## What remains a risk
 
 - The home IP address is visible through DNS and WebRTC. Only a VPS can hide it.
