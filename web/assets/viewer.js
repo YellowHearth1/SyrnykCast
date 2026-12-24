@@ -74,9 +74,13 @@ const pad = (value) => String(value).padStart(2, '0');
 
 /** Shows how long the stream has been running, like the uptime on Twitch. */
 function showUptime() {
+  // A hidden tab draws nothing; `visibilitychange` brings the clock up to date.
+  if (document.hidden) return;
   const node = $('#uptime');
-  $('#uptime-stat').hidden = !liveSince;
-  $('#uptime-stat').title = t('uptime');
+  const stat = $('#uptime-stat');
+  if (stat.hidden !== !liveSince) stat.hidden = !liveSince;
+  const title = t('uptime');
+  if (stat.title !== title) stat.title = title;
   if (!liveSince) return;
   const seconds = Math.max(0, Math.floor((Date.now() - liveSince) / 1000));
   node.textContent = `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
@@ -930,6 +934,7 @@ async function main() {
   addLookButton($('#look-slot'), $('#look'), t('lookButton'));
   setupLayoutControls();
   setInterval(showUptime, 1000);
+  document.addEventListener('visibilitychange', showUptime);
   setupControls();
   setupTabs();
   setupGameStrip();
