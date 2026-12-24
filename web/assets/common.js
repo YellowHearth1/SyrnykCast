@@ -45,8 +45,9 @@ export function el(tag, props = {}, ...children) {
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 
+/** A date and time in the page's language: i18n.js sets it to the viewer's, the panel stays Ukrainian. */
 export function formatTime(ms) {
-  return new Intl.DateTimeFormat('uk-UA', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms));
+  return new Intl.DateTimeFormat(document.documentElement.lang || 'uk', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms));
 }
 
 /** Keeps the layout equal to the visible area when a phone keyboard opens. */
