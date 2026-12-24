@@ -634,7 +634,10 @@ export class Chat {
       delete this.root.dataset.connected;
       // Without a working connection the page still shows what was written before.
       if (!listening && !this.historyShown) this.loadHistory();
-      setTimeout(() => this.connect(), wasOpen ? 1000 : this.delay);
+      // After a restart of the server every page reconnects at once; a spread of a few seconds
+      // keeps a full chat from arriving in the same moment.
+      const wait = wasOpen ? 1000 + Math.random() * 2000 : this.delay * (0.75 + Math.random() * 0.5);
+      setTimeout(() => this.connect(), wait);
       this.delay = Math.min(this.delay * 2, MAX_RECONNECT_MS);
     };
   }

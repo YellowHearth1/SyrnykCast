@@ -86,7 +86,9 @@ export class Player {
     this.failures += 1;
     if (this.failures >= FAILURES_TO_FALL_BACK && this.fallBack()) return;
     this.show(t('connecting'));
-    setTimeout(() => this.wanted && !this.pc && !this.fellBack && this.connect(), RETRY_MS);
+    // When the broadcast drops, every player retries together; a spread keeps hundreds of offers
+    // from reaching the server in the same moment.
+    setTimeout(() => this.wanted && !this.pc && !this.fellBack && this.connect(), RETRY_MS * (0.75 + Math.random() * 0.75));
   }
 
   /**
