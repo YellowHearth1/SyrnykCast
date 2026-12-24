@@ -513,7 +513,7 @@ Android наприкінці.
   «Підписки» власник шукає глядача за іменем, нараховує чи знімає валюту з приміткою (`/api/v1/admin/wallet/adjust`,
   запис у журналі гаманця), видає підписку на строк чи пробну й забирає її. Перевірено тестами `full_path`
   `donations_with_the_code_fill_the_wallet_and_it_buys_subscriptions` (глядач не може поповнити собі гаманець) і
-  `a_trial_ends_on_its_day_and_a_missed_donation_comes_with_its_reason`. Примітки до виданої підписки немає.
+  `a_trial_ends_on_its_day_and_a_missed_donation_comes_with_its_reason`. ✅ 24.12.2026 примітка до виданої й пробної підписки та список «Що змінювали в підписці» (видано, пробна, забрано, примітки, хто й коли) у розділі людини (`full_path::a_trial_ends_on_its_day_and_a_missed_donation_comes_with_its_reason`).
   ⬜ В-691 (Ko-fi, Patreon, Buy Me a Coffee) ще не почато. Як зробити:
   - Картка в студії: знайти глядача (за постійним ідентифікатором, пошук за іменем), нарахувати чи зняти валюту або
     видати підписку на строк, з приміткою; усе йде в журнал гаманця (`syrnyk_core::wallet`).

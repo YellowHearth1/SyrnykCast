@@ -241,7 +241,8 @@ async fn person(
     Ok(Json(json!({
         "balance": wallet::balance(&app, id.clone()).await?,
         "history": wallet::history(&app, id.clone()).await?,
-        "status": subscriptions::status(&app, id).await?,
+        "status": subscriptions::status(&app, id.clone()).await?,
+        "journal": subscriptions::journal(&app, id).await?,
     })))
 }
 
@@ -251,6 +252,9 @@ struct GrantBody {
     tier: usize,
     #[serde(default)]
     months: u32,
+    /// Why, for the streamer's own journal.
+    #[serde(default)]
+    note: String,
 }
 
 /// Gives a subscription, or moves a running one to another tier.
@@ -269,6 +273,7 @@ async fn grant(
     )
     .await?
     .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    subscriptions::note(&app, &owner.display_name, &body.person_id, &body.note).await?;
     Ok(Json(json!({
         "status": subscriptions::status(&app, body.person_id).await?,
     })))
@@ -310,6 +315,9 @@ struct TrialBody {
     tier: usize,
     /// End of the chosen day in the streamer's own time, Unix milliseconds.
     until: i64,
+    /// Why, for the streamer's own journal.
+    #[serde(default)]
+    note: String,
 }
 
 /// A trial until a chosen day, which ends by itself (requirement В-585).
@@ -322,12 +330,13 @@ async fn trial(
     subscriptions::grant_trial(
         &app,
         &owner.display_name,
-        body.person_id,
+        body.person_id.clone(),
         body.tier,
         body.until,
     )
     .await?
     .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    subscriptions::note(&app, &owner.display_name, &body.person_id, &body.note).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

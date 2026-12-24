@@ -3204,7 +3204,7 @@ async fn a_trial_ends_on_its_day_and_a_missed_donation_comes_with_its_reason() {
     let (status, _) = owner
         .post(
             "/api/v1/admin/subscriptions/grant",
-            json!({"person_id": person, "tier": 1, "months": 1}),
+            json!({"person_id": person, "tier": 1, "months": 1, "note": "  переможець\nконкурсу  "}),
         )
         .await;
     assert_eq!(status, 200);
@@ -3217,6 +3217,24 @@ async fn a_trial_ends_on_its_day_and_a_missed_donation_comes_with_its_reason() {
         ),
         (&json!(false), &json!(1), &json!(until + 30 * day))
     );
+    // The streamer's journal of this subscription, newest first, with the note in one line.
+    let journal = owner
+        .get(&format!(
+            "/api/v1/admin/subscriptions/people/{}",
+            person.as_str().unwrap()
+        ))
+        .await
+        .1["journal"]
+        .clone();
+    let actions: Vec<&str> = journal
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["note", "granted", "trial"]);
+    assert_eq!(journal[0]["detail"], "переможець конкурсу");
+    assert_eq!(journal[1]["detail"], "1:1");
 
     // A donation that never reached the wallet: hryvnias at the rate, the reason kept.
     let missed = |hryvnias: u32, reason: &str| json!({"person_id": person, "hryvnias": hryvnias, "reason": reason});

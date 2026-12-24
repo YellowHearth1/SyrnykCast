@@ -150,6 +150,71 @@ pub(crate) fn refresh_allowance(
     Ok(())
 }
 
+/// One thing the streamer did to a person's subscription, from the site's journal.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct JournalEntry {
+    /// When, Unix milliseconds.
+    pub at: i64,
+    /// Who did it.
+    pub actor: String,
+    /// `granted`, `trial`, `revoked` or `note`.
+    pub action: String,
+    /// `tier:months` for a grant, `tier:until` for a trial, the words for a note.
+    pub detail: String,
+}
+
+/// Longest note to a grant, in characters.
+pub const MAX_NOTE_CHARS: usize = 200;
+
+/// The streamer's note to what they just gave, kept in the journal beside it.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn note(app: &App, actor: &str, person_id: &str, note: &str) -> Result<(), AppError> {
+    let note: String = note
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_NOTE_CHARS)
+        .collect();
+    if note.is_empty() {
+        return Ok(());
+    }
+    app.audit(actor, "subscription.note", person_id, &note)
+        .await
+}
+
+/// The last 20 things the streamer did to this person's subscription, newest first.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn journal(app: &App, person_id: String) -> Result<Vec<JournalEntry>, AppError> {
+    Ok(app
+        .db
+        .run(move |db| {
+            let mut statement = db.prepare(
+                "SELECT at, actor, action, detail FROM audit
+                 WHERE target = ?1 AND action IN ('subscription.granted', 'subscription.trial', 'subscription.revoked', 'subscription.note')
+                 ORDER BY at DESC, rowid DESC LIMIT 20",
+            )?;
+            let rows = statement.query_map([&person_id], |row| {
+                let action: String = row.get(2)?;
+                Ok(JournalEntry {
+                    at: row.get(0)?,
+                    actor: row.get(1)?,
+                    action: action.trim_start_matches("subscription.").to_owned(),
+                    detail: row.get(3)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+        .await?)
+}
+
 /// The person's current subscription, if it has not run out.
 ///
 /// # Errors

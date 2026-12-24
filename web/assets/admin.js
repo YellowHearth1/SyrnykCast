@@ -1955,6 +1955,16 @@ function currencyCard(currency) {
     el('button', { class: 'primary', type: 'button', text: 'Зберегти валюту', onclick: () => run(() => api('/api/v1/admin/currency', { method: 'PUT', body: read() }), 'Валюту збережено.') }));
 }
 
+/** One line of the subscription journal in words. */
+function journalLine(entry, tiers) {
+  const [tier, second] = entry.detail.split(':');
+  const name = tiers[Number(tier) - 1]?.name || `рівень ${tier}`;
+  if (entry.action === 'granted') return Number(second) > 0 ? `Видано «${name}» на ${second} міс.` : `Рівень змінено на «${name}»`;
+  if (entry.action === 'trial') return `Пробна «${name}» до ${new Intl.DateTimeFormat('uk', { dateStyle: 'long' }).format(new Date(Number(second)))}`;
+  if (entry.action === 'revoked') return 'Підписку забрано';
+  return `Примітка: ${entry.detail}`;
+}
+
 /** One person's wallet and subscription with the streamer's tools. */
 async function personTools(person, tiers, currency, target) {
   const data = await api(`/api/v1/admin/subscriptions/people/${encodeURIComponent(person.id)}`);
@@ -1963,8 +1973,10 @@ async function personTools(person, tiers, currency, target) {
   const until = status ? new Intl.DateTimeFormat('uk', { dateStyle: 'long' }).format(new Date(status.expires_at)) : '';
   const tierSelect = el('select', { 'aria-label': 'Рівень' }, ...tiers.map((tier, index) => el('option', { value: String(index + 1), text: `${tier.name} (${moneyText(tier.price, currency)} на місяць)`, selected: status?.tier === index + 1 })));
   const months = input(status ? 0 : 1, { type: 'number', min: 0, max: 12, step: 1 });
+  // Why the streamer gave it, for their own journal below (В-690).
+  const grantNote = input('', { maxLength: 200, placeholder: 'Наприклад: переможець конкурсу 20.12' });
   const give = el('button', { class: 'primary', type: 'button', text: 'Видати', onclick: async () => {
-    if (await run(() => api('/api/v1/admin/subscriptions/grant', { method: 'POST', body: { person_id: person.id, tier: Number(tierSelect.value), months: Number(months.value) } }), 'Готово.')) refresh();
+    if (await run(() => api('/api/v1/admin/subscriptions/grant', { method: 'POST', body: { person_id: person.id, tier: Number(tierSelect.value), months: Number(months.value), note: grantNote.value } }), 'Готово.')) refresh();
   } });
   const revoke = status ? el('button', { class: 'danger', type: 'button', text: 'Забрати підписку', onclick: async () => {
     if (!confirm(`Забрати підписку в ${person.display_name}? Вона закінчиться зараз, валюта в гаманець не повернеться.`)) return;
@@ -1982,7 +1994,7 @@ async function personTools(person, tiers, currency, target) {
     const [year, month, day] = trialEnd.value.split('-').map(Number);
     if (!year) { flash('Виберіть день, коли пробна підписка закінчиться.', true); return; }
     const until = new Date(year, month - 1, day, 23, 59, 59, 999).getTime();
-    if (await run(() => api('/api/v1/admin/subscriptions/trial', { method: 'POST', body: { person_id: person.id, tier: Number(trialTier.value), until } }), 'Пробну підписку видано.')) refresh();
+    if (await run(() => api('/api/v1/admin/subscriptions/trial', { method: 'POST', body: { person_id: person.id, tier: Number(trialTier.value), until, note: grantNote.value } }), 'Пробну підписку видано.')) refresh();
   } });
   // A donation that went through on Donatello but never reached the wallet (requirement В-585).
   const paid = input('', { type: 'number', min: 1, step: 1, placeholder: '25' });
@@ -2010,6 +2022,7 @@ async function personTools(person, tiers, currency, target) {
     el('h3', { text: 'Видати підписку чи змінити рівень' }),
     el('p', { class: 'note', text: 'Безплатно для глядача. Щоб лише змінити рівень чинної підписки (вище чи нижче), поставте 0 місяців: кінець лишиться той самий, а вже використані хвилини цього місяця — використаними.' }),
     el('div', { class: 'grid-2' }, field('Рівень', tierSelect), field('Місяців', months, 'Від 0 до 12.')),
+    field('Примітка для себе', grantNote, 'За бажанням. Її видно лише вам, у списку «Що змінювали» нижче; діє й для пробної підписки.'),
     el('div', { class: 'row' }, give, revoke),
     trial ? el('h3', { text: 'Пробна підписка' }) : null,
     trial ? el('p', { class: 'note', text: 'Безплатно для глядача, до вибраного дня включно, потім закінчується сама. Місяці підписки вона не додає. Якщо глядач потім купить підписку, вона продовжить пробну.' }) : null,
@@ -2023,6 +2036,8 @@ async function personTools(person, tiers, currency, target) {
     el('p', { class: 'note', text: 'Ручна зміна з іншої причини: подарунок, повернення, виправлення помилки. Мінус списує. Примітку видно в історії гаманця й у журналі дій.' }),
     el('div', { class: 'grid-2' }, field(`Скільки (${currency.name_many})`, amount), field('Примітка', note)),
     adjust,
+    data.journal?.length ? el('details', { class: 'plain-question' }, el('summary', { text: 'Що змінювали в підписці' }), el('ul', { class: 'wallet-history' }, ...data.journal.map((entry) =>
+      el('li', { class: 'wallet-entry' }, el('span', { class: 'grow', text: `${journalLine(entry, tiers)} · ${entry.actor} · ${formatTime(entry.at)}` }))))) : null,
     data.history.length ? el('details', { class: 'plain-question' }, el('summary', { text: 'Історія гаманця' }), el('ul', { class: 'wallet-history' }, ...data.history.map((entry) =>
       el('li', { class: 'wallet-entry' }, el('span', { class: 'grow', text: `${kinds[entry.kind] || entry.kind}${entry.detail?.manual ? ' (зараховано вручну)' : ''}${entry.detail?.note ? `: ${entry.detail.note}` : ''}${entry.detail?.to ? `, отримувач: ${entry.detail.to}` : ''} · ${formatTime(entry.at)}` }),
         el('strong', { text: `${entry.amount > 0 ? '+' : '−'}${moneyText(Math.abs(entry.amount), currency)}` }))))) : null));
