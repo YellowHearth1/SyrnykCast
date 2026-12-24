@@ -33,6 +33,14 @@ impl SlidingWindow {
         }
     }
 
+    /// True when no event is left inside the window, so forgetting this limiter changes nothing.
+    #[must_use]
+    pub fn is_idle(&self, now_ms: u64) -> bool {
+        self.events
+            .back()
+            .is_none_or(|&last| now_ms.saturating_sub(last) >= self.window_ms.max(self.min_gap_ms))
+    }
+
     /// Milliseconds until the next event is allowed; zero means now.
     pub fn wait_ms(&mut self, now_ms: u64) -> u64 {
         self.prune(now_ms);

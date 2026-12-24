@@ -123,7 +123,8 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
 - **Connections from one address.** `axum::serve` sets no limits, so one address could keep thousands of connections open
   (a "slowloris"). The site now keeps at most 256 connections from one address and closes a connection that sends
   nothing in 30 s; one address keeps at most 40 chat connections and 32 players. A whole IPv6 /64 counts as one
-  address. Addresses of this computer and of home networks are not limited, because behind a local proxy or
+  address, also for the request limits (sign-in, uploads, chat messages); a flood of new addresses no longer resets
+  those limits. Connections from this computer and from home networks are not counted, because behind a local proxy or
   `cloudflared` all visitors come from one of them. A chat or program socket that stops reading for 20 s, or does
   not answer three pings, is closed.
 - **Answers of other services.** Sign-in through one's own Mastodon or PeerTube server, Fluxer, monobank, PrivatBank,

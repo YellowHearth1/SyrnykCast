@@ -267,9 +267,15 @@ impl RateLimiter {
             state.entries.clear();
         }
         if state.entries.len() > MAX_LIMITER_KEYS {
-            state.entries.clear();
+            // Counters with nothing left in their window are dropped first, so a flood of new
+            // addresses cannot wipe out the counters of the addresses being limited right now.
+            state.entries.retain(|_, window| !window.is_idle(now));
+            if state.entries.len() > MAX_LIMITER_KEYS {
+                state.entries.clear();
+            }
         }
-        let fingerprint = state.key.fingerprint(ip);
+        // A whole IPv6 /64 is one visitor: one home or one server can pick any address in it.
+        let fingerprint = state.key.fingerprint(syrnyk_media::address_group(ip));
         state
             .entries
             .entry((bucket, fingerprint))
@@ -630,6 +636,25 @@ mod tests {
         assert!(limiter.allow_at("t", other, 1, HOUR_MS * 4, start + 1));
         let fingerprints = limiter.state.lock().unwrap().entries.len();
         assert_eq!(fingerprints, 2);
+    }
+
+    #[test]
+    fn one_ipv6_network_is_one_visitor_and_new_addresses_do_not_reset_the_count() {
+        let limiter = RateLimiter::new().unwrap();
+        let start = limiter.state.lock().unwrap().key_born_ms;
+        let first: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let next: IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
+        assert!(limiter.allow_at("t", first, 1, HOUR_MS, start));
+        assert!(!limiter.allow_at("t", next, 1, HOUR_MS, start + 1));
+        // A flood of other addresses fills the table; the counter in use survives it.
+        let busy: IpAddr = "203.0.113.7".parse().unwrap();
+        assert!(limiter.allow_at("busy", busy, 1, HOUR_MS, start + 2));
+        for n in 0..(MAX_LIMITER_KEYS - 1) as u32 {
+            let stranger = IpAddr::V4(std::net::Ipv4Addr::from(0x0A00_0000 + n));
+            limiter.allow_at("flood", stranger, 5, 1, start + 3);
+        }
+        assert!(!limiter.allow_at("busy", busy, 1, HOUR_MS, start + 10));
+        assert!(limiter.state.lock().unwrap().entries.len() < MAX_LIMITER_KEYS);
     }
 
     #[test]
