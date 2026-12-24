@@ -18,10 +18,13 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/mod/tts/skip", post(skip))
 }
 
-/// What the reading page needs: whether reading is on. The page reads only what the server sends.
+/// What the reading page needs: whether reading is on, and whether viewers' pages read too. The
+/// pages read only what the server sends.
 async fn public_settings(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     let settings = tts::settings(&app).await?;
-    Ok(Json(json!({ "enabled": settings.enabled })))
+    Ok(Json(
+        json!({ "enabled": settings.enabled, "viewers": settings.viewers }),
+    ))
 }
 
 async fn admin_settings(

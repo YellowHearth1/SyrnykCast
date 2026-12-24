@@ -394,12 +394,37 @@ async function chatReadAloud(session) {
   await js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Озвучення чату');
     const box = [...card.querySelectorAll('label.check')].find((label) => label.textContent.includes('Читати')).querySelector('input');
     box.checked = true;
+    const viewers = [...card.querySelectorAll('select')].find((select) => select.closest('.field, label')?.textContent.includes('глядачам'));
+    viewers.value = 'on';
     [...card.querySelectorAll('button')].find((button) => button.textContent === 'Зберегти').click();`);
-  await until('reading saved', async () => (await inPage(session, 'fetch("/api/v1/tts").then((r) => r.json()).then((body) => arguments[0](body.enabled));', [])) === true);
+  await until('reading saved', async () => (await inPage(session, 'fetch("/api/v1/tts").then((r) => r.json()).then((body) => arguments[0](body.enabled && body.viewers === "on"));', [])) === true);
   errors = errors.concat(await visit(session, '/tts-overlay', '#tts[data-ready="true"]', 'tts-on'));
   const line = await js('return document.getElementById("tts-state").textContent;');
   check(!/вимкнено/.test(line) && /голос|Почати|не вміє/.test(line), `the reading page once reading is on: ${line}`);
   writeFileSync(join(results, 'webkit-tts.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // Viewers' pages read too: the first message to read brings the button into the player, on as
+  // the streamer chose; the viewer turns it off and the choice stays.
+  errors = errors.concat(await visit(session, '/', '.composer-field input', 'viewer-tts'));
+  check(!await js('return !!document.getElementById("tts");'), 'the reading button before anything is read');
+  // WebKitGTK here has no speech at all, so the page gets a stand-in voice that writes down what it says.
+  await js(`window.__spoken = [];
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    window.speechSynthesis = { getVoices: () => [{ name: 'Тест', lang: 'uk-UA', localService: true, voiceURI: 'test' }],
+      speak(utterance) { window.__spoken.push({ text: utterance.text, volume: utterance.volume }); setTimeout(() => utterance.onend?.(), 10); },
+      cancel() {}, addEventListener() {} };`);
+  const say = (text) => js(`const input = document.querySelector('.composer-field input'); input.value = ${JSON.stringify(text)};
+    input.closest('form').querySelector('button[type=submit]').click();`);
+  await say('%привіт глядачам');
+  await until('the reading button in the player', async () => js('const button = document.getElementById("tts"); return !!button && button.getClientRects().length > 0 && button.getAttribute("aria-pressed") === "true";'));
+  await until('the viewer\'s page reading aloud', async () => js('return window.__spoken.some((item) => item.text.endsWith(": привіт глядачам") && item.volume === 0.8);'));
+  writeFileSync(join(results, 'webkit-viewer-tts.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.getElementById("tts").click();');
+  check(await js('return document.getElementById("tts").getAttribute("aria-pressed") === "false" && JSON.parse(localStorage.getItem("syrnyk-viewer-tts")).on === false;'), 'turning the reading off on the viewer\'s page');
+  await say('%уже тихо');
+  await until('the next message in the chat', async () => js('return [...document.querySelectorAll(".msg")].some((node) => node.textContent.includes("уже тихо"));'));
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  check(await js('return !window.__spoken.some((item) => item.text.includes("уже тихо"));'), 'a viewer who turned reading off still hears the chat');
+  await js('localStorage.removeItem("syrnyk-viewer-tts");');
   await inPage(session, 'fetch("/api/v1/admin/tts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: false, mode: 'prefix', prefix: '%', max_chars: 200 })]);
   if (errors.length) throw new Error(`chat read aloud: ${errors.join('; ')}`);
 }

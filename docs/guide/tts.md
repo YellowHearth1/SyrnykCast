@@ -42,4 +42,18 @@ The page uses only voices that work without the network (a browser marks them as
 text to other services. With no Ukrainian voice, the page says so and reads with the chosen one. On Linux, voices
 come from speech-dispatcher; Chromium has none without the `--enable-speech-dispatcher` flag.
 
-The server's own voices (Piper, the same in every browser) and reading for viewers are the next steps.
+## For viewers
+
+In the «Озвучення чату» card, «Читати й глядачам на сторінці етеру» (read to viewers on the stream page too) has three
+choices:
+
+- **No, only your page** is the default. A viewer's stream page reads nothing and loads nothing for it.
+- **Yes, if the viewer turns it on in the player:** with the first message to read, a «Read the chat aloud» button
+  appears in the player, off.
+- **Yes, on from the start:** the same button, but on; a viewer turns it off with one press.
+
+Each viewer hears what you hear, in a voice of their own device that works without the network, with its own volume
+next to the button. The viewer's browser remembers their choice. Browsers start speaking only after the first touch on
+the page, so the first message may be read once the viewer presses something.
+
+The server's own voices (Piper, the same in every browser) are the next step; they need a new dependency.

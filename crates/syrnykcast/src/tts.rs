@@ -31,6 +31,20 @@ pub enum TtsMode {
     All,
 }
 
+/// Whether the viewers' own pages read aloud too (slice 2): each page speaks with its viewer's
+/// voices, at the viewer's volume, and the viewer can always turn it off.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ForViewers {
+    /// Only the streamer's reading page.
+    #[default]
+    Off,
+    /// A viewer may turn reading on in the player.
+    Choice,
+    /// Viewers' pages read from the start; a viewer may turn it off.
+    On,
+}
+
 /// What the streamer chose.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -48,6 +62,8 @@ pub struct TtsSettings {
     /// The reward for the channel's points whose text is read, whatever `mode` says; none reads
     /// no reward.
     pub reward_id: Option<String>,
+    /// Whether viewers' pages read too.
+    pub viewers: ForViewers,
 }
 
 impl Default for TtsSettings {
@@ -59,6 +75,7 @@ impl Default for TtsSettings {
             max_chars: 200,
             donations: true,
             reward_id: None,
+            viewers: ForViewers::Off,
         }
     }
 }
@@ -164,7 +181,12 @@ fn is_emote_code(word: &str) -> bool {
 pub async fn offer(app: &App, id: String, author: String, text: &str) -> Result<(), AppError> {
     let settings = settings(app).await?;
     if let Some(text) = spoken_text(&settings, text) {
-        app.publish(ServerEvent::Speak { id, author, text });
+        app.publish(ServerEvent::Speak {
+            id,
+            author,
+            text,
+            viewers: settings.viewers,
+        });
     }
     Ok(())
 }
@@ -183,7 +205,12 @@ pub async fn offer_support(
 ) -> Result<(), AppError> {
     let settings = settings(app).await?;
     if let Some(text) = support_text(&settings, amount, text) {
-        app.publish(ServerEvent::Speak { id, author, text });
+        app.publish(ServerEvent::Speak {
+            id,
+            author,
+            text,
+            viewers: settings.viewers,
+        });
     }
     Ok(())
 }
@@ -228,7 +255,12 @@ pub async fn offer_reward(
         ..settings
     };
     if let Some(text) = spoken_text(&all, text) {
-        app.publish(ServerEvent::Speak { id, author, text });
+        app.publish(ServerEvent::Speak {
+            id,
+            author,
+            text,
+            viewers: settings.viewers,
+        });
     }
     Ok(())
 }

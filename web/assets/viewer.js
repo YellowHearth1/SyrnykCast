@@ -907,10 +907,18 @@ async function main() {
     return checking;
   };
   loadTomatoes();
+  // The chat read aloud on this page (В-640): loaded only once the streamer lets viewers have it.
+  let reading = null;
+  const readAloud = (event) => {
+    if (!reading && (event.t !== 'speak' || !['choice', 'on'].includes(event.viewers))) return;
+    reading ??= import('./viewer-tts.js').then((module) => module.setupReading()).catch(() => null);
+    reading.then((handler) => handler?.handle(event));
+  };
   const chat = new Chat({ root, viewer: me.viewer, onStatus: showStatus, rules: me.chat_rules, admission: me.chat_admission,
     onEvent: (event) => {
       if (event.t === 'tomato' || event.t === 'tomatoes_changed') loadTomatoes().then((handler) => handler?.handle(event));
       else if (event.t === 'status') tomatoes?.then((handler) => handler?.handle(event));
+      if (event.t === 'speak' || event.t === 'speak_skip' || event.t === 'deleted') readAloud(event);
     } });
   await chat.start();
   watchVotesOverVideo(me.viewer, chat);

@@ -15558,6 +15558,8 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
     let spoken = expect(&mut page, |frame| frame["t"] == "speak").await;
     assert_eq!(spoken["text"], "привіт, глянь посилання");
     assert_eq!(spoken["author"], "Олена");
+    // Viewers' own pages stay silent unless the streamer lets them read.
+    assert_eq!(spoken["viewers"], "off");
 
     // A donation's words are read without the sign, the amount first.
     let donation = syrnykcast::chat::Donation {
@@ -15591,8 +15593,10 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
     syrnykcast::rewards::grant(&h.app, vec![(person, 10)])
         .await
         .unwrap();
-    let picked = json!({"enabled": true, "mode": "prefix", "prefix": "%", "max_chars": 40, "reward_id": read});
+    // This time viewers may turn reading on in their own player.
+    let picked = json!({"enabled": true, "mode": "prefix", "prefix": "%", "max_chars": 40, "reward_id": read, "viewers": "choice"});
     assert_eq!(owner.put("/api/v1/admin/tts", picked).await.0, 200);
+    assert_eq!(olena.get("/api/v1/tts").await.1["viewers"], "choice");
     let (status, taken) = olena
         .post(
             &format!("/api/v1/rewards/{quiet}/redeem"),
@@ -15609,6 +15613,7 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
     assert_eq!(status, 200, "{taken}");
     let rewarded = expect(&mut page, |frame| frame["t"] == "speak").await;
     assert_eq!(rewarded["text"], "слава Україні");
+    assert_eq!(rewarded["viewers"], "choice");
 
     // Stopping the reading is a moderator's power, never a viewer's.
     assert_eq!(olena.post("/api/v1/mod/tts/skip", json!({})).await.0, 403);

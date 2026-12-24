@@ -1,5 +1,6 @@
-// «Озвучення чату» (В-640, slice 1): which chat messages the streamer's own page reads aloud.
-// The page is /tts-overlay, opened in the streamer's browser or in OBS set to monitor only.
+// «Озвучення чату» (В-640): which chat messages the streamer's own page reads aloud, and whether
+// viewers' pages read them too. The page is /tts-overlay, opened in the streamer's browser or in
+// OBS set to monitor only.
 import { api, el } from './common.js';
 import { card, check, copyRow, field, input, run } from './admin-ui.js';
 
@@ -15,6 +16,10 @@ export function ttsCard() {
     const reward = el('select', {}, el('option', { value: '', text: 'Жодна', selected: !settings.reward_id }),
       ...rewards.map((item) => el('option', { value: item.id, text: item.title, selected: item.id === settings.reward_id })));
     const donations = check('Читати й слова донатів, без знака, спершу суму', settings.donations);
+    const viewers = el('select', {},
+      el('option', { value: 'off', text: 'Ні, лише ваша сторінка', selected: settings.viewers === 'off' }),
+      el('option', { value: 'choice', text: 'Так, якщо глядач увімкне в програвачі', selected: settings.viewers === 'choice' }),
+      el('option', { value: 'on', text: 'Так, одразу ввімкнено; глядач може вимкнути', selected: settings.viewers === 'on' }));
     box.replaceChildren(
       el('p', { class: 'note', text: 'Сторінка нижче читає вибрані повідомлення голосом вашого комп\'ютера. Її чуєте лише ви: відкрийте її в браузері або додайте в OBS як «Браузер» і в «Розширених властивостях звуку» поставте «Лише моніторинг». Звук, що потрапив в етер, глядач уже не вимкне.' }),
       copyRow('Адреса сторінки озвучення', `${location.origin}/tts-overlay`).node,
@@ -24,8 +29,9 @@ export function ttsCard() {
       field('Найдовший текст, символів', length, 'Від 20 до 500. Довше повідомлення обрізається.'),
       donations,
       field('Нагорода за бали, чий текст читається', reward, 'Текст, який глядач пише до цієї нагороди, читається без знака.'),
+      field('Читати й глядачам на сторінці етеру', viewers, 'Кожен глядач чує те саме голосом свого пристрою, з окремою гучністю, і будь-коли вимикає. Браузер починає читати після першого дотику до сторінки.'),
       el('p', { class: 'note', text: 'Читається той самий текст, що показує чат після фільтра слів. Посилання читаються як «посилання», емоджі каналу пропускаються. Модератор зупиняє поточне читання в меню повідомлення.' }),
-      el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api('/api/v1/admin/tts', { method: 'PUT', body: { enabled: enabled.box.checked, mode: mode.value, prefix: prefix.value.trim(), max_chars: Number(length.value) || 200, donations: donations.box.checked, reward_id: reward.value || null } })) }));
+      el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api('/api/v1/admin/tts', { method: 'PUT', body: { enabled: enabled.box.checked, mode: mode.value, prefix: prefix.value.trim(), max_chars: Number(length.value) || 200, donations: donations.box.checked, reward_id: reward.value || null, viewers: viewers.value } })) }));
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   return card('Озвучення чату', box);
 }

@@ -121,6 +121,8 @@ pub enum ServerEvent {
         author: String,
         /// The words to read.
         text: String,
+        /// Whether viewers' pages read it too.
+        viewers: crate::tts::ForViewers,
     },
     /// A moderator stopped what the reading page reads now.
     SpeakSkip,
