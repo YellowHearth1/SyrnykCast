@@ -44,6 +44,9 @@ async function createOwner() {
 
 // Collects script errors from the moment the page's scripts run: WebDriver has no console log in
 // WebKit, so the page keeps them itself.
+/** Red text that is a failure of the page's own code rather than a message for people. */
+const CODE_FAILED = 'return [...document.querySelectorAll(".err")].map((node) => node.textContent).filter((text) => /uninitiali[sz]ed|before initiali[sz]ation|is not defined|is not a function|is not an object|undefined is not|null is not|Cannot read|Can.t find variable/.test(text));';
+
 const WATCH = `
   if (!window.__errors) {
     window.__errors = [];
@@ -379,12 +382,21 @@ async function namedButtons(session) {
     const late = await js('return window.__errors || [];');
     for (const error of new Set([...errors, ...late])) problems.push(`${path}: ${error}`);
     // A card catches its own failure and prints it in red, so the page has no error to report.
-    const broken = await js('return [...document.querySelectorAll(".err")].map((node) => node.textContent).filter((text) => /uninitiali[sz]ed|before initiali[sz]ation|is not defined|is not a function|is not an object|undefined is not|null is not|Cannot read|Can\'t find variable/.test(text));');
-    for (const text of broken) problems.push(`${path}: a card failed: ${text}`);
+    for (const text of await js(CODE_FAILED)) problems.push(`${path}: a card failed: ${text}`);
     const found = await js(nameless);
     if (found.length) problems.push(`buttons with no name on ${path}: ${JSON.stringify(found)}`);
     const fields = await js(unlabelled);
     if (fields.length) problems.push(`fields with no label on ${path}: ${JSON.stringify(fields)}`);
+  }
+  // Every other page, overlays for OBS included, opens without an error in its code.
+  for (const path of ['/setup', '/offline', '/privacy', '/recordings', '/clips', '/region', '/chat', '/emotes', '/alerts', '/chat-overlay', '/votes-overlay', '/goals-overlay', '/qr', '/check', '/requests/player', '/latency', '/latency/source']) {
+    const errors = await visit(session, path, 'body', `page-${path.slice(1).replaceAll('/', '-')}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const late = await js('return window.__errors || [];');
+    // Controls without a name and low contrast are checked on the pages people use above.
+    const failed = [...errors, ...late].filter((error) => !/^(a control without a name|text hard to read)/.test(error));
+    for (const error of new Set(failed)) problems.push(`${path}: ${error}`);
+    for (const text of await js(CODE_FAILED)) problems.push(`${path}: a part failed: ${text}`);
   }
   check(!problems.length, problems.join('\n'));
 }
