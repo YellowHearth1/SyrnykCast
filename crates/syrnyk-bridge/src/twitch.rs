@@ -18,6 +18,20 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 pub const HELIX_URL: &str = "https://api.twitch.tv/helix";
 /// Production EventSub address.
 pub const EVENTSUB_URL: &str = "wss://eventsub.wss.twitch.tv/ws";
+/// The largest EventSub frame taken.
+const EVENTSUB_FRAME_BYTES: usize = 1024 * 1024;
+
+/// True when `next` has the scheme, host and port of `configured`.
+fn same_service(next: &str, configured: &str) -> bool {
+    match (url::Url::parse(next), url::Url::parse(configured)) {
+        (Ok(next), Ok(configured)) => {
+            next.scheme() == configured.scheme()
+                && next.host_str() == configured.host_str()
+                && next.port_or_known_default() == configured.port_or_known_default()
+        }
+        _ => false,
+    }
+}
 /// Production token endpoint.
 pub const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
 /// Scopes the bot account must grant.
@@ -1160,10 +1174,15 @@ impl TwitchClient {
         seen: &mut SeenMessages,
         failures: &mut u32,
     ) -> SessionEnd {
-        let (mut socket, _) = match tokio_tungstenite::connect_async(url).await {
-            Ok(connection) => connection,
-            Err(_) => return SessionEnd::Lost("не вдалося з'єднатися з EventSub".into()),
-        };
+        // EventSub frames are small; the library would otherwise take 64 MiB.
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(EVENTSUB_FRAME_BYTES))
+            .max_frame_size(Some(EVENTSUB_FRAME_BYTES));
+        let (mut socket, _) =
+            match tokio_tungstenite::connect_async_with_config(url, Some(config), false).await {
+                Ok(connection) => connection,
+                Err(_) => return SessionEnd::Lost("не вдалося з'єднатися з EventSub".into()),
+            };
         let mut keepalive =
             Duration::from_secs(DEFAULT_KEEPALIVE_SECONDS + KEEPALIVE_GRACE_SECONDS);
         loop {
@@ -1217,7 +1236,11 @@ impl TwitchClient {
                     }
                 }
                 "session_reconnect" => {
-                    if let Some(next) = envelope.payload["session"]["reconnect_url"].as_str() {
+                    // Only an address of the same service is followed: a reconnect elsewhere
+                    // would take the subscriptions and the chat with it.
+                    if let Some(next) = envelope.payload["session"]["reconnect_url"].as_str()
+                        && same_service(next, &self.config.eventsub_url)
+                    {
                         return SessionEnd::Reconnect(next.to_owned());
                     }
                 }
@@ -1253,6 +1276,24 @@ impl TwitchClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eventsub_reconnects_only_to_the_same_service() {
+        assert!(same_service(
+            "wss://eventsub.wss.twitch.tv/ws?id=abc",
+            EVENTSUB_URL
+        ));
+        assert!(!same_service("wss://example.org/ws", EVENTSUB_URL));
+        assert!(!same_service(
+            "ws://eventsub.wss.twitch.tv/ws",
+            EVENTSUB_URL
+        ));
+        assert!(!same_service(
+            "wss://eventsub.wss.twitch.tv:8443/ws",
+            EVENTSUB_URL
+        ));
+        assert!(!same_service("not a url", EVENTSUB_URL));
+    }
 
     fn version(id: &str, url: &str) -> Value {
         json!({"id": id, "title": format!("v{id}"), "image_url_2x": url})
