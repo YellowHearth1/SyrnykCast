@@ -27,6 +27,10 @@ use tokio::sync::{oneshot, watch};
 
 /// A connection that has not finished its handshake by now is abandoned.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Players open at once from one address outside home networks. A household, a café or a mobile
+/// network that puts many phones behind one address stays below this; one stranger with a real
+/// WebRTC stack cannot take all the viewer places of a small server.
+pub const VIEWERS_PER_ADDRESS: usize = 32;
 /// Upper bound for how long the loop sleeps without looking at commands.
 const MAX_IDLE: Duration = Duration::from_millis(50);
 /// The same with no session at all. Every command rings the bell (a datagram to the relay's own
@@ -94,6 +98,9 @@ pub enum RelayError {
     /// The relay reached its viewer limit.
     #[error("the viewer limit has been reached")]
     Full,
+    /// One address already watches [`VIEWERS_PER_ADDRESS`] times.
+    #[error("too many players from one address")]
+    TooManyFromOneAddress,
     /// The relay thread is gone.
     #[error("the media relay is not running")]
     Stopped,
@@ -256,6 +263,8 @@ enum Command {
     Start {
         role: Role,
         offer: String,
+        /// Where a viewer's request came from, for [`VIEWERS_PER_ADDRESS`].
+        from: Option<IpAddr>,
         /// The layer a viewer starts with, so the first pictures are already the right size.
         quality: QualityChoice,
         reply: oneshot::Sender<Result<StartedSession, RelayError>>,
@@ -391,11 +400,13 @@ impl MediaRelay {
         role: Role,
         offer: String,
         quality: QualityChoice,
+        from: Option<IpAddr>,
     ) -> Result<StartedSession, RelayError> {
         let (reply, answer) = oneshot::channel();
         self.order(Command::Start {
             role,
             offer,
+            from,
             quality,
             reply,
         })?;
@@ -407,7 +418,7 @@ impl MediaRelay {
     /// # Errors
     /// Returns [`RelayError`] when the offer is unusable.
     pub async fn publish(&self, offer: String) -> Result<StartedSession, RelayError> {
-        self.start_session(Role::Publisher, offer, QualityChoice::High)
+        self.start_session(Role::Publisher, offer, QualityChoice::High, None)
             .await
     }
 
@@ -421,7 +432,23 @@ impl MediaRelay {
         offer: String,
         quality: QualityChoice,
     ) -> Result<StartedSession, RelayError> {
-        self.start_session(Role::Viewer, offer, quality).await
+        self.start_session(Role::Viewer, offer, quality, None).await
+    }
+
+    /// Like [`Self::watch`] for a request from `from`: one address outside home networks gets at
+    /// most [`VIEWERS_PER_ADDRESS`] players at once.
+    ///
+    /// # Errors
+    /// Returns [`RelayError`] when the offer is unusable, the relay is full or that address
+    /// already watches as many times as it may.
+    pub async fn watch_from(
+        &self,
+        offer: String,
+        quality: QualityChoice,
+        from: IpAddr,
+    ) -> Result<StartedSession, RelayError> {
+        self.start_session(Role::Viewer, offer, quality, Some(from))
+            .await
     }
 
     /// Ends a session.
@@ -511,6 +538,8 @@ struct Session {
     announce: SocketAddr,
     created: Instant,
     connected: bool,
+    /// Where a viewer's request came from, when the server told the relay.
+    from: Option<IpAddr>,
     video_mid: Option<Mid>,
     audio_mid: Option<Mid>,
     quality: QualityChoice,
@@ -539,6 +568,7 @@ impl Session {
             announce,
             created: Instant::now(),
             connected: false,
+            from: None,
             video_mid: None,
             audio_mid: None,
             quality: QualityChoice::High,
@@ -993,11 +1023,12 @@ impl Relay {
                 Ok(Command::Start {
                     role,
                     offer,
+                    from,
                     quality,
                     reply,
                 }) => {
                     // The caller may have gone away; the session then times out by itself.
-                    let _ = reply.send(self.start_session(role, &offer, quality));
+                    let _ = reply.send(self.start_session(role, &offer, quality, from));
                 }
                 Ok(Command::Close { id }) => {
                     if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
@@ -1034,6 +1065,7 @@ impl Relay {
         role: Role,
         offer: &str,
         quality: QualityChoice,
+        from: Option<IpAddr>,
     ) -> Result<StartedSession, RelayError> {
         if role == Role::Viewer {
             let viewers = self
@@ -1043,6 +1075,16 @@ impl Relay {
                 .count();
             if viewers >= self.config.max_viewers {
                 return Err(RelayError::Full);
+            }
+            if let Some(from) = from.filter(|from| !home_network(*from)) {
+                let same = self
+                    .sessions
+                    .iter()
+                    .filter(|s| s.role == Role::Viewer && s.from == Some(from))
+                    .count();
+                if same >= VIEWERS_PER_ADDRESS {
+                    return Err(RelayError::TooManyFromOneAddress);
+                }
             }
         }
         let offer = SdpOffer::from_sdp_string(offer).map_err(|_| RelayError::BadOffer)?;
@@ -1102,6 +1144,7 @@ impl Relay {
         self.next_id += 1;
         let mut session = Session::new(id, role, rtc, self.config.announce);
         session.quality = quality;
+        session.from = from;
         self.sessions.push(session);
         self.next_deadline = Instant::now();
         Ok(StartedSession {
@@ -1600,15 +1643,23 @@ impl Relay {
     }
 }
 
+/// Whether an address belongs to this computer or to a home or office network. Such addresses
+/// get no per-address limits: many viewers can arrive through one local reverse proxy that the
+/// configuration does not name, and a home network is the streamer's own.
+#[must_use]
+pub fn home_network(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(mapped) => home_network(IpAddr::V4(mapped)),
+            None => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        },
+    }
+}
+
 /// A datagram from a private network was addressed to the local candidate.
 fn local_destination(local: Option<SocketAddr>, source: SocketAddr) -> Option<SocketAddr> {
-    let is_local = match source.ip() {
-        std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
-        std::net::IpAddr::V6(ip) => {
-            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
-        }
-    };
-    local.filter(|_| is_local)
+    local.filter(|_| home_network(source.ip()))
 }
 
 fn layer_for(quality: QualityChoice, ranked: &[(Option<Rid>, u32)]) -> Option<Option<Rid>> {
@@ -1657,6 +1708,52 @@ mod tests {
     }
 
     #[test]
+    fn one_address_outside_home_networks_gets_a_limited_number_of_players() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 500,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let stranger = IpAddr::from([203, 0, 113, 5]);
+        let start = |relay: &mut Relay, from| {
+            relay.start_session(
+                Role::Viewer,
+                &viewer_offer(),
+                QualityChoice::High,
+                Some(from),
+            )
+        };
+        for _ in 0..VIEWERS_PER_ADDRESS {
+            start(&mut relay, stranger).unwrap();
+        }
+        assert!(matches!(
+            start(&mut relay, stranger),
+            Err(RelayError::TooManyFromOneAddress)
+        ));
+        // Another address and a home network are not affected.
+        start(&mut relay, IpAddr::from([203, 0, 113, 6])).unwrap();
+        for _ in 0..VIEWERS_PER_ADDRESS + 2 {
+            start(&mut relay, IpAddr::from([127, 0, 0, 1])).unwrap();
+            start(&mut relay, IpAddr::from([192, 168, 1, 10])).unwrap();
+        }
+        // A closed player frees a place.
+        let first = relay
+            .sessions
+            .iter()
+            .position(|s| s.from == Some(stranger))
+            .unwrap();
+        relay.sessions.remove(first);
+        start(&mut relay, stranger).unwrap();
+        assert!(home_network("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(!home_network("2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
     fn new_sessions_get_the_address_announced_now_and_running_ones_keep_theirs() {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let bind = socket.local_addr().unwrap();
@@ -1672,7 +1769,7 @@ mod tests {
         };
         let mut relay = Relay::new(socket, config, inbox, status);
         let first = relay
-            .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High)
+            .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High, None)
             .unwrap();
         assert!(
             first.answer.contains("198.51.100.7 3478"),
@@ -1682,7 +1779,7 @@ mod tests {
         commands.send(Command::Announce(after.ip())).unwrap();
         assert!(relay.handle_commands());
         let second = relay
-            .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High)
+            .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High, None)
             .unwrap();
         assert!(
             second.answer.contains("203.0.113.9 3478") && !second.answer.contains("198.51.100.7"),

@@ -79,6 +79,7 @@ use tower_http::compression::CompressionLayer;
 /// Largest accepted request body. Custom CSS and HTML are the biggest legitimate payloads.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
+pub(crate) use chat::OpenSockets;
 pub(crate) use games::store_game_cover;
 
 /// What a viewer reads when a page from before the free-site switch offers something paid (В-588).

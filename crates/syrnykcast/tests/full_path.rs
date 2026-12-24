@@ -15982,3 +15982,28 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
     let _ = second.kill();
     let _ = second.wait();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_connections_close_cleanly_and_the_home_network_is_not_limited() {
+    // The per-address limit is a unit test in http/chat.rs; here the server is reached from this
+    // computer, as behind a local proxy the configuration does not name, so more than one stranger
+    // may keep open must still work, and every closed tab gives its place back.
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut open = Vec::new();
+    for _ in 0..45 {
+        open.push(owner.socket().await);
+    }
+    for mut socket in open {
+        socket.close(None).await.unwrap();
+    }
+    let mut left = usize::MAX;
+    for _ in 0..50 {
+        left = h.app.chat_sockets.lock().unwrap().0;
+        if left == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(left, 0, "closed chat connections kept their places");
+}

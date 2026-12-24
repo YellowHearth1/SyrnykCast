@@ -17,7 +17,9 @@ use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 use syrnyk_core::chat::Platform;
 use syrnyk_core::pacing::SlidingWindow;
@@ -27,6 +29,11 @@ use tokio::sync::broadcast::error::RecvError;
 /// Largest chat frame from a browser: the longest message the site allows (2000 characters,
 /// at most `chat_guard::MAX_BYTES`) with room for the JSON around it.
 const MAX_FRAME_BYTES: usize = 24 * 1024;
+/// Open chat connections from one address: a family or a dormitory behind one router with many
+/// tabs stays well below this, and one stranger cannot hold thousands.
+const SOCKETS_PER_ADDRESS: u32 = 40;
+/// Open chat connections in all; a small server would run out of memory long before this.
+const SOCKETS_IN_ALL: usize = 50_000;
 /// Keeps connections alive through proxies and mobile networks.
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 /// Frames one connection may send in [`FRAME_WINDOW_MS`]. A person writes far fewer: the chat
@@ -143,10 +150,79 @@ async fn websocket(
         return Err(ApiError::Forbidden);
     }
     let viewer = current_viewer(&app, &headers).await?;
+    let slot =
+        SocketSlot::take(&app, client_ip(&app, &headers, peer.0)).ok_or(ApiError::TooMany)?;
     Ok(upgrade
         .max_message_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| run_socket(app, socket, viewer))
+        .on_upgrade(move |socket| async move {
+            run_socket(Arc::clone(&app), socket, viewer).await;
+            drop(slot);
+        })
         .into_response())
+}
+
+/// Open chat connections: all of them together, and from each address.
+pub type OpenSockets = (usize, HashMap<IpAddr, u32>);
+
+/// Counts one more connection from `address`, unless that address or the server has as many as
+/// it may.
+fn take_place(open: &mut OpenSockets, address: IpAddr) -> bool {
+    let (total, each) = open;
+    let count = each.entry(address).or_default();
+    // Behind a local reverse proxy that the configuration does not name, every viewer comes from
+    // one home-network address.
+    let crowded = *count >= SOCKETS_PER_ADDRESS && !syrnyk_media::home_network(address);
+    if crowded || *total >= SOCKETS_IN_ALL {
+        if *count == 0 {
+            each.remove(&address);
+        }
+        return false;
+    }
+    *count += 1;
+    *total += 1;
+    true
+}
+
+/// Forgets one connection from `address`.
+fn free_place(open: &mut OpenSockets, address: IpAddr) {
+    let (total, each) = open;
+    if let Some(count) = each.get_mut(&address) {
+        *count -= 1;
+        *total -= 1;
+        if *count == 0 {
+            each.remove(&address);
+        }
+    }
+}
+
+/// One open chat connection counted against its address until it closes.
+struct SocketSlot {
+    app: Arc<App>,
+    address: IpAddr,
+}
+
+impl SocketSlot {
+    fn take(app: &Arc<App>, address: IpAddr) -> Option<Self> {
+        let mut open = app
+            .chat_sockets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        take_place(&mut open, address).then(|| Self {
+            app: Arc::clone(app),
+            address,
+        })
+    }
+}
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        let mut open = self
+            .app
+            .chat_sockets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        free_place(&mut open, self.address);
+    }
 }
 
 #[derive(Deserialize)]
@@ -733,5 +809,31 @@ mod tests {
         }
         assert_eq!(gate.admit(1_000 + FRAME_WINDOW_MS), Admission::Handle);
         assert_eq!(gate.over, 0);
+    }
+
+    #[test]
+    fn one_address_outside_home_networks_keeps_a_limited_number_of_connections() {
+        let mut open = super::OpenSockets::default();
+        let stranger: std::net::IpAddr = "203.0.113.7".parse().unwrap();
+        for _ in 0..super::SOCKETS_PER_ADDRESS {
+            assert!(super::take_place(&mut open, stranger));
+        }
+        assert!(!super::take_place(&mut open, stranger));
+        assert!(super::take_place(&mut open, "203.0.113.8".parse().unwrap()));
+        for _ in 0..super::SOCKETS_PER_ADDRESS + 5 {
+            assert!(super::take_place(&mut open, "127.0.0.1".parse().unwrap()));
+        }
+        super::free_place(&mut open, stranger);
+        assert!(super::take_place(&mut open, stranger));
+        let total = 2 * super::SOCKETS_PER_ADDRESS as usize + 6;
+        assert_eq!(open.0, total);
+        // Everything closed leaves nothing behind.
+        for address in ["203.0.113.7", "203.0.113.8", "127.0.0.1"] {
+            let address = address.parse().unwrap();
+            while open.1.contains_key(&address) {
+                super::free_place(&mut open, address);
+            }
+        }
+        assert_eq!(open, (0, std::collections::HashMap::new()));
     }
 }

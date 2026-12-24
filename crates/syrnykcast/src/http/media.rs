@@ -57,7 +57,7 @@ fn relay_error(error: RelayError) -> ApiError {
         RelayError::BadOffer | RelayError::Negotiation => {
             ApiError::BadRequest("Не вдалося узгодити з'єднання.".into())
         }
-        RelayError::Full => ApiError::TooMany,
+        RelayError::Full | RelayError::TooManyFromOneAddress => ApiError::TooMany,
         RelayError::Stopped | RelayError::Socket(_) => ApiError::Internal,
     }
 }
@@ -162,12 +162,14 @@ async fn watch(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Response> {
-    limit(&app, "whep", client_ip(&app, &headers, peer.0), 30, 60_000)?;
+    let from = client_ip(&app, &headers, peer.0);
+    limit(&app, "whep", from, 30, 60_000)?;
     let session = app
         .media
-        .watch(
+        .watch_from(
             sdp_text(&headers, &body)?,
             starting_quality(query.quality.as_deref()),
+            from,
         )
         .await
         .map_err(relay_error)?;

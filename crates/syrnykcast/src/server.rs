@@ -144,6 +144,7 @@ pub async fn build(
         media_sessions: Mutex::new(HashMap::new()),
         directory: Mutex::new(crate::directory::DirectoryStatus::default()),
         chat_limits: Mutex::new(HashMap::new()),
+        chat_sockets: Mutex::new((0, HashMap::new())),
         friend_shoutouts: Mutex::default(),
         link_codes: Mutex::default(),
         webhook_queue,

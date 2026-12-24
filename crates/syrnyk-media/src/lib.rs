@@ -18,4 +18,7 @@ pub mod tcp;
 pub mod timeline;
 pub mod transcode;
 
-pub use relay::{MediaRelay, QualityChoice, RelayConfig, RelayError, RelayStatus};
+pub use relay::{
+    MediaRelay, QualityChoice, RelayConfig, RelayError, RelayStatus, VIEWERS_PER_ADDRESS,
+    home_network,
+};

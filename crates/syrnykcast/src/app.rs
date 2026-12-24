@@ -310,6 +310,9 @@ pub struct App {
     pub directory: Mutex<crate::directory::DirectoryStatus>,
     /// Last message time of each person, for slow mode and flood control.
     pub chat_limits: Mutex<HashMap<String, SlidingWindow>>,
+    /// Open chat connections from each address, so that one address cannot keep thousands open.
+    /// The first number is all of them together.
+    pub chat_sockets: Mutex<crate::http::OpenSockets>,
     /// Webhook delivery queue.
     pub webhook_queue: tokio::sync::mpsc::Sender<crate::webhooks::Job>,
     /// Links whose previews the background worker fetches (`link_previews`).
