@@ -101,9 +101,17 @@ fn protect_files(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Shared database handle.
+/// Shared database handle: the one connection that writes, and one more that only reads.
+///
+/// SQLite in WAL mode lets a reader work while the writer writes, but one connection does one
+/// thing at a time. Long counts (the streamer's statistics, the ratings) go through
+/// [`Db::read`], so the chat, sign-ins and everything else on [`Db::run`] do not wait for them:
+/// with a million messages the chat history waited 1.7 s while the statistics were counted.
 #[derive(Clone)]
-pub struct Db(Arc<Mutex<Connection>>);
+pub struct Db {
+    writer: Arc<Mutex<Connection>>,
+    reader: Arc<Mutex<Connection>>,
+}
 
 impl Db {
     /// Opens the database and applies pending migrations.
@@ -130,7 +138,17 @@ impl Db {
             )?;
             transaction.commit()?;
         }
-        Ok(Self(Arc::new(Mutex::new(connection))))
+        let reader = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        reader.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY; PRAGMA query_only = ON;",
+        )?;
+        Ok(Self {
+            writer: Arc::new(Mutex::new(connection)),
+            reader: Arc::new(Mutex::new(reader)),
+        })
     }
 
     /// Runs a closure with the connection on a blocking thread.
@@ -142,7 +160,27 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
-        let shared = Arc::clone(&self.0);
+        Self::on(Arc::clone(&self.writer), work).await
+    }
+
+    /// Like [`Db::run`] on the connection that only reads, for long counts that must not hold
+    /// up the rest of the site. It sees what was written before it started; a write fails.
+    ///
+    /// # Errors
+    /// Returns the closure's error, or [`DbError::Worker`] if the thread failed.
+    pub async fn read<T, F>(&self, work: F) -> Result<T, DbError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
+        Self::on(Arc::clone(&self.reader), work).await
+    }
+
+    async fn on<T, F>(shared: Arc<Mutex<Connection>>, work: F) -> Result<T, DbError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
         tokio::task::spawn_blocking(move || {
             let mut connection = shared.lock().unwrap_or_else(PoisonError::into_inner);
             work(&mut connection)
@@ -190,5 +228,55 @@ mod tests {
         assert!(plans[4].contains("person_roles_role"), "{}", plans[4]);
         assert!(plans[5].contains("sessions_person"), "{}", plans[5]);
         assert!(plans[6].contains("messages_notices"), "{}", plans[6]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_count_does_not_hold_up_writes() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-db-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("test.db")).unwrap();
+        // A count that takes a while, as the statistics of a large site do.
+        let reading = {
+            let db = db.clone();
+            tokio::spawn(async move {
+                db.read(|db| {
+                    db.query_row(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000000)
+                         SELECT COUNT(*) FROM n",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                })
+                .await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let started = std::time::Instant::now();
+        db.run(|db| db.execute("INSERT INTO settings (key, value) VALUES ('k', 'v')", []))
+            .await
+            .unwrap();
+        let write_took = started.elapsed();
+        assert_eq!(reading.await.unwrap().unwrap(), 3_000_000);
+        let read_too = started.elapsed();
+        assert!(
+            write_took * 4 < read_too,
+            "the write waited for the count: {write_took:?} of {read_too:?}"
+        );
+        // The reader sees what was written and cannot write itself.
+        let value: String = db
+            .read(|db| {
+                db.query_row("SELECT value FROM settings WHERE key = 'k'", [], |row| {
+                    row.get(0)
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(value, "v");
+        assert!(
+            db.read(|db| db.execute("DELETE FROM settings", []))
+                .await
+                .is_err()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

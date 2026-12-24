@@ -247,7 +247,7 @@ pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError
     let since = period.since(now);
     Ok(app
         .db
-        .run(move |db| {
+        .read(move |db| {
             let streams = streams(db, since, now)?;
             let mut statement = db.prepare(&format!(
                 "SELECT platform, COUNT(*) AS n FROM messages WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1
@@ -377,7 +377,7 @@ async fn count_ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
     let free_site = app.site().free_site;
     Ok(app
         .db
-        .run(move |db| {
+        .read(move |db| {
             let chatters = entries(
                 db,
                 &format!(
@@ -525,7 +525,7 @@ pub async fn streams_csv(app: &App, period: Period) -> Result<String, AppError> 
     let since = period.since(now);
     let rows: Vec<[String; 7]> = app
         .db
-        .run(move |db| {
+        .read(move |db| {
             let mut statement = db.prepare(&format!(
                 "SELECT datetime(s.started_at / 1000, 'unixepoch'),
                         COALESCE(datetime(s.ended_at / 1000, 'unixepoch'), ''),

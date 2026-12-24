@@ -87,7 +87,7 @@ pub async fn summary(app: &App) -> Result<Summary, AppError> {
     let month = now - MONTH_MS;
     Ok(app
         .db
-        .run(move |db| {
+        .read(move |db| {
             let count = |sql: &str, since: i64| -> rusqlite::Result<i64> {
                 db.query_row(sql, [since], |row| row.get(0))
             };
