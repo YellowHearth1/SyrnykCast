@@ -99,6 +99,7 @@ pub(super) async fn owner_credentials(app: &App) -> ApiResult<Option<(String, St
 
 /// Checks a password on a blocking thread, because Argon2 is deliberately slow.
 pub(super) async fn password_matches(password: String, hash: String) -> ApiResult<bool> {
+    let _slot = hashing_slot(HASHING_WAIT).await?;
     tokio::task::spawn_blocking(move || verify_password(&password, &hash))
         .await
         .map_err(|_| ApiError::Internal)
@@ -106,11 +107,30 @@ pub(super) async fn password_matches(password: String, hash: String) -> ApiResul
 
 /// Hashes a new password on a blocking thread, because Argon2 is deliberately slow.
 pub(super) async fn new_password_hash(password: String) -> ApiResult<String> {
+    let _slot = hashing_slot(HASHING_WAIT).await?;
     Ok(
         tokio::task::spawn_blocking(move || hash_password(&password))
             .await
             .map_err(|_| ApiError::Internal)??,
     )
+}
+
+/// Passwords checked at the same time. Each check takes a core for about 0.4 s on purpose, so
+/// guesses from many addresses at once could otherwise fill the whole processor and stop the stream.
+const HASHING_AT_ONCE: usize = 2;
+/// How long a check waits for its turn before the visitor is asked to try again later.
+const HASHING_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+static HASHING: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(HASHING_AT_ONCE));
+
+async fn hashing_slot(
+    wait: std::time::Duration,
+) -> ApiResult<tokio::sync::SemaphorePermit<'static>> {
+    match tokio::time::timeout(wait, HASHING.acquire()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::TooMany),
+    }
 }
 
 #[derive(Deserialize)]
@@ -892,5 +912,27 @@ impl From<LoginError> for ApiError {
             LoginError::App(error) => AppError::into(error),
             other => Self::BadRequest(other.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn password_checks_take_turns_and_a_long_queue_is_turned_away() {
+        let mut held = Vec::new();
+        for _ in 0..HASHING_AT_ONCE {
+            held.push(HASHING.acquire().await.unwrap());
+        }
+        let waited = hashing_slot(std::time::Duration::from_millis(50)).await;
+        assert!(matches!(waited, Err(ApiError::TooMany)));
+        drop(held);
+        assert!(
+            hashing_slot(std::time::Duration::from_millis(50))
+                .await
+                .is_ok()
+        );
     }
 }

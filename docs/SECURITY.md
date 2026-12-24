@@ -132,6 +132,9 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
 - **Large uploads.** The routes for alert pictures, sounds and fonts and for one's own sticker and emoji packs read
   the whole body, up to 64 MiB, before they checked who sent it; a stranger could make the server hold many such bodies.
   Like the other uploads, they now refuse before the body is read.
+- **Password checks.** Each check takes a processor core for about 0.4 s on purpose. With sign-in from the internet
+  allowed, guesses from many addresses at once could fill the processor; now at most two passwords are checked at a time,
+  and a guess that waits more than 10 s for its turn is asked to try again later.
 - **Database under load.** Long counts (the streamer's statistics, the ratings) held the only database connection, so the
   chat waited: 1.7 s for the chat history with a million messages. They now use a read-only connection.
 - **Checks.** ESLint (when installed) and WebKit now also look for failing code in every panel card and on every page.
