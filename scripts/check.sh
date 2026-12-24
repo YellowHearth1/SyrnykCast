@@ -26,6 +26,9 @@ fi
 
 step "Браузерні скрипти"
 for file in web/assets/*.js web/assets/locales/*.js web/sw.js; do node --check --input-type=module < "$file"; done
+if command -v eslint >/dev/null 2>&1; then
+  eslint --no-config-lookup -c web-tests/eslint.config.mjs web/assets/*.js web/assets/locales/*.js web/sw.js apps/syrnykcast-app/ui/*.js web-tests/*.mjs || exit 1
+fi
 
 step "Переклади: у кожній мові ключі й змінні англійської (В-744)"
 node scripts/locales.mjs
