@@ -27,7 +27,7 @@ fn latest_error(error: LatestError) -> ApiError {
 }
 
 /// What the card shows; `null` while it is off or has nothing yet.
-async fn shown(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub(super) async fn shown(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(latest::shown(&app).await?)?))
 }
 

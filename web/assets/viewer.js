@@ -443,6 +443,19 @@ let channelData = null;
 const renderedAbout = new WeakSet();
 
 /**
+ * The cards under the stream read their first drawing from one answer (`/api/v1/about`, В-486)
+ * instead of nine requests; a card that draws again later asks its own address.
+ */
+let aboutAnswer = null;
+const aboutTaken = new Set();
+function aboutPart(key, path, fallback = null) {
+  if (aboutTaken.has(key)) return api(path).catch(() => fallback);
+  aboutTaken.add(key);
+  aboutAnswer ??= api('/api/v1/about').catch(() => null);
+  return aboutAnswer.then((answer) => (answer && key in answer ? answer[key] : api(path))).catch(() => fallback);
+}
+
+/**
  * The streamer's order of the cards under the stream (В-575): each built-in card has its place in
  * the list from «Порядок карток під етером», and the streamer's own panels sit together at
  * «channel». «Підтримайте оборону України» keeps its own first-or-last choice.
@@ -457,7 +470,7 @@ function cardPlace(card, order) {
   return index < 0 ? order.length : index;
 }
 function keepCardOrder(panels) {
-  cardOrder ??= api('/api/v1/about-order').then((answer) => answer.order).catch(() => []);
+  cardOrder ??= aboutPart('order', '/api/v1/about-order').then((answer) => answer.order).catch(() => []);
   const place = () => cardOrder.then((order) => {
     for (const card of panels.children) card.style.order = String(cardPlace(card, order));
   });
@@ -508,7 +521,7 @@ const PLATFORMS = { youtube: 'YouTube', peertube: 'PeerTube', bluesky: 'Bluesky'
  * picture comes from this site; links open the other site only when pressed.
  */
 async function addLatest(target) {
-  const found = await api('/api/v1/latest').catch(() => null);
+  const found = await aboutPart('latest', '/api/v1/latest', null);
   if (!found?.video && !found?.post && !found?.spotify) return;
   const date = new Intl.DateTimeFormat(language, { dateStyle: 'medium' });
   const meta = (item) => el('p', { class: 'note latest-meta', text: `${PLATFORMS[item.platform] || ''} · ${date.format(item.published_ms)}` });
@@ -535,7 +548,7 @@ async function addLatest(target) {
  * after the channel's cards (В-420, В-741). Each fund is a banner in the viewer's language.
  */
 async function addSupportUkraine(target) {
-  const banner = await api('/api/v1/support-banner').catch(() => null);
+  const banner = await aboutPart('support_banner', '/api/v1/support-banner', null);
   if (!banner?.enabled || !banner.links.length) return;
   const english = language === 'en';
   const pick = (link, key) => (english && link[`${key}_en`]) || link[key] || '';
@@ -556,7 +569,7 @@ async function addSupportUkraine(target) {
 
 /** The streamer's own site with its sections from the site's map (В-421). */
 async function addOwnSite(target) {
-  const site = await api('/api/v1/own-site').catch(() => null);
+  const site = await aboutPart('own_site', '/api/v1/own-site', null);
   if (!site?.url) return;
   const link = (href, child) => el('a', { href, target: '_blank', rel: 'noopener', class: 'own-site-link' }, child);
   const picture = site.picture ? link(site.url, el('img', { class: 'own-site-picture', src: `/avatars/${site.picture}`, alt: '', loading: 'lazy' })) : null;
@@ -592,7 +605,7 @@ async function addSubscribers(target) {
 }
 
 async function drawSubscribers(target) {
-  const people = await api('/api/v1/subscribers').catch(() => []);
+  const people = await aboutPart('subscribers', '/api/v1/subscribers', []);
   if (!people.length) return;
   const { subscriptionBadge } = await import('./chat.js');
   const card = el('article', { class: 'panel support-board subscribers-card' },
@@ -611,7 +624,7 @@ async function drawSubscribers(target) {
  * without the people the streamer hid. Shown only when the streamer turned it on.
  */
 async function addSupportBoard(target) {
-  const board = await api('/api/v1/donatello/board').catch(() => null);
+  const board = await aboutPart('board', '/api/v1/donatello/board', null);
   if (!board?.enabled || (!board.top.length && !board.recent.length)) return;
   const list = (people, ordered) => el(ordered ? 'ol' : 'ul', { class: 'support-list' },
     ...people.map((person) => el('li', {}, el('span', { class: 'support-name', text: person.name }), el('span', { class: 'support-amount', text: person.amount }))));
@@ -666,7 +679,7 @@ function archiveCard(archive, currency) {
 
 /** The site's own QR code (В-580), folded under the stream so a viewer can open it on a phone. */
 async function addSiteQr(target) {
-  const codes = await api('/api/v1/qr').catch(() => null);
+  const codes = await aboutPart('qr', '/api/v1/qr', null);
   if (!codes?.site) return;
   const { qrSvg } = await import('./qr-draw.js');
   const card = el('article', { class: 'panel support-board site-qr-card' },
@@ -683,7 +696,7 @@ async function addSiteQr(target) {
 async function addFundGoal(target) {
   const { goalBlock } = await import('./fund-goal.js');
   const draw = async () => {
-    const answer = await api('/api/v1/goal').catch(() => null);
+    const answer = await aboutPart('goal', '/api/v1/goal', null);
     // A running goal says where to give: the Donatello page, or its collection when the goal counts one.
     const give = answer?.goal && !answer.goal.reached && answer.donatello_url
       ? el('a', { class: 'button primary support-button', href: answer.donatello_url, rel: 'noopener noreferrer', target: '_blank', text: answer.goal.donatello_goal ? t('goalDonateTo').replace('{name}', answer.goal.donatello_goal) : t('supportButton') })
@@ -711,7 +724,7 @@ async function addFundGoal(target) {
 async function addChannelGoals(target) {
   const { channelGoalsCard } = await import('./channel-goals.js');
   const draw = async () => {
-    const answer = await api('/api/v1/channel-goals').catch(() => null);
+    const answer = await aboutPart('channel_goals', '/api/v1/channel-goals', null);
     const card = channelGoalsCard(answer?.goals);
     const old = target.querySelector('.channel-goals-card');
     if (old) { if (card) old.replaceWith(card); else old.remove(); return; }

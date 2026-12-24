@@ -15,7 +15,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/admin/about-order", put(save))
 }
 
-async fn order(State(app): State<Arc<App>>) -> ApiResult<Json<AboutOrder>> {
+pub(super) async fn order(State(app): State<Arc<App>>) -> ApiResult<Json<AboutOrder>> {
     Ok(Json(about_order::load(&app).await?))
 }
 

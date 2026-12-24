@@ -19,7 +19,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
 
 /// The goals with their progress, an empty list when there are none, and whether the streamer
 /// shows them above the chat too (`chat`, В-539).
-async fn goals(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub(super) async fn goals(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "goals": crate::channel_goals::views(&app).await?,
         "chat": app.site().chat_goals,

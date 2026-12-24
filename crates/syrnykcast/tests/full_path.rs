@@ -15606,6 +15606,21 @@ async fn the_newest_video_and_post_show_only_when_the_streamer_turns_them_on() {
         .unwrap();
     let shown = visitor.get("/api/v1/latest").await.1;
     assert_eq!(shown["video"]["title"], "Ферма");
+    // The cards' first drawing reads one answer, each part exactly what its own address answers.
+    let about = visitor.get("/api/v1/about").await.1;
+    for (part, path) in [
+        ("order", "/api/v1/about-order"),
+        ("support_banner", "/api/v1/support-banner"),
+        ("own_site", "/api/v1/own-site"),
+        ("latest", "/api/v1/latest"),
+        ("qr", "/api/v1/qr"),
+        ("subscribers", "/api/v1/subscribers"),
+        ("board", "/api/v1/donatello/board"),
+        ("channel_goals", "/api/v1/channel-goals"),
+        ("goal", "/api/v1/goal"),
+    ] {
+        assert_eq!(about[part], visitor.get(path).await.1, "{part}");
+    }
     assert_eq!(shown["post"]["platform"], "fediverse");
     assert_eq!(
         shown["spotify"],

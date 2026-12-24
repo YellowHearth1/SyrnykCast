@@ -32,6 +32,7 @@ mod packs;
 mod saved_media;
 /// Link previews store their pictures the way uploads do (`crate::link_previews`).
 pub(crate) use admin::{nudity_doubt, store_unchecked};
+mod about;
 mod about_order;
 mod chat_link;
 mod design_suggestions;
@@ -626,6 +627,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(tomatoes::routes())
         .merge(tts::routes())
         .merge(latest::routes())
+        .merge(about::routes())
         .merge(rtmp_ingest::routes())
         .merge(about_order::routes())
         .merge(saved_media::routes())

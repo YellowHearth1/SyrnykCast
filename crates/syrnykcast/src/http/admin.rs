@@ -1309,7 +1309,7 @@ async fn donatello_disconnect(
 
 /// The board under the stream: totals, top donors and the latest donations, without hidden donors.
 /// Open to everybody, so a self-made game or widget can read it too.
-async fn donatello_board(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub(super) async fn donatello_board(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(
         crate::donatello::board(&app).await?,
     )?))

@@ -80,7 +80,7 @@ async fn offer(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     })))
 }
 
-async fn subscribers(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub(super) async fn subscribers(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     let settings = subscriptions::settings(&app).await?;
     if !settings.enabled {
         return Ok(Json(json!([])));

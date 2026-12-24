@@ -231,7 +231,7 @@ async fn save_settings(
 }
 
 /// The fundraising goal as viewers see it; `null` when there is none or the site is free.
-async fn goal(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub(super) async fn goal(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "goal": crate::fund_goal::public(&app).await?,
         "currency": crate::wallet::settings(&app).await?,

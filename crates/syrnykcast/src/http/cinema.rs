@@ -51,7 +51,7 @@ fn site_error(error: crate::own_site::SiteError) -> ApiError {
 }
 
 /// The streamer's own site under the stream (requirement В-421); `null` when it is off.
-async fn own_site(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub(super) async fn own_site(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     let site = crate::own_site::load(&app).await?;
     Ok(Json(if site.enabled {
         serde_json::to_value(site)?
@@ -147,7 +147,7 @@ async fn save_site_language(
 }
 
 /// «Підтримайте оборону України», the first card under the stream (requirement В-420).
-async fn support_banner(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub(super) async fn support_banner(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::to_value(
         crate::support_banner::load(&app).await?,
     )?))
