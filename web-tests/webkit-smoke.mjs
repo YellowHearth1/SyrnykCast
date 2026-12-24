@@ -500,8 +500,9 @@ async function rtmpDoor(session) {
   const ffmpeg = spawnSync('ffmpeg', ['-version']);
   if (ffmpeg.status === 0) {
     const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
-    startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=20', '-f', 'lavfi', '-i', 'sine=d=20',
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'flv', `rtmp://127.0.0.1:${rtmpPort}/live/${key}`], { env: process.env });
+    startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=30', '-f', 'lavfi', '-i', 'sine=d=30',
+      // B-frames, as OBS's x264 makes unless told otherwise: the studio warns the owner about them.
+      '-c:v', 'libx264', '-preset', 'veryfast', '-bf', '2', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'flv', `rtmp://127.0.0.1:${rtmpPort}/live/${key}`], { env: process.env });
     await until('live over RTMP', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live);
     // A viewer usually arrives some seconds into the broadcast, when the clip buffer holds a few pieces.
     await until('eight seconds in the clip buffer', async () => ((await (await fetch(`${base}/api/v1/rewind`)).json()).buffer?.pieces?.length || 0) >= 8, 30000);
@@ -511,6 +512,8 @@ async function rtmpDoor(session) {
     if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
     else console.log('webkit smoke: this WebKitGTK plays no H.264 with Opus from a media source, the backup way is skipped');
 
+    errors = errors.concat(await visit(session, '/studio', '.studio-main', 'studio-rtmp'));
+    await until('the studio warning about B-frames', async () => js('const card = document.getElementById("health"); return !!card && !card.hidden && /B-кадри/.test(card.textContent);'), 30000);
     errors = errors.concat(await visit(session, '/admin#stream', '.card', 'admin-rtmp-live'));
     await until('the panel saying OBS sends', async () => js(`const card = ${card}; return !!card && /OBS надсилає етер/.test(card.textContent);`));
     await until('the end of the RTMP broadcast', async () => !(await (await fetch(`${base}/api/v1/status`)).json()).live, 40000);

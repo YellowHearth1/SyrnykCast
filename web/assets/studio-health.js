@@ -1,7 +1,7 @@
 // «Що отримують глядачі» in the studio: what the site receives from OBS, quality by quality, and
 // the problems a streamer cannot see from OBS itself (no sound, too few frames, a codec that not
 // every browser plays). Everything comes from the site's own status, read again with each update.
-import { el, $ } from './common.js';
+import { api, el, $ } from './common.js';
 
 /** Sound counts as missing only after this long into the broadcast; it starts a moment later. */
 const SOUND_GRACE_MS = 10_000;
@@ -13,10 +13,30 @@ const CODEC_NAMES = { h264: 'H.264', h265: 'H.265', vp8: 'VP8', vp9: 'VP9', av1:
 
 const rate = (kbps) => (kbps >= 1000 ? `${(kbps / 1000).toFixed(1).replace('.', ',')} Мбіт/с` : `${kbps} кбіт/с`);
 
+/** The owner also sees what the RTMP door noticed (`admin-rtmp.js`); others never ask for it. */
+let ownerDoor = false;
+let doorBFrames = false;
+let doorTimer = null;
+
+/** Turns on the owner's look at the RTMP door, read again while the broadcast runs. */
+export function watchRtmpDoor() {
+  ownerDoor = true;
+}
+
+async function readDoor() {
+  try {
+    const { status } = await api('/api/v1/admin/rtmp-ingest');
+    doorBFrames = status.phase === 'receiving' && status.b_frames;
+  } catch {
+    doorBFrames = false;
+  }
+}
+
 /** The problems to show, in words, for the status as it is now. */
-export function healthProblems(status, now = Date.now()) {
+export function healthProblems(status, now = Date.now(), bFrames = doorBFrames) {
   if (!status.live) return [];
   const problems = [];
+  if (bFrames) problems.push('Етер по RTMP має B-кадри, а браузери їх погано показують. Зупиніть трансляцію, в OBS у «Вивід» поставте B-кадри: 0 і почніть знову.');
   const layers = status.layers || [];
   const started = status.live_since_ms ?? now;
   if (!status.audio_kbps && now - started >= SOUND_GRACE_MS) {
@@ -51,7 +71,17 @@ export function showHealth(status) {
   const card = $('#health');
   if (!card) return;
   card.hidden = !status.live;
-  if (!status.live) { shownProblems = ''; return; }
+  if (ownerDoor && status.live && !doorTimer) {
+    readDoor();
+    doorTimer = setInterval(readDoor, 10_000);
+  }
+  if (!status.live) {
+    clearInterval(doorTimer);
+    doorTimer = null;
+    doorBFrames = false;
+    shownProblems = '';
+    return;
+  }
   const layers = status.layers || [];
   $('#health-layers').replaceChildren(...(layers.length ? layers.map(layerRow) : [el('p', { class: 'note', text: 'Відео ще не надійшло.' })]),
     el('div', { class: 'list-row' }, el('b', { class: 'grow', text: 'Звук' }), el('span', { class: 'note', text: status.audio_kbps ? rate(status.audio_kbps) : 'немає' })));

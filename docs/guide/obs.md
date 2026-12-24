@@ -74,8 +74,8 @@ Go back to the «Що зробити спершу» (What to do first) tab and p
 server is getting video, the tick appears by itself.
 
 During the stream the **«Що отримують глядачі»** (What viewers get) card in the studio shows each quality (size, frames
-a second, bitrate, codec) and the sound. It warns when no sound arrives, when there are fewer than 20 frames a second, or
-when not every browser plays the codec.
+a second, bitrate, codec) and the sound. It warns when no sound arrives, when there are fewer than 20 frames a second, when
+not every browser plays the codec, and, for the owner, when a broadcast over RTMP has B-frames.
 
 ## Several qualities: who makes them
 

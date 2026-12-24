@@ -22,3 +22,8 @@ test('few frames and a codec not every browser plays are named', () => {
   assert.match(frames, /Лише 12 кадрів/);
   assert.match(codec, /AV1/);
 });
+
+test('B-frames over RTMP come first when the owner\'s door saw them', () => {
+  assert.match(healthProblems(live(), 60_000, true)[0], /B-кадри/);
+  assert.deepEqual(healthProblems(live(), 60_000, false), []);
+});
