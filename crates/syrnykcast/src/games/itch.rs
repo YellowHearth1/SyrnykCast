@@ -178,6 +178,66 @@ mod tests {
         ItchAddress::parse(&Url::parse("https://olena.itch.io/zoria").unwrap()).unwrap()
     }
 
+    /// Text made of pieces that game pages use, in any order, with multibyte letters.
+    fn noise(seed: u64) -> String {
+        const PIECES: [&str; 22] = [
+            "<meta ",
+            "property=",
+            "name=",
+            "content=",
+            "\"",
+            "'",
+            "og:description",
+            "description",
+            "og:image",
+            ">",
+            "/>",
+            "&amp;",
+            "&#x1F9C0;",
+            "&#99999999;",
+            "&",
+            ";",
+            "ї",
+            "🧀",
+            "\u{0}",
+            "\n\t",
+            " ",
+            "https://img.itch.zone/a.png",
+        ];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut text = String::new();
+        for _ in 0..(seed % 60) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            text.push_str(PIECES[usize::try_from(state % 22).unwrap()]);
+        }
+        text
+    }
+
+    #[test]
+    fn any_page_and_data_are_safe_to_read() {
+        // The page and `data.json` come from a stranger's itch.io project.
+        for seed in 1..=2_000_u64 {
+            let page = noise(seed);
+            let long = page.repeat(usize::try_from(seed % 5).unwrap() * 40);
+            let data = serde_json::json!({
+                "title": noise(seed + 7), "authors": [{"name": noise(seed + 3)}],
+                "price": noise(seed + 5), "cover_image": noise(seed + 11),
+            });
+            let data = serde_json::to_vec(&data).unwrap();
+            for page in [page.as_str(), long.as_str()] {
+                let _ = crate::games::html::decode_entities(page);
+                let _ = crate::games::html::clean_text(page);
+                if let Ok(game) = read_game(&address(), &data, Some(page), 0) {
+                    assert!(game.card.description.chars().count() <= MAX_DESCRIPTION_CHARS + 1);
+                    assert!(game.card.byline.chars().count() <= MAX_LABEL_CHARS + 1);
+                    assert!(!game.card.description.chars().any(char::is_control));
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_game_pages_are_recognised() {
         assert_eq!(address().key(), "itch:olena/zoria");
