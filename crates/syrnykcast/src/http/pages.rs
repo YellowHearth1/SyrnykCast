@@ -481,13 +481,22 @@ async fn channel_look(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
 }
 
 async fn manifest(State(app): State<Arc<App>>) -> Response {
+    // The installed app speaks the site's main language (В-743) where the system shows its name.
+    let lang = match crate::site_language::get(&app).await {
+        Ok(crate::site_language::SiteLanguage::En) => "en",
+        _ => "uk",
+    };
     let site = app.site();
     let palette = site.resolved_palette();
     let body = json!({
+        // A fixed id keeps one installed app when the start address ever changes.
+        "id": "/",
         "name": site.site_name,
         "short_name": site.site_name,
-        "lang": "uk",
+        "description": site.tagline,
+        "lang": lang,
         "start_url": "/",
+        "scope": "/",
         "display": "standalone",
         "background_color": palette.bg.to_hex(),
         "theme_color": palette.panel.to_hex(),

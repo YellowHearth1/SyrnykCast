@@ -2647,6 +2647,8 @@ async fn the_support_ukraine_card_starts_on_and_takes_only_https_links() {
         owner.get("/api/v1/admin/site-language").await.1["source"],
         "owner"
     );
+    // The installed app speaks the site's language too.
+    assert_eq!(visitor.get("/manifest.webmanifest").await.1["lang"], "en");
     assert_eq!(
         owner.get("/api/v1/admin/minute-of-silence").await.1["enabled"],
         false
@@ -4813,6 +4815,12 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
         manifest.contains("\"theme_color\":\"#202020\""),
         "{manifest}"
     );
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(
+        (&manifest["id"], &manifest["scope"]),
+        (&json!("/"), &json!("/"))
+    );
+    assert!(["uk", "en"].contains(&manifest["lang"].as_str().unwrap()));
 
     // Nothing but a colour can reach the generated CSS.
     let mut forged = settings.clone();
