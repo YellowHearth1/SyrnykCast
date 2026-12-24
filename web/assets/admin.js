@@ -1152,12 +1152,13 @@ function packsCard() {
       const perPerson = (Number(megabytes.value) || 0) * 1024 ** 2;
       const people = free ? 1 : Math.max(data.subscribers, 1);
       const most = perPerson * people;
-      const free = data.free_bytes;
-      estimate.className = free !== null && most > free ? 'err' : 'note';
+      const disk = data.free_bytes ?? null;
+      const short = disk !== null && most > disk;
+      estimate.className = short ? 'err' : 'note';
       estimate.textContent = `Одна людина займе щонайбільше ${size(perPerson)}. `
         + (free ? 'Пакунки може створити кожен глядач, що ввійшов' : data.subscribers ? `Передплатників зараз: ${data.subscribers}, тож разом до ${size(most)}` : 'Передплатників поки немає')
-        + (free === null ? '.' : `; на диску сайту вільно ${size(free)}.`)
-        + (free !== null && most > free ? ' Цього може не вистачити: зменште місце на людину або звільніть диск.' : '');
+        + (disk === null ? '.' : `; на диску сайту вільно ${size(disk)}.`)
+        + (short ? ' Цього може не вистачити: зменште місце на людину або звільніть диск.' : '');
     };
     megabytes.addEventListener('input', showEstimate);
     showEstimate();

@@ -373,8 +373,14 @@ async function namedButtons(session) {
   const sections = ['home', 'stats', 'alerts', 'commands', 'friends', 'timers', 'quotes', 'start', 'security', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'requests', 'cinema', 'votes', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
   const problems = [];
   for (const [path, selector] of [['/', '#share'], ...sections.map((name) => [`/admin#${name}`, '.card']), ['/studio', '.studio-main'], ['/help', 'h1']]) {
-    await visit(session, path, selector, `named-${path.slice(1) || 'home'}`);
+    const errors = await visit(session, path, selector, `named-${path.slice(1) || 'home'}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
+    // A section whose code fails stays at «Завантаження…» with no other sign.
+    const late = await js('return window.__errors || [];');
+    for (const error of new Set([...errors, ...late])) problems.push(`${path}: ${error}`);
+    // A card catches its own failure and prints it in red, so the page has no error to report.
+    const broken = await js('return [...document.querySelectorAll(".err")].map((node) => node.textContent).filter((text) => /uninitiali[sz]ed|before initiali[sz]ation|is not defined|is not a function|is not an object|undefined is not|null is not|Cannot read|Can\'t find variable/.test(text));');
+    for (const text of broken) problems.push(`${path}: a card failed: ${text}`);
     const found = await js(nameless);
     if (found.length) problems.push(`buttons with no name on ${path}: ${JSON.stringify(found)}`);
     const fields = await js(unlabelled);
