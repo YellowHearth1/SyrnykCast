@@ -19,7 +19,7 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -908,33 +908,37 @@ async fn run_app_socket(app: Arc<App>, socket: WebSocket, token: AppToken) {
     let (mut sender, mut receiver) = socket.split();
     let hello = json!({ "t": "hello", "token_name": token.name, "api_version": APP_API_VERSION })
         .to_string();
-    if sender.send(Message::Text(hello.into())).await.is_err() {
+    if !super::deliver(&mut sender, Message::Text(hello.into())).await {
         return;
     }
     let mut ping = tokio::time::interval(PING_INTERVAL);
+    let mut heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
             incoming = receiver.next() => match incoming {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return,
-                // Programs only listen here; anything they send is ignored.
-                Some(Ok(_)) => {}
+                // Programs only listen here; anything they send, pongs included, only shows that
+                // they are still there.
+                Some(Ok(_)) => heard = tokio::time::Instant::now(),
             },
             event = events.recv() => match event {
                 Ok(published) => {
                     let Some(frame) = app_frame(&published) else { continue };
-                    if sender.send(Message::Text(frame)).await.is_err() {
+                    if !super::deliver(&mut sender, Message::Text(frame)).await {
                         return;
                     }
                 }
                 Err(RecvError::Lagged(_)) => {
                     // The program reloads the queue after reconnecting, so nothing is lost.
-                    let _ = sender.send(Message::Close(None)).await;
+                    let _ = super::deliver(&mut sender, Message::Close(None)).await;
                     return;
                 }
                 Err(RecvError::Closed) => return,
             },
             _ = ping.tick() => {
-                if sender.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if heard.elapsed() > PING_INTERVAL * 3
+                    || !super::deliver(&mut sender, Message::Ping(Vec::new().into())).await
+                {
                     return;
                 }
             }

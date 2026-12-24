@@ -356,6 +356,30 @@ async fn remember_client(State(app): State<Arc<App>>, request: Request, next: Ne
     CLIENT.scope(ip, next.run(request)).await
 }
 
+/// How long one frame may wait for a WebSocket that stopped reading. A page that hangs, or a
+/// connection that a stranger keeps open without reading, would otherwise hold its task, its
+/// place and its queue forever.
+const SEND_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Sends one frame, or gives up after [`SEND_LIMIT`]. Returns whether it went out.
+pub(crate) async fn deliver<S, M>(sender: &mut S, message: M) -> bool
+where
+    S: futures_util::Sink<M> + Unpin,
+{
+    deliver_within(sender, message, SEND_LIMIT).await
+}
+
+async fn deliver_within<S, M>(sender: &mut S, message: M, limit: std::time::Duration) -> bool
+where
+    S: futures_util::Sink<M> + Unpin,
+{
+    use futures_util::SinkExt;
+    matches!(
+        tokio::time::timeout(limit, sender.send(message)).await,
+        Ok(Ok(()))
+    )
+}
+
 /// Address used for rate limits. Behind Caddy the last forwarded hop is the real client.
 pub(crate) fn client_ip(app: &App, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
     // Through the site's own tunnel the visitor's address is in Cloudflare's header (В-738);
@@ -659,4 +683,41 @@ pub fn router(app: Arc<App>) -> Router {
             remember_client,
         ))
         .with_state(app)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    /// A connection whose other side stopped reading: nothing ever fits.
+    struct Stuck;
+
+    impl futures_util::Sink<u8> for Stuck {
+        type Error = ();
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Pending
+        }
+        fn start_send(self: Pin<&mut Self>, _: u8) -> Result<(), ()> {
+            Ok(())
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Pending
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_socket_that_stops_reading_is_given_up_on() {
+        let limit = std::time::Duration::from_millis(50);
+        let started = std::time::Instant::now();
+        assert!(!super::deliver_within(&mut Stuck, 1, limit).await);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        let mut open: Vec<u8> = Vec::new();
+        assert!(super::deliver_within(&mut open, 2, limit).await);
+        assert_eq!(open, [2]);
+    }
 }

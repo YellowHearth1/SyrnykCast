@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -380,16 +380,18 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
         status: crate::lifecycle::public_status(&app),
     };
     if let Ok(text) = serde_json::to_string(&status)
-        && sender.send(Message::Text(text.into())).await.is_err()
+        && !super::deliver(&mut sender, Message::Text(text.into())).await
     {
         return;
     }
     let mut ping = tokio::time::interval(PING_INTERVAL);
     let mut gate = FrameGate::new();
+    let mut heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
             incoming = receiver.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
+                    heard = tokio::time::Instant::now();
                     let now = u64::try_from(syrnyk_bridge::now_ms()).unwrap_or(0);
                     let reply = match gate.admit(now) {
                         Admission::Handle => handle_frame(&app, viewer.as_ref(), text.as_str()).await,
@@ -398,7 +400,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                         Admission::Close => {
                             tracing::info!("chat connection closed for flooding");
                             let close = CloseFrame { code: 1008, reason: "flood".into() };
-                            let _ = sender.send(Message::Close(Some(close))).await;
+                            let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
                             return;
                         }
                     };
@@ -409,13 +411,14 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                             Reply::Clip { id, seconds } => json!({ "t": "clip_started", "id": id, "seconds": seconds }),
                         }
                         .to_string();
-                        if sender.send(Message::Text(frame.into())).await.is_err() {
+                        if !super::deliver(&mut sender, Message::Text(frame.into())).await {
                             return;
                         }
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
-                Some(Ok(_)) => {}
+                // Pongs to the pings below, among others: the page is still there.
+                Some(Ok(_)) => heard = tokio::time::Instant::now(),
             },
             event = events.recv() => match event {
                 Ok(published) => {
@@ -423,20 +426,24 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                         continue;
                     }
                     let Some(frame) = published.frame() else { continue };
-                    if sender.send(Message::Text(frame)).await.is_err() {
+                    if !super::deliver(&mut sender, Message::Text(frame)).await {
                         return;
                     }
                 }
                 Err(RecvError::Lagged(_)) => {
                     // The browser reloads history after reconnecting.
                     let close = CloseFrame { code: 4000, reason: "lagged".into() };
-                    let _ = sender.send(Message::Close(Some(close))).await;
+                    let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
                     return;
                 }
                 Err(RecvError::Closed) => return,
             },
             _ = ping.tick() => {
-                if sender.send(Message::Ping(Vec::new().into())).await.is_err() {
+                // A browser answers every ping, even in a background tab; three unanswered ones
+                // mean the connection is gone, though no one closed it.
+                if heard.elapsed() > PING_INTERVAL * 3
+                    || !super::deliver(&mut sender, Message::Ping(Vec::new().into())).await
+                {
                     return;
                 }
             }
