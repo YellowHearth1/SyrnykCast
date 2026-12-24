@@ -12,6 +12,7 @@ fn main() {
         "directory",
         "app_settings",
         "set_user_agent",
+        "set_hidden",
         "set_region_closed",
         "system_locale",
     ]);

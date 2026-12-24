@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use syrnyk_client::directory::{self, Event, Listing};
+use syrnyk_client::hidden::{Hidden, Kind};
 use syrnyk_client::user_agent::{AppSettings, PRESETS};
 use syrnyk_client::{
     Channel, ChannelInfo, Library, LibraryError, LiveWatch, Source, StreamState, parse_address,
@@ -300,6 +301,8 @@ struct SettingsView {
     presets: Vec<PresetView>,
     /// Whether open pages change at once; elsewhere new pages and the next start use it.
     applies_now: bool,
+    /// What the shared list of streamers never shows (В-320).
+    hidden: Hidden,
 }
 
 fn settings_view(state: &Shared) -> SettingsView {
@@ -312,7 +315,36 @@ fn settings_view(state: &Shared) -> SettingsView {
             .map(|&(id, title, text)| PresetView { id, title, text })
             .collect(),
         applies_now: cfg!(target_os = "linux"),
+        hidden: settings.hidden,
     }
+}
+
+/// Writes the app's settings beside the channel list.
+fn save_settings(state: &Shared, settings: &AppSettings) -> Result<(), String> {
+    let failed = |_| "Не вдалося зберегти налаштування.".to_owned();
+    if let Some(folder) = state.settings_file.parent() {
+        std::fs::create_dir_all(folder).map_err(failed)?;
+    }
+    std::fs::write(&state.settings_file, settings.to_json()).map_err(failed)
+}
+
+/// Hides a channel, game or topic in the shared list of streamers, or shows it again (В-320).
+#[tauri::command]
+fn set_hidden(
+    state: State<'_, Shared>,
+    kind: Kind,
+    value: String,
+    hide: bool,
+) -> Result<SettingsView, String> {
+    {
+        let mut settings = lock(&state.settings);
+        settings
+            .hidden
+            .set(kind, &value, hide)
+            .map_err(|error| error.to_string())?;
+        save_settings(&state, &settings)?;
+    }
+    Ok(settings_view(&state))
 }
 
 #[tauri::command]
@@ -334,12 +366,7 @@ fn set_user_agent(
         settings
             .choose_user_agent(&id, &custom)
             .map_err(|error| error.to_string())?;
-        if let Some(folder) = state.settings_file.parent() {
-            std::fs::create_dir_all(folder)
-                .map_err(|_| "Не вдалося зберегти налаштування.".to_owned())?;
-        }
-        std::fs::write(&state.settings_file, settings.to_json())
-            .map_err(|_| "Не вдалося зберегти налаштування.".to_owned())?;
+        save_settings(&state, &settings)?;
         settings.user_agent_string()
     };
     for window in app.webview_windows().values() {
@@ -631,6 +658,8 @@ struct DirectoryView {
     listing: Listing,
     followed: bool,
     new: bool,
+    /// The person hid its channel, game or a topic (В-320).
+    hidden: bool,
 }
 
 /// Everyone who streams with SyrnykCast, live first; newcomers are marked so the list can
@@ -646,6 +675,7 @@ async fn directory(state: State<'_, Shared>, refresh: bool) -> Result<Vec<Direct
     }
     let now = unix_now();
     let library = lock(&state.library).clone();
+    let hidden = lock(&state.settings).hidden.clone();
     Ok(cache
         .as_ref()
         .map(|(_, list)| list.clone())
@@ -654,6 +684,7 @@ async fn directory(state: State<'_, Shared>, refresh: bool) -> Result<Vec<Direct
         .map(|listing| DirectoryView {
             followed: library.get(&listing.site).is_some(),
             new: directory::is_new(&listing, now),
+            hidden: hidden.hides(&listing),
             listing,
         })
         .collect())
@@ -886,6 +917,7 @@ pub fn run() {
             directory,
             app_settings,
             set_user_agent,
+            set_hidden,
             set_region_closed,
             system_locale
         ])

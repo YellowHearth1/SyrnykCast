@@ -84,9 +84,9 @@ if [[ "${1:-}" == "--browser" ]]; then
   if command -v WebKitWebDriver >/dev/null; then
     step "Сторінки сайту у WebKitGTK"
     if [[ -n "${DISPLAY:-}" ]]; then
-      (cd web-tests && node webkit-smoke.mjs && node webkit-phone.mjs)
+      (cd web-tests && node webkit-smoke.mjs && node webkit-phone.mjs && node webkit-app.mjs)
     elif command -v xvfb-run >/dev/null; then
-      (cd web-tests && xvfb-run -a node webkit-smoke.mjs && xvfb-run -a node webkit-phone.mjs)
+      (cd web-tests && xvfb-run -a node webkit-smoke.mjs && xvfb-run -a node webkit-phone.mjs && xvfb-run -a node webkit-app.mjs)
     else
       skipped+=("WebKitGTK (немає екрана X11 і xvfb-run)")
     fi

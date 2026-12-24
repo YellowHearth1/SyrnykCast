@@ -80,7 +80,7 @@ pub fn clean_topics<'a>(topics: impl IntoIterator<Item = &'a str>) -> Vec<String
 }
 
 /// What a site says about itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Listing {
     /// Origin of the site, `https://…`.
     pub site: String,

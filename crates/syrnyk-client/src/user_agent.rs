@@ -49,6 +49,8 @@ pub struct AppSettings {
     pub user_agent: String,
     /// The person's own string, used when `user_agent` is [`CUSTOM`].
     pub custom_user_agent: String,
+    /// What the shared list of streamers never shows (В-320).
+    pub hidden: crate::hidden::Hidden,
 }
 
 /// Why a choice was refused. Messages are shown in the app.

@@ -4,6 +4,7 @@
 //! same code serves the desktop and the Android builds.
 
 pub mod directory;
+pub mod hidden;
 pub mod user_agent;
 
 /// The list of blocked SyrnykCast sites the program carries (В-736).

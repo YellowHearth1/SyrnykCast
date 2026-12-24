@@ -196,7 +196,10 @@ code.
   the Twitch site. The most reliable way is to do the same in the app's own lists («Overview», «Following»): everything
   there is ours, and changes on the Twitch site break nothing. Cards could be hidden right on twitch.tv pages with an
   injected script. But Twitch changes its pages often, and the extension's last update came out on 7 November 2025, so its
-  rules may be out of date already. Not done yet; the decision is the owner's.
+  rules may be out of date already. Done in the app's own list (24.12.2026): every Discover card has «Hide» for the
+  channel, its game or a topic; what is hidden is listed above the cards with «Show», and the list stays in the app's
+  settings on the device. «Following» hides nothing, as it holds only channels the person added. twitch.tv pages are
+  left alone.
 
 ## What was checked
 

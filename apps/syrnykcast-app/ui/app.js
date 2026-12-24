@@ -19,6 +19,9 @@ const STRINGS = {
     agentTitle: 'Як застосунок представляється сайтам', agentOwn: 'Як є (вбудований рушій)', agentCustom: 'Свій рядок', agentSave: 'Застосувати',
     agentNote: 'Сайти бачать назву браузера (User-Agent) і за нею вирішують, яку сторінку показати. Якщо сайт поводиться дивно, поверніть «Як є».',
     agentNow: 'Відкриті сторінки перезавантажаться з новим рядком.', agentLater: 'Діє для нових вікон і після перезапуску застосунку.', agentSaved: 'Збережено.',
+    hide: 'Приховати', hideChannel: 'Канал', hideGame: 'Гру', hiddenNow: 'Приховано', hiddenList: 'Приховане', show: 'Показати',
+    hiddenNote: 'Цих каналів, ігор і тем «Огляд» не показує. Список лишається лише на цьому пристрої.',
+    allHidden: 'Усіх стримерів, яких знайдено, приховано. Список прихованого вище.',
   },
   en: {
     following: 'Following', discover: 'Discover', manage: 'Channels', home: 'Home',
@@ -35,6 +38,9 @@ const STRINGS = {
     agentTitle: 'How the app introduces itself to sites', agentOwn: 'As it is (built-in engine)', agentCustom: 'My own string', agentSave: 'Apply',
     agentNote: 'Sites see the browser name (User-Agent) and choose which page to serve by it. If a site misbehaves, switch back to «As it is».',
     agentNow: 'Open pages reload with the new string.', agentLater: 'Applies to new windows and after the app restarts.', agentSaved: 'Saved.',
+    hide: 'Hide', hideChannel: 'Channel', hideGame: 'Game', hiddenNow: 'Hidden', hiddenList: 'Hidden', show: 'Show',
+    hiddenNote: 'Discover never shows these channels, games and topics. The list stays on this device only.',
+    allHidden: 'Every streamer found is hidden. The hidden list is above.',
   },
 };
 // WebKitGTK tells every page «en-US», whatever the system speaks, so on Linux the app asks the
@@ -60,6 +66,8 @@ function el(tag, props = {}, ...children) {
     if (key === 'class') node.className = value;
     else if (key === 'text') node.textContent = value;
     else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    // aria-* and other dashed names are attributes only: as properties they silently do nothing.
+    else if (key.includes('-')) node.setAttribute(key, String(value));
     else node[key] = value;
   }
   node.append(...children.filter(Boolean));
@@ -68,6 +76,8 @@ function el(tag, props = {}, ...children) {
 
 let channels = [];
 let streamers = null;
+/** What Discover never shows (В-320), as the app keeps it: channels, games, topics. */
+let hidden = { channels: [], games: [], topics: [] };
 let tab = 'following';
 let toastTimer = null;
 
@@ -153,8 +163,41 @@ function streamerCard(streamer) {
     name: streamer.name, image: streamer.image, live: streamer.live, viewers: streamer.viewers, starts: streamer.starts ? streamer.starts * 1000 : null,
     title: streamer.title, game: streamer.game, address: shortAddress(streamer.site), isNew: streamer.new,
     onOpen: async () => { if (!streamer.followed) await act(() => invoke('add_channel', { address: streamer.site })); openChannel({ base: streamer.site }); },
-    extra: el('div', { class: 'card-actions' }, follow),
+    extra: el('div', { class: 'card-actions' }, follow, hideMenu(streamer)),
   });
+}
+
+/** Hides a channel, game or topic, or shows it again; the list is read again with the new rules. */
+async function setHidden(kind, value, hide) {
+  showError('');
+  try {
+    ({ hidden } = await invoke('set_hidden', { kind, value, hide }));
+    streamers = await invoke('directory', { refresh: false });
+  } catch (error) { showError(String(error)); return false; }
+  renderDiscover();
+  return true;
+}
+
+/** «Hide» under a card, as unwanted-twitch offers on Twitch: the channel, its game or a topic. */
+function hideMenu(streamer) {
+  const choices = [['channel', streamer.site, `${t('hideChannel')} ${streamer.name}`],
+    streamer.game ? ['game', streamer.game, `${t('hideGame')} ${streamer.game}`] : null,
+    ...(streamer.topics || []).map((topic) => ['topic', topic, `#${topic}`])].filter(Boolean);
+  return el('details', { class: 'hide-menu' }, el('summary', { text: t('hide') }),
+    el('div', { class: 'hide-choices' }, ...choices.map(([kind, value, label]) => el('button', { type: 'button', class: 'quiet', text: label, onclick: async () => {
+      if (await setHidden(kind, value, true)) showToast(`${t('hiddenNow')}: ${label}`, t('undo'), () => setHidden(kind, value, false));
+    } }))));
+}
+
+/** The hidden entries, each with «Show». */
+function hiddenList() {
+  const entries = [...hidden.channels.map((value) => ['channel', value, shortAddress(value)]), ...hidden.games.map((value) => ['game', value, value]),
+    ...hidden.topics.map((value) => ['topic', value, `#${value}`])];
+  if (!entries.length) return null;
+  return el('details', { class: 'hidden-list' }, el('summary', { text: `${t('hiddenList')} (${number.format(entries.length)})` }),
+    el('p', { class: 'note', text: t('hiddenNote') }),
+    el('ul', {}, ...entries.map(([kind, value, label]) => el('li', {}, el('span', { text: label }),
+      el('button', { type: 'button', class: 'quiet', text: t('show'), onclick: () => setHidden(kind, value, false) })))));
 }
 
 function section(title, items) {
@@ -180,17 +223,17 @@ function discoverControls() {
     el('option', { value: '', text: t('anyLanguage') }), ...codes.map((code) => el('option', { value: code, text: languageName(code) })));
   choice.value = codes.includes(discoverFilter.language) ? discoverFilter.language : '';
   choice.addEventListener('change', () => { discoverFilter.language = choice.value; renderDiscoverCards(); });
-  return el('div', { class: 'discover-filter' }, search, codes.length ? choice : null);
+  return el('div', { class: 'discover-filter' }, search, codes.length ? choice : null, hiddenList());
 }
 
 function renderDiscoverCards() {
-  const shown = streamers.filter(matches);
+  const shown = streamers.filter((streamer) => !streamer.hidden && matches(streamer));
   const live = shown.filter((item) => item.live);
   const fresh = shown.filter((item) => item.new && !item.live);
   const rest = shown.filter((item) => !item.live && !item.new);
   const cards = shown.length
     ? [...section(t('liveNow'), live.map(streamerCard)), ...section(t('newcomers'), fresh.map(streamerCard)), ...section(t('everyone'), rest.map(streamerCard))]
-    : [el('p', { class: 'empty', text: t('noMatch') })];
+    : [el('p', { class: 'empty', text: streamers.some(matches) ? t('allHidden') : t('noMatch') })];
   $('#discover-cards').replaceChildren(...cards);
 }
 
@@ -204,7 +247,7 @@ function renderDiscover() {
 
 async function loadDiscover(refresh = false) {
   if (streamers === null || refresh) { streamers = null; renderDiscover(); }
-  try { streamers = await invoke('directory', { refresh }); } catch (error) { streamers = []; showError(String(error)); }
+  try { ({ hidden } = await invoke('app_settings')); streamers = await invoke('directory', { refresh }); } catch (error) { streamers = []; showError(String(error)); }
   renderDiscover();
 }
 
@@ -288,6 +331,7 @@ for (const [id, key] of [['#tab-following', 'following'], ['#tab-discover', 'dis
   $(id).textContent = t(key);
 }
 $('#address').placeholder = t('address');
+$('#address').setAttribute('aria-label', t('address'));
 for (const button of document.querySelectorAll('[data-tab]')) button.addEventListener('click', () => setTab(button.dataset.tab));
 $('#home-link').addEventListener('click', () => setTab('following'));
 $('#discover-refresh').addEventListener('click', () => loadDiscover(true));

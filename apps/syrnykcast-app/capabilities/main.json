@@ -16,6 +16,7 @@
     "allow-directory",
     "allow-app-settings",
     "allow-set-user-agent",
+    "allow-set-hidden",
     "allow-set-region-closed",
     "allow-system-locale"
   ]
