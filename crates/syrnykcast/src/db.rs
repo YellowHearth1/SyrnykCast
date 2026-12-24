@@ -55,6 +55,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0044_pack_use.sql"),
     include_str!("../migrations/0045_fluxer_roles.sql"),
     include_str!("../migrations/0046_audit_indexes.sql"),
+    include_str!("../migrations/0047_person_indexes.sql"),
 ];
 
 /// How many migrations this version knows: the schema version a database ends up with. An
@@ -157,7 +158,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn looks_into_the_audit_log_use_its_indexes() {
+    async fn lookups_by_person_role_and_action_use_indexes() {
         let dir = std::env::temp_dir().join(format!("syrnyk-db-audit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = Db::open(&dir.join("test.db")).unwrap();
@@ -172,6 +173,9 @@ mod tests {
                     plan("SELECT at FROM audit WHERE target = 'p' AND action IN ('a', 'b') ORDER BY at DESC, rowid DESC LIMIT 20")?,
                     plan("SELECT at, target FROM audit WHERE action = 'owner_login' ORDER BY id DESC LIMIT 10")?,
                     plan("SELECT action, target, MAX(at) FROM audit WHERE action IN ('a', 'b') GROUP BY action, target")?,
+                    plan("SELECT platform FROM platform_links WHERE person_id = 'p'")?,
+                    plan("SELECT EXISTS(SELECT 1 FROM person_roles WHERE role_id = 'owner')")?,
+                    plan("SELECT token_hash FROM sessions WHERE person_id = 'p'")?,
                 ])
             })
             .await
@@ -180,5 +184,8 @@ mod tests {
         assert!(plans[0].contains("audit_target"), "{}", plans[0]);
         assert!(plans[1].contains("audit_action"), "{}", plans[1]);
         assert!(plans[2].contains("audit_action"), "{}", plans[2]);
+        assert!(plans[3].contains("platform_links_person"), "{}", plans[3]);
+        assert!(plans[4].contains("person_roles_role"), "{}", plans[4]);
+        assert!(plans[5].contains("sessions_person"), "{}", plans[5]);
     }
 }
