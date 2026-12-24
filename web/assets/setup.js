@@ -1,8 +1,9 @@
 import { api, $ } from './common.js';
-import { watchTerms } from './glossary.js';
 
 // Technical words get explanations for newcomers (В-495, В-496).
-watchTerms();
+// The glossary (В-496) loads after the page's own code, so the page shows first; it marks the
+// words already there and every word added later.
+import('./glossary.js').then(({ watchTerms }) => watchTerms());
 
 /**
  * The setup wizard's link brings the one-time code in the fragment (#code=…), which the browser

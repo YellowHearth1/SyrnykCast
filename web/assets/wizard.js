@@ -1,6 +1,5 @@
 // Local setup wizard. The access token stays in the address fragment and is never sent as a link.
 import { el, $ } from './common.js';
-import { watchTerms } from './glossary.js';
 import { aiReportButton } from './ai-report.js';
 import { manualPanel } from './manual-setup.js';
 import { fill, language, t } from './i18n.js';
@@ -11,7 +10,9 @@ document.documentElement.lang = language;
 document.querySelectorAll('[data-i18n]').forEach((node) => { node.textContent = t(node.dataset.i18n); });
 
 // Technical words get explanations for newcomers (В-495, В-496).
-watchTerms();
+// The glossary (В-496) loads after the page's own code, so the page shows first; it marks the
+// words already there and every word added later.
+import('./glossary.js').then(({ watchTerms }) => watchTerms());
 
 const token = location.hash.slice(1);
 const LEVELS = { ok: ['ok', 'checkOk'], warn: ['bad', 'checkWarn'], error: ['bad', 'checkBad'], info: ['', 'checkNote'] };

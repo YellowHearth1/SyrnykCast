@@ -1,5 +1,4 @@
 import { el, $ } from './common.js';
-import { watchTerms } from './glossary.js';
 import { PROMPTS, PROMPTS_EN, buildPrompt } from './prompts.js';
 import { language, t } from './i18n.js';
 
@@ -21,7 +20,9 @@ if (english) {
 }
 
 // Technical words get explanations for newcomers (В-495, В-496).
-watchTerms();
+// The glossary (В-496) loads after the page's own code, so the page shows first; it marks the
+// words already there and every word added later.
+import('./glossary.js').then(({ watchTerms }) => watchTerms());
 
 $('#prompts').append(...(english ? PROMPTS_EN : PROMPTS).map(([title, task]) => {
   const text = buildPrompt(task, english);

@@ -1,6 +1,5 @@
 // Owner settings. Secrets are never displayed back except the stream key and webhook secret.
 import { api, el, $, formatTime } from './common.js';
-import { watchTerms } from './glossary.js';
 import { insertText, wrapSelection } from './panel-text.js';
 import { card, check, commandRow, copyRow, field, flash, input, outsideLink, run } from './admin-ui.js';
 import { startPanel } from './admin-start.js';
@@ -29,8 +28,10 @@ import { rtmpIngestCard } from './admin-rtmp.js';
  */
 const lazy = (file, name) => (...args) => import(file).then((module) => module[name](...args));
 
-// Technical words get explanations for newcomers (В-495, В-496).
-watchTerms();
+// Technical words get explanations for newcomers (В-495, В-496). The glossary loads after the
+// page's own code, so the page shows first; it marks the words already there and every word added
+// later.
+import('./glossary.js').then(({ watchTerms }) => watchTerms());
 
 // A browser set to the muscovite language is refused first (В-648).
 guardRegion();

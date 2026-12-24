@@ -489,6 +489,8 @@ async function rtmpDoor(session) {
   const rtmpPort = port + 117;
   let errors = await visit(session, '/admin#stream', '.card', 'admin-rtmp');
   const card = `[...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Старий спосіб: RTMP')`;
+  // The glossary loads after the panel and still marks its technical words (В-496).
+  await until('a technical word explained', async () => js('return !!document.querySelector("#panel .term");'));
   await until('the RTMP card', async () => js(`const card = ${card}; return !!card && /Вимкнено/.test(card.textContent);`));
   await js(`const card = ${card};
     const box = [...card.querySelectorAll('input[type=checkbox]')][0]; box.checked = true;

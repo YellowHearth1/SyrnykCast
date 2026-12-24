@@ -1,6 +1,5 @@
 // Tests the site from a visitor's point of view; only an outside network proves the ports are open.
 import { el, $ } from './common.js';
-import { watchTerms } from './glossary.js';
 import { t } from './i18n.js';
 
 document.title = document.title.replace(/^[^·]+/, `${t('checkTitle')} `);
@@ -9,7 +8,9 @@ $('main > p.note').textContent = t('checkIntro');
 $('#again').textContent = t('checkAgain');
 
 // Technical words get explanations for newcomers (В-495, В-496).
-watchTerms();
+// The glossary (В-496) loads after the page's own code, so the page shows first; it marks the
+// words already there and every word added later.
+import('./glossary.js').then(({ watchTerms }) => watchTerms());
 
 const WAIT_MS = 8000;
 
