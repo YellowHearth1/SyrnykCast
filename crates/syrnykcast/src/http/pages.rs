@@ -12,7 +12,8 @@ use axum::{Json, Router};
 use quick_xml::escape::escape;
 use rust_embed::RustEmbed;
 use serde_json::json;
-use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use syrnyk_bridge::now_ms;
 use syrnyk_core::look::{self, FontChoice};
 
@@ -252,15 +253,84 @@ pub(crate) async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Respo
     let Ok(content_type) = HeaderValue::from_str(mime.as_ref()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    (
+    let takes_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(accepts_gzip);
+    let packed = (takes_gzip && compressible(&mime))
+        .then(|| gzipped(&name, &file.data))
+        .flatten();
+    let mut response = (
         [
             (header::CONTENT_TYPE, content_type),
             (header::ETAG, etag_value),
             (header::CACHE_CONTROL, revalidate),
         ],
-        file.data.into_owned(),
+        match &packed {
+            Some(bytes) => axum::body::Body::from(bytes.clone()),
+            None => axum::body::Body::from(file.data),
+        },
     )
-        .into_response()
+        .into_response();
+    if packed.is_some() {
+        let headers = response.headers_mut();
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    }
+    response
+}
+
+/// Whether an `Accept-Encoding` value allows gzip (`gzip;q=0` refuses it).
+fn accepts_gzip(value: &str) -> bool {
+    value.split(',').any(|part| {
+        let mut pieces = part.split(';');
+        let name = pieces.next().unwrap_or_default().trim();
+        let refused = pieces.any(|piece| {
+            piece
+                .trim()
+                .strip_prefix("q=")
+                .and_then(|q| q.trim().parse::<f32>().ok())
+                .is_some_and(|q| q <= 0.0)
+        });
+        (name.eq_ignore_ascii_case("gzip") || name == "*") && !refused
+    })
+}
+
+/// Text that gzip shrinks; fonts and pictures are compressed already.
+fn compressible(mime: &mime_guess::Mime) -> bool {
+    mime.type_() == mime_guess::mime::TEXT
+        || matches!(
+            mime.subtype().as_str(),
+            "javascript" | "json" | "manifest+json" | "svg+xml" | "xml"
+        )
+}
+
+/// Each embedded file packed once with the strongest gzip, instead of again for every visitor:
+/// a raid of new viewers then costs the server no compression at all. The files are part of the
+/// program, so the list cannot grow past them.
+fn gzipped(name: &str, data: &[u8]) -> Option<axum::body::Bytes> {
+    static PACKED: LazyLock<Mutex<HashMap<String, Option<axum::body::Bytes>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    if let Some(known) = PACKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(name)
+    {
+        return known.clone();
+    }
+    let packed = if data.len() < 1024 {
+        None
+    } else {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        std::io::Write::write_all(&mut encoder, data).ok()?;
+        let bytes = encoder.finish().ok()?;
+        (bytes.len() < data.len()).then(|| axum::body::Bytes::from(bytes))
+    };
+    PACKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(name.to_owned(), packed.clone());
+    packed
 }
 
 async fn avatar(State(app): State<Arc<App>>, Path(hash): Path<String>) -> ApiResult<Response> {
@@ -746,5 +816,57 @@ mod tests {
                 "{page} must stay usable whatever the custom CSS does"
             );
         }
+    }
+
+    async fn fetched(path: &str, accept: Option<&str>) -> (HeaderMap, Vec<u8>) {
+        let mut headers = HeaderMap::new();
+        if let Some(accept) = accept {
+            headers.insert(
+                header::ACCEPT_ENCODING,
+                HeaderValue::from_str(accept).unwrap(),
+            );
+        }
+        let response = asset(Path(path.to_owned()), headers).await;
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        (parts.headers, bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn text_files_go_out_packed_once_and_fonts_as_they_are() {
+        let original = Assets::get("assets/viewer.js").unwrap().data.into_owned();
+        let (headers, body) = fetched("viewer.js", Some("gzip, deflate, br")).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(headers[header::VARY], "accept-encoding");
+        assert!(
+            body.len() * 3 < original.len(),
+            "{} of {}",
+            body.len(),
+            original.len()
+        );
+        let mut unpacked = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&body[..]), &mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, original);
+        // The second visitor gets the same packed bytes without packing again.
+        assert_eq!(fetched("viewer.js", Some("gzip")).await.1, body);
+        for refusing in [
+            None,
+            Some("identity"),
+            Some("gzip;q=0, br"),
+            Some("deflate"),
+        ] {
+            let (headers, plain) = fetched("viewer.js", refusing).await;
+            assert!(
+                !headers.contains_key(header::CONTENT_ENCODING),
+                "{refusing:?}"
+            );
+            assert_eq!(plain, original, "{refusing:?}");
+        }
+        let (headers, _) = fetched("fonts/FixelText-Regular.woff2", Some("gzip")).await;
+        assert!(!headers.contains_key(header::CONTENT_ENCODING));
+        assert!(accepts_gzip("br;q=1.0, gzip;q=0.8, *;q=0.1"));
+        assert!(accepts_gzip("*"));
+        assert!(!accepts_gzip("br"));
     }
 }
