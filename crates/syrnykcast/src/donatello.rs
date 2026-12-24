@@ -750,7 +750,9 @@ async fn get(
         .await
         .map_err(|_| DonatelloError::Unreachable)?;
     let status = response.status();
-    let answer: Value = response.json().await.unwrap_or_default();
+    let answer: Value = crate::netguard::read_json(response)
+        .await
+        .unwrap_or_default();
     // Donatello reports a refused key as `success: false`, sometimes with status 200.
     if matches!(status.as_u16(), 401 | 403) || answer["success"] == Value::Bool(false) {
         let said = answer["message"]

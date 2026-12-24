@@ -304,7 +304,9 @@ impl Wait {
                 scopes: scopes_from(&answer.scope),
             }));
         }
-        let answer: Value = response.json().await.unwrap_or_default();
+        let answer: Value = crate::netguard::read_json(response)
+            .await
+            .unwrap_or_default();
         let message = answer["message"].as_str().unwrap_or_default();
         Ok(match message {
             "authorization_pending" => Check::Pending,
@@ -374,7 +376,9 @@ impl Wait {
             .send()
             .await
             .ok()?;
-        let answer: Validation = response.error_for_status().ok()?.json().await.ok()?;
+        let answer: Validation = crate::netguard::read_json(response.error_for_status().ok()?)
+            .await
+            .ok()?;
         if answer.client_id != self.client_id {
             return None;
         }

@@ -499,7 +499,9 @@ pub async fn remember_github_token(
         .get("github-authentication-token-expiration")
         .and_then(|value| value.to_str().ok())
         .and_then(parse_github_expiry);
-    let user: Value = response.json().await.unwrap_or_default();
+    let user: Value = crate::netguard::read_json(response)
+        .await
+        .unwrap_or_default();
     let reminder = TokenReminder {
         login: user["login"].as_str().unwrap_or_default().to_owned(),
         expires_at_ms,

@@ -225,6 +225,22 @@ pub async fn read_capped(
     Ok(body)
 }
 
+/// Answers from other services are small; a larger one is refused rather than held in memory,
+/// because some of those servers are chosen by the streamer or by a viewer who signs in with
+/// their own instance.
+pub const MAX_ANSWER_BYTES: usize = 1024 * 1024;
+
+/// Reads a JSON answer of any status, up to [`MAX_ANSWER_BYTES`].
+///
+/// # Errors
+/// Fails for network errors, oversized bodies and text that is not that JSON.
+pub async fn read_json<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, GuardError> {
+    let body = read_capped(response, MAX_ANSWER_BYTES).await?;
+    serde_json::from_slice(&body).map_err(|_| GuardError::Network)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -286,5 +302,19 @@ mod tests {
         assert!(
             check_public_url(&Url::parse("https://social.example.org/users/a").unwrap()).is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn a_large_answer_is_refused_and_a_small_one_read() {
+        let answer = |body: Vec<u8>| reqwest::Response::from(axum::http::Response::new(body));
+        let small: serde_json::Value = read_json(answer(br#"{"ok":true}"#.to_vec())).await.unwrap();
+        assert_eq!(small["ok"], true);
+        let mut large = br#"{"x":""#.to_vec();
+        large.resize(MAX_ANSWER_BYTES + 10, b'a');
+        large.extend_from_slice(br#""}"#);
+        assert!(matches!(
+            read_json::<serde_json::Value>(answer(large)).await,
+            Err(GuardError::TooLarge)
+        ));
     }
 }

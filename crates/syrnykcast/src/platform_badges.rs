@@ -116,8 +116,10 @@ async fn download(app: &App, url: &str) -> Option<(String, Vec<u8>)> {
     if !["image/png", "image/gif", "image/webp"].contains(&content_type.as_str()) {
         return None;
     }
-    let image = response.bytes().await.ok()?;
-    (image.len() <= MAX_IMAGE_BYTES).then(|| (content_type, image.to_vec()))
+    let image = crate::netguard::read_capped(response, MAX_IMAGE_BYTES)
+        .await
+        .ok()?;
+    Some((content_type, image))
 }
 
 /// The kept picture of one version of a badge set.

@@ -740,7 +740,9 @@ async fn get(app: &App, token: &str, path: &str) -> Result<Value, MonobankError>
         .await
         .map_err(|_| MonobankError::Unreachable)?;
     let status = response.status().as_u16();
-    let answer: Value = response.json().await.unwrap_or_default();
+    let answer: Value = crate::netguard::read_json(response)
+        .await
+        .unwrap_or_default();
     match status {
         200..=299 => Ok(answer),
         401 | 403 => Err(MonobankError::Refused),

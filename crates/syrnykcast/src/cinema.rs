@@ -315,7 +315,9 @@ async fn get_json(app: &App, url: &str, query: &[(&str, &str)]) -> Result<Value,
     if !response.status().is_success() {
         return Err(Refusal::Unreachable);
     }
-    response.json().await.map_err(|_| Refusal::Unreachable)
+    crate::netguard::read_json(response)
+        .await
+        .map_err(|_| Refusal::Unreachable)
 }
 
 const KITSU_FIELDS: &str = "canonicalTitle,titles,startDate,subtype,episodeLength,synopsis";

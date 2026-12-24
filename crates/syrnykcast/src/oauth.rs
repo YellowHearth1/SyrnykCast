@@ -655,7 +655,9 @@ pub async fn exchange_code(
     if !response.status().is_success() {
         return Err(LoginError::Rejected);
     }
-    let answer: TokenAnswer = response.json().await.map_err(|_| LoginError::Rejected)?;
+    let answer: TokenAnswer = crate::netguard::read_json(response)
+        .await
+        .map_err(|_| LoginError::Rejected)?;
     Ok(OAuthTokens {
         access_token: answer.access_token,
         refresh_token: answer.refresh_token,
@@ -812,7 +814,9 @@ pub async fn fetch_profile(
     if !response.status().is_success() {
         return Err(LoginError::Rejected);
     }
-    let user: Value = response.json().await.map_err(|_| LoginError::BadProfile)?;
+    let user: Value = crate::netguard::read_json(response)
+        .await
+        .map_err(|_| LoginError::BadProfile)?;
     profile_from_json(provider, &host, &user).ok_or(LoginError::BadProfile)
 }
 

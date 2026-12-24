@@ -315,7 +315,9 @@ pub async fn preview(app: &App, link: &str) -> Result<Preview, Refusal> {
     if !response.status().is_success() {
         return Err(Refusal::NoVideo);
     }
-    let answer: Value = response.json().await.map_err(|_| Refusal::NoVideo)?;
+    let answer: Value = crate::netguard::read_json(response)
+        .await
+        .map_err(|_| Refusal::NoVideo)?;
     let text = |field: &str| -> String {
         answer[field]
             .as_str()
