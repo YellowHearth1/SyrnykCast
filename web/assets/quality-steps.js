@@ -1,0 +1,53 @@
+// How the automatic quality moves (В-22, В-45), apart from the player so it can be tested in Node.
+// Every two seconds the player hands in what the browser measured for the video since the last
+// look: packets lost, frames the device dropped, and how long the jitter buffer holds frames.
+// Steps are indices into the broadcast's qualities, 0 being the strongest.
+
+/** More than this share of packets lost: the network cannot carry the quality. */
+export const LOSS_TO_STEP_DOWN = 0.04;
+/** More than this share of frames dropped by the device: its decoder cannot keep up. */
+export const DROPPED_TO_STEP_DOWN = 0.15;
+/** A jitter buffer holding frames longer than this, in ms: the network is falling behind. */
+export const BUFFER_TO_STEP_DOWN = 800;
+/** Looks in a row without trouble before trying one step stronger (about 30 s). */
+export const STABLE_CHECKS_TO_STEP_UP = 15;
+/**
+ * After the decoder fell behind, the steps above stay closed this many looks (about 4 min): a
+ * device does not get faster, and climbing back would stutter again soon.
+ */
+export const DECODER_REST_CHECKS = 120;
+
+/**
+ * The next state. `state` holds `step`, `stable` (calm looks in a row), `limit` (the strongest
+ * step the decoder allows, or -1) and `rest` (looks left before that limit lifts). `cap` is the
+ * strongest step the screen needs and `last` the weakest step. `seen` is what was measured:
+ * `lossRatio`, `droppedRatio` and `bufferMs`, each optional.
+ */
+export function nextStep(state, { cap, last }, seen) {
+  let { step, stable, limit, rest } = state;
+  const loss = seen.lossRatio ?? 0;
+  const dropped = seen.droppedRatio ?? 0;
+  const buffer = seen.bufferMs ?? 0;
+  if (rest > 0 && --rest === 0) limit = -1;
+  let reason = null;
+  if (dropped > DROPPED_TO_STEP_DOWN && step < last) {
+    step += 1;
+    stable = 0;
+    limit = step;
+    rest = DECODER_REST_CHECKS;
+    reason = 'decoder';
+  } else if ((loss > LOSS_TO_STEP_DOWN || buffer > BUFFER_TO_STEP_DOWN) && step < last) {
+    step += 1;
+    stable = 0;
+    reason = loss > LOSS_TO_STEP_DOWN ? 'loss' : 'buffer';
+  } else if (loss === 0 && dropped <= DROPPED_TO_STEP_DOWN / 3 && buffer <= BUFFER_TO_STEP_DOWN / 2
+    && step > Math.max(cap, limit) && ++stable >= STABLE_CHECKS_TO_STEP_UP) {
+    step -= 1;
+    stable = 0;
+    reason = 'up';
+  } else if (loss > 0 || buffer > BUFFER_TO_STEP_DOWN / 2) {
+    // A wobble restarts the count, so the step up comes only after a calm half minute.
+    stable = 0;
+  }
+  return { state: { step, stable, limit, rest }, reason };
+}

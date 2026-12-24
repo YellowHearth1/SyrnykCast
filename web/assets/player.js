@@ -1,13 +1,12 @@
 // WHEP player. The server sends the broadcaster's packets without transcoding.
 import { api } from './common.js';
 import { t } from './i18n.js';
+import { nextStep, STABLE_CHECKS_TO_STEP_UP } from './quality-steps.js';
 
 const RETRY_MS = 3000;
 // After this many failed tries in a row the picture comes the backup way through the site.
 const FAILURES_TO_FALL_BACK = 3;
 const STATS_MS = 2000;
-const LOSS_TO_STEP_DOWN = 0.04;
-const STABLE_CHECKS_TO_STEP_UP = 15;
 // Without known picture heights (codecs other than H.264) the qualities have only names.
 const STEPS = ['high', 'medium', 'low'];
 // Sound only: the server stops sending video to this viewer (requirement В-349).
@@ -31,8 +30,15 @@ export class Player {
     // The strongest step this screen needs: a bigger picture would only load the device.
     this.cap = 0;
     this.stableChecks = 0;
+    // The strongest step this device's decoder kept up with, and looks left before it is tried again.
+    this.decoderLimit = -1;
+    this.decoderRest = 0;
     this.lastLost = 0;
     this.lastReceived = 0;
+    this.lastDecoded = 0;
+    this.lastDropped = 0;
+    this.lastBufferDelay = 0;
+    this.lastEmitted = 0;
     this.wanted = false;
     this.notice = '';
     // The quality the server last heard of for this connection, as JSON.
@@ -258,7 +264,20 @@ export class Player {
       const received = entry.packetsReceived - this.lastReceived;
       this.lastLost = entry.packetsLost;
       this.lastReceived = entry.packetsReceived;
-      this.adapt(received > 0 ? lost / (lost + received) : 0);
+      // Frames the device dropped and how long frames waited in the jitter buffer, since the last look.
+      const decoded = (entry.framesDecoded || 0) - this.lastDecoded;
+      const dropped = (entry.framesDropped || 0) - this.lastDropped;
+      const delay = (entry.jitterBufferDelay || 0) - this.lastBufferDelay;
+      const emitted = (entry.jitterBufferEmittedCount || 0) - this.lastEmitted;
+      this.lastDecoded = entry.framesDecoded || 0;
+      this.lastDropped = entry.framesDropped || 0;
+      this.lastBufferDelay = entry.jitterBufferDelay || 0;
+      this.lastEmitted = entry.jitterBufferEmittedCount || 0;
+      this.adapt({
+        lossRatio: received > 0 ? lost / (lost + received) : 0,
+        droppedRatio: decoded + dropped > 0 ? dropped / (decoded + dropped) : 0,
+        bufferMs: emitted > 0 ? (delay / emitted) * 1000 : 0,
+      });
       if (entry.jitterBufferEmittedCount > 0) {
         const buffer = (entry.jitterBufferDelay / entry.jitterBufferEmittedCount) * 1000;
         this.latency.textContent = `${t('buffer')} ≈ ${Math.round(buffer)} мс`;
@@ -267,19 +286,16 @@ export class Player {
     }
   }
 
-  /** Steps down on losses and back up, never above what the screen needs. */
-  adapt(lossRatio) {
+  /**
+   * Steps down when the network loses packets or falls behind, or when the device drops frames,
+   * and back up after a calm half minute, never above what the screen needs (`quality-steps.js`).
+   */
+  adapt(seen) {
     // Without the picture nothing is lost or gained: the losses say nothing about the video.
     if (this.mode !== 'auto' || this.unseen || this.away) return;
-    const last = this.steps().length - 1;
-    if (lossRatio > LOSS_TO_STEP_DOWN && this.step < last) {
-      this.step += 1;
-      this.stableChecks = 0;
-      this.sendQuality();
-    } else if (lossRatio === 0 && this.step > this.cap && ++this.stableChecks >= STABLE_CHECKS_TO_STEP_UP) {
-      this.step -= 1;
-      this.stableChecks = 0;
-      this.sendQuality();
-    }
+    const { state, reason } = nextStep({ step: this.step, stable: this.stableChecks, limit: this.decoderLimit, rest: this.decoderRest },
+      { cap: this.cap, last: this.steps().length - 1 }, seen);
+    ({ step: this.step, stable: this.stableChecks, limit: this.decoderLimit, rest: this.decoderRest } = state);
+    if (reason) this.sendQuality();
   }
 }
