@@ -7,8 +7,10 @@
 //! [`FIRST_BYTE`] is closed. Addresses of this computer and of home networks get no per-address
 //! limit: behind a local reverse proxy or `cloudflared` every visitor arrives from one of them.
 //!
-//! There is no general idle limit: while a request is answered nothing moves on the connection,
-//! and an export of a large site may think for minutes before its first byte.
+//! A connection that got its answer and then sends nothing for [`IDLE_AFTER_ANSWER`] is closed
+//! too: hyper keeps such a kept-alive connection open for ever, and a browser opens a new one when
+//! it needs it. There is no limit while a request waits for its answer: nothing moves on the
+//! connection then, and an export of a large site may think for minutes before its first byte.
 
 use std::collections::HashMap;
 use std::io;
@@ -28,6 +30,9 @@ pub const PER_ADDRESS: u32 = 256;
 /// A new connection that sends nothing for this long is closed; a browser sends its request at
 /// once.
 pub const FIRST_BYTE: Duration = Duration::from_secs(30);
+/// A connection whose last move was the server's answer is closed after this long without a new
+/// request. Firefox gives up such a connection after 115 s by itself.
+pub const IDLE_AFTER_ANSWER: Duration = Duration::from_secs(120);
 
 type Counts = Arc<Mutex<HashMap<IpAddr, u32>>>;
 
@@ -36,6 +41,7 @@ pub struct Door {
     listener: TcpListener,
     open: Counts,
     wait: Duration,
+    idle: Duration,
     /// Whether home-network addresses go without a limit; only tests turn this off.
     spare_home: bool,
 }
@@ -52,6 +58,7 @@ impl Door {
             listener,
             open: Arc::default(),
             wait,
+            idle: IDLE_AFTER_ANSWER,
             spare_home: true,
         }
     }
@@ -90,6 +97,10 @@ impl axum::serve::Listener for Door {
                         group,
                     },
                     first: Some(Box::pin(tokio::time::sleep(self.wait))),
+                    idle_wait: self.idle,
+                    answered_at: None,
+                    idle: None,
+                    reader: None,
                 },
                 peer,
             );
@@ -126,6 +137,41 @@ pub struct Guarded {
     _slot: Slot,
     /// Until the first byte arrives.
     first: Option<Pin<Box<Sleep>>>,
+    idle_wait: Duration,
+    /// When the server last wrote, if it wrote after the last bytes it read.
+    answered_at: Option<tokio::time::Instant>,
+    /// The deadline after an answer, made once and moved.
+    idle: Option<Pin<Box<Sleep>>>,
+    /// Who waits to read: hyper looks at the reading side before it answers, so the first write
+    /// after a request wakes it to start the deadline.
+    reader: Option<std::task::Waker>,
+}
+
+impl Guarded {
+    fn wrote(&mut self, written: &Poll<io::Result<usize>>) {
+        if matches!(written, Poll::Ready(Ok(count)) if *count > 0) {
+            let first = self.answered_at.is_none();
+            self.answered_at = Some(tokio::time::Instant::now());
+            if first && let Some(reader) = &self.reader {
+                reader.wake_by_ref();
+            }
+        }
+    }
+
+    /// Whether the connection has said nothing for too long since it got its answer.
+    fn idle_too_long(&mut self, context: &mut Context<'_>) -> bool {
+        let Some(answered) = self.answered_at else {
+            return false;
+        };
+        let deadline = answered + self.idle_wait;
+        let timer = self
+            .idle
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep_until(deadline)));
+        if timer.deadline() != deadline {
+            timer.as_mut().reset(deadline);
+        }
+        timer.as_mut().poll(context).is_ready()
+    }
 }
 
 fn silent_error() -> io::Error {
@@ -143,6 +189,7 @@ impl AsyncRead for Guarded {
             Poll::Ready(result) => {
                 if buffer.filled().len() > before {
                     self.first = None;
+                    self.answered_at = None;
                 }
                 Poll::Ready(result)
             }
@@ -151,7 +198,14 @@ impl AsyncRead for Guarded {
                     .first
                     .as_mut()
                     .is_some_and(|deadline| deadline.as_mut().poll(context).is_ready());
-                if silent {
+                if !self
+                    .reader
+                    .as_ref()
+                    .is_some_and(|reader| reader.will_wake(context.waker()))
+                {
+                    self.reader = Some(context.waker().clone());
+                }
+                if silent || self.idle_too_long(context) {
                     Poll::Ready(Err(silent_error()))
                 } else {
                     Poll::Pending
@@ -167,7 +221,9 @@ impl AsyncWrite for Guarded {
         context: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(context, data)
+        let written = Pin::new(&mut self.stream).poll_write(context, data);
+        self.wrote(&written);
+        written
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -183,7 +239,9 @@ impl AsyncWrite for Guarded {
         context: &mut Context<'_>,
         parts: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write_vectored(context, parts)
+        let written = Pin::new(&mut self.stream).poll_write_vectored(context, parts);
+        self.wrote(&written);
+        written
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -277,6 +335,44 @@ mod tests {
         let mut answer = String::new();
         client.read_to_string(&mut answer).await.unwrap();
         assert!(answer.ends_with("done"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_kept_alive_connection_is_closed_some_time_after_its_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut door = Door::with_wait(listener, FIRST_BYTE);
+        door.idle = Duration::from_millis(300);
+        let router = axum::Router::new()
+            .route("/", axum::routing::get(|| async { "hello" }))
+            .route(
+                "/slow",
+                axum::routing::get(|| async {
+                    // Longer than the idle limit: a request waiting for its answer is not idle.
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    "done"
+                }),
+            );
+        tokio::spawn(async move { axum::serve(door, router).await });
+        let mut client = TcpStream::connect(address).await.unwrap();
+        let mut answer = vec![0_u8; 4096];
+        for path in ["/", "/slow", "/"] {
+            client
+                .write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let read = client.read(&mut answer).await.unwrap();
+            assert!(String::from_utf8_lossy(&answer[..read]).starts_with("HTTP/1.1 200"));
+            // A new request within the limit keeps the connection.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let started = std::time::Instant::now();
+        let closed = tokio::time::timeout(Duration::from_secs(3), client.read(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(closed, 0);
+        assert!(started.elapsed() >= Duration::from_millis(150));
     }
 
     #[test]

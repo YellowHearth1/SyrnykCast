@@ -122,7 +122,7 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
   one, and a connection at most 64 chunk streams.
 - **Connections from one address.** `axum::serve` sets no limits, so one address could keep thousands of connections open
   (a "slowloris"). The site now keeps at most 256 connections from one address and closes a connection that sends
-  nothing in 30 s; one address keeps at most 40 chat connections and 32 players. A whole IPv6 /64 counts as one
+  nothing in 30 s, or nothing for 2 minutes after its answer (hyper kept such a connection for ever); one address keeps at most 40 chat connections and 32 players. A whole IPv6 /64 counts as one
   address, also for the request limits (sign-in, uploads, chat messages); a flood of new addresses no longer resets
   those limits. Connections from this computer and from home networks are not counted, because behind a local proxy or
   `cloudflared` all visitors come from one of them. A chat or program socket that stops reading for 20 s, or does
