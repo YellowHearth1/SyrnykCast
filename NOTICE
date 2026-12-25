@@ -14,6 +14,9 @@ code does not cover them.
 Files: art/ (the originals), web/assets/badges/ (copies at 32 and 64 px),
 web/assets/syrnyk-*.png, docs/img/syrnyk-*.png and the app icons in apps/.
 Changes: the copies are resized; the logo is trimmed to its visible edge.
+The Android launcher icon and web/assets/syrnyk-maskable-*.png add margins,
+a plate in the same outline under the logo and a cream background
+(art/tools/app-icon.py); the drawing itself is unchanged.
 
 Other third-party files
 -----------------------

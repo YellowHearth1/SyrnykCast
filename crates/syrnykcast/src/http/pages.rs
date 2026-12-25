@@ -591,7 +591,9 @@ async fn manifest(State(app): State<Arc<App>>) -> Response {
         "theme_color": palette.panel.to_hex(),
         "icons": [
             { "src": "/assets/syrnyk-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-            { "src": "/assets/syrnyk-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+            { "src": "/assets/syrnyk-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+            { "src": "/assets/syrnyk-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+            { "src": "/assets/syrnyk-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
         ],
     });
     (

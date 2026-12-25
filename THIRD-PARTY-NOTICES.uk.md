@@ -7,7 +7,7 @@
 `art/` (оригінали), `web/assets/badges/` (копії 32 і 64 px), `web/assets/syrnyk-*.png`, `docs/img/syrnyk-*.png`, значки застосунків у `apps/` —
 логотип і значки ролей, які намалювала [BuffyHunter21](https://buffyhunter21.neocities.org/). Ліцензія
 CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>). Зміни: копії для чату й значків сайту зменшено,
-логотип обрізано по видимому краю. Примітки лежать поруч: `art/NOTICE`, `web/assets/badges/NOTICE`.
+логотип обрізано по видимому краю. Значок застосунку Android і значок сайту як застосунку (`web/assets/syrnyk-maskable-*.png`) мають поля, тарілку з таким самим контуром під логотипом і кремове тло (25.12.2026, `art/tools/app-icon.py`); сам малюнок не змінено. Примітки лежать поруч: `art/NOTICE`, `web/assets/badges/NOTICE`.
 
 ## str0m
 

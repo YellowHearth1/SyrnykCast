@@ -7,7 +7,7 @@
 `art/` (originals), `web/assets/badges/` (32 and 64 px copies), `web/assets/syrnyk-*.png`, `docs/img/syrnyk-*.png`, the app
 icons in `apps/`: the logo and role badges drawn by [BuffyHunter21](https://buffyhunter21.neocities.org/). Licence
 CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>). Changes: the copies for the chat and the site's badges were
-shrunk, the logo was cropped to its visible edge. Notes lie next to them: `art/NOTICE`, `web/assets/badges/NOTICE`.
+shrunk, the logo was cropped to its visible edge. The Android launcher icon and the site's maskable app icon (`web/assets/syrnyk-maskable-*.png`) add margins, a plate in the same outline under the logo and a cream background (25.12.2026, `art/tools/app-icon.py`); the drawing itself is unchanged. Notes lie next to them: `art/NOTICE`, `web/assets/badges/NOTICE`.
 
 ## str0m
 
