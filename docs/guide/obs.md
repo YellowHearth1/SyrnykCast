@@ -55,6 +55,18 @@ The server turns the broadcast into what viewers get: it passes the H.264 pictur
 
 RTMP does not encrypt the connection, so the stream key travels the network as plain text. If OBS and the server are on the same home network, that is fine. Over the internet WHIP is safer.
 
+### RTMPS: the same, encrypted
+
+RTMP does not encrypt the connection; RTMPS does, as on Twitch and YouTube. Both can be open together, or just one.
+
+- **What it gives:** nobody on the way can read the stream key.
+- **What it costs:** the connection takes one more exchange to set up, once at the start of a broadcast. On the same computer that is 1.6 ms instead of 0.2 ms; over the internet usually 30–80 ms more. After that each frame is delayed by a few microseconds, and the server's processor in a 720p 2.5 Mbit/s measurement is the same: 7.9 % of a core against 7.8 % for RTMP (25 December 2026).
+- **What it needs:** your domain's certificate. OBS checks it, so a self-signed one will not do.
+
+1. Put the certificate and key into the `rtmps` folder inside the server's data folder: `fullchain.pem` and `privkey.pem`, as Let's Encrypt names them. Only the server's account should be able to read them. The server picks up a renewed certificate by itself on the next connection, so after a renewal copying the files again is enough.
+2. In the **«Старий спосіб: RTMP і RTMPS»** card tick **«Приймати етер по RTMPS»** and press **«Зберегти»**. The port is **1936** by default: 443 belongs to the site, and the server, without administrator rights, does not open ports below 1024. Open this port in the firewall and on the router.
+3. In OBS the **Server** is the address from the card, for example `rtmps://stream.example.ua:1936/live`; the key is the same.
+
 ## Encoding
 
 Open **Settings → Output** and choose the **Advanced** mode:

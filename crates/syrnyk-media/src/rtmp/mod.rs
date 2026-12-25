@@ -192,6 +192,35 @@ pub fn system_tls() -> Result<Arc<ClientConfig>, RtmpError> {
     Ok(Arc::new(config))
 }
 
+/// Accepts TLS connections for the RTMPS door, with the site's own certificate.
+pub use tokio_rustls::TlsAcceptor;
+
+/// A TLS acceptor from a certificate chain and its private key, both PEM text, as Let's Encrypt
+/// and Caddy write them.
+///
+/// # Errors
+/// Fails when the files hold no certificate or no key, or the key does not fit the certificate.
+pub fn tls_acceptor(certificates: &[u8], key: &[u8]) -> Result<TlsAcceptor, RtmpError> {
+    use tokio_rustls::rustls::pki_types::pem::PemObject;
+    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(certificates)
+        .collect::<Result<_, _>>()
+        .map_err(|error| RtmpError::Tls(format!("certificate: {error}")))?;
+    if chain.is_empty() {
+        return Err(RtmpError::Tls("no certificate in the file".into()));
+    }
+    let key = PrivateKeyDer::from_pem_slice(key)
+        .map_err(|error| RtmpError::Tls(format!("private key: {error}")))?;
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let config = tokio_rustls::rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| RtmpError::Tls(error.to_string()))?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .map_err(|error| RtmpError::Tls(error.to_string()))?;
+    Ok(TlsAcceptor::from(Arc::new(config)))
+}
+
 /// Anything the connection can run over: plain TCP or TLS.
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}

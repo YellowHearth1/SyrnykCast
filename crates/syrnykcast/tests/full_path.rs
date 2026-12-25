@@ -15826,6 +15826,15 @@ async fn the_streamer_orders_the_cards_under_the_stream() {
 
 /// FFmpeg sending a few seconds of picture and sound over RTMP, as OBS set up the old way would.
 fn rtmp_broadcaster(port: u16, key: &str, seconds: u32, b_frames: bool) -> std::process::Child {
+    broadcaster_to(
+        &format!("rtmp://127.0.0.1:{port}/live/{key}"),
+        seconds,
+        b_frames,
+    )
+}
+
+/// The same, to any address, `rtmps://` included.
+fn broadcaster_to(address: &str, seconds: u32, b_frames: bool) -> std::process::Child {
     std::process::Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-re"])
         .args(["-f", "lavfi", "-i"])
@@ -15847,7 +15856,7 @@ fn rtmp_broadcaster(port: u16, key: &str, seconds: u32, b_frames: bool) -> std::
         .args([
             "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "flv",
         ])
-        .arg(format!("rtmp://127.0.0.1:{port}/live/{key}"))
+        .arg(address)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -16129,4 +16138,104 @@ async fn a_stream_for_signed_in_people_has_no_open_road() {
         stranger.raw(reqwest::Method::GET, "/", None).await.status(),
         200
     );
+}
+
+/// Owner's decision of 25 December 2026: RTMPS beside RTMP. Without the site's certificate the
+/// door says what is missing; with it, OBS sending over TLS makes the site live.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rtmps_door_needs_the_certificate_and_then_takes_the_broadcast() {
+    let have = |program: &str, arg: &str| {
+        std::process::Command::new(program)
+            .arg(arg)
+            .output()
+            .is_ok()
+    };
+    if !have("ffmpeg", "-version") || !have("openssl", "version") {
+        eprintln!("no FFmpeg or OpenSSL here; skipped");
+        return;
+    }
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let viewer = Browser::new(&h.base);
+    let free_port = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let (plain, tls) = (free_port(), free_port());
+    let (status, door) = owner
+        .put(
+            "/api/v1/admin/rtmp-ingest",
+            json!({"enabled": true, "port": plain, "tls": true, "tls_port": plain}),
+        )
+        .await;
+    assert_eq!(status, 400, "{door}");
+    let (status, door) = owner
+        .put(
+            "/api/v1/admin/rtmp-ingest",
+            json!({"enabled": false, "port": plain, "tls": true, "tls_port": tls}),
+        )
+        .await;
+    assert_eq!(status, 200, "{door}");
+    assert_eq!(door["tls_status"]["phase"], "failed", "{door}");
+    assert!(
+        door["tls_status"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("fullchain.pem"),
+        "{door}"
+    );
+
+    let folder = h.data_dir.join("rtmps");
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = std::process::Command::new("openssl")
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+        ])
+        .args(["-days", "1", "-subj", "/CN=localhost"])
+        .arg("-keyout")
+        .arg(folder.join("privkey.pem"))
+        .arg("-out")
+        .arg(folder.join("fullchain.pem"))
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let (status, door) = owner
+        .put(
+            "/api/v1/admin/rtmp-ingest",
+            json!({"enabled": false, "port": plain, "tls": true, "tls_port": tls}),
+        )
+        .await;
+    assert_eq!(status, 200, "{door}");
+    assert_eq!(door["tls_status"]["phase"], "listening", "{door}");
+    assert_eq!(door["status"]["phase"], "off", "{door}");
+    assert!(std::net::TcpStream::connect(("127.0.0.1", plain)).is_err());
+
+    let key = owner.get("/api/v1/admin/overview").await.1["stream_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut obs = broadcaster_to(&format!("rtmps://127.0.0.1:{tls}/live/{key}"), 6, false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while viewer.get("/api/v1/status").await.1["live"] != true {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the site never went live over RTMPS"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        owner.get("/api/v1/admin/rtmp-ingest").await.1["tls_status"]["phase"],
+        "receiving"
+    );
+    let _ = obs.kill();
+    let _ = obs.wait();
 }

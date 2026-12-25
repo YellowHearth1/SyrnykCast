@@ -7,7 +7,7 @@ const PHASES = {
   off: 'Вимкнено.',
   listening: 'Чекає на OBS.',
   receiving: 'OBS надсилає етер.',
-  failed: 'Порт не відкрився',
+  failed: 'Не відкрилося',
 };
 
 /** What the door is doing, in words, with what the last broadcast showed. */
@@ -21,26 +21,42 @@ function statusText(status) {
   return parts.join(' ');
 }
 
+/** RTMP or RTMPS: what each gives, with what was measured (25 December 2026). */
+const CHOICE = [
+  'RTMP: OBS під\'єднується трохи швидше, але з\'єднання не зашифроване, тож ключ трансляції йде мережею відкритим текстом. Годиться, коли OBS і сервер в одній домашній мережі.',
+  'RTMPS: те саме, зашифроване, як на Twitch і YouTube; ключ ніхто дорогою не підгляне. З\'єднання встановлюється на один обмін довше (на тому самому комп\'ютері 1,6 мс замість 0,2 мс, через інтернет зазвичай +30–80 мс, лише раз на початку етеру); кожен кадр далі затримується на кілька мікросекунд, а процесор сервера у вимірі 720p 2,5 Мбіт/с той самий: 7,9 % ядра проти 7,8 %. Потрібен сертифікат вашого сайту.',
+];
+
 export function rtmpIngestCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
-  const show = ({ settings, status }) => {
+  const show = ({ settings, status, tls_status: tlsStatus, certificate_folder: folder }) => {
     const enabled = check('Приймати етер по RTMP', settings.enabled);
     const port = input(settings.port, { type: 'number', min: 1024, max: 65535 });
-    const state = el('p', { class: status.phase === 'failed' ? 'err' : 'note', role: 'status', text: statusText(status) });
-    const address = `rtmp://${location.hostname}:${settings.port}/live`;
+    const tls = check('Приймати етер по RTMPS (шифровано)', settings.tls);
+    const tlsPort = input(settings.tls_port, { type: 'number', min: 1024, max: 65535 });
+    const state = (current) => el('p', { class: current.phase === 'failed' ? 'err' : 'note', role: 'status', text: statusText(current) });
+    const host = location.hostname;
     box.replaceChildren(
-      el('p', { class: 'note', text: 'Для OBS, налаштованого по-старому, старіших версій OBS і програм без WHIP. Глядачі отримують звук і картинку так само, як через WHIP. RTMP не шифрує з\'єднання, тож ключ іде мережею відкритим текстом. Якщо ваш OBS уміє WHIP, краще лишити це вимкненим.' }),
+      el('p', { class: 'note', text: 'Для OBS, налаштованого по-старому, старіших версій OBS і програм без WHIP. Глядачі отримують звук і картинку так само, як через WHIP. Якщо ваш OBS уміє WHIP, краще лишити обидва вимкненими. Можна відкрити одне з двох або обидва.' }),
+      el('ul', {}, ...CHOICE.map((text) => el('li', { text }))),
       enabled,
-      field('Порт TCP', port, 'Звичний для RTMP — 1935. Його треба відкрити у фаєрволі й переадресувати на роутері, як порт сайту.'),
-      state,
-      settings.enabled ? copyRow('Сервер для OBS', address).node : null,
-      settings.enabled ? el('ol', {}, ...['OBS → Налаштування → Трансляція → Сервіс: Власний.', 'Сервер — адреса зверху, ключ трансляції — той самий, що для WHIP.',
+      field('Порт TCP для RTMP', port, 'Звичний для RTMP — 1935. Його треба відкрити у фаєрволі й переадресувати на роутері, як порт сайту.'),
+      settings.enabled ? state(status) : null,
+      settings.enabled ? copyRow('Сервер RTMP для OBS', `rtmp://${host}:${settings.port}/live`).node : null,
+      tls,
+      field('Порт TCP для RTMPS', tlsPort, 'Типово 1936: порт 443 зайнятий сайтом, а порти до 1024 сервер без прав адміністратора не відкриває. Відкрийте його у фаєрволі й на роутері.'),
+      el('p', { class: 'note', text: `Сертифікат: покладіть fullchain.pem і privkey.pem (сертифікат вашого домену й ключ, як їх дає Let's Encrypt) у теку ${folder}. Оновлений сертифікат сервер підхопить сам на наступному з'єднанні. OBS перевіряє сертифікат, тож самопідписаний не підійде.` }),
+      settings.tls ? state(tlsStatus) : null,
+      settings.tls ? copyRow('Сервер RTMPS для OBS', `rtmps://${host}:${settings.tls_port}/live`).node : null,
+      settings.enabled || settings.tls ? el('ol', {}, ...['OBS → Налаштування → Трансляція → Сервіс: Власний.', 'Сервер — адреса зверху, ключ трансляції — той самий, що для WHIP.',
         'Вивід → Розширений: кодувальник H.264, звук AAC, інтервал ключових кадрів 1 с, B-кадри: 0.'].map((text) => el('li', { text }))) : null,
       el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: async () => {
-        const result = await run(() => api('/api/v1/admin/rtmp-ingest', { method: 'PUT', body: { enabled: enabled.box.checked, port: Number(port.value) || 1935 } }));
+        const result = await run(() => api('/api/v1/admin/rtmp-ingest', { method: 'PUT', body: {
+          enabled: enabled.box.checked, port: Number(port.value) || 1935, tls: tls.box.checked, tls_port: Number(tlsPort.value) || 1936,
+        } }));
         if (result) show(result);
       } }));
   };
   api('/api/v1/admin/rtmp-ingest').then(show).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
-  return card('Старий спосіб: RTMP', box);
+  return card('Старий спосіб: RTMP і RTMPS', box);
 }

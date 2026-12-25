@@ -5,17 +5,27 @@
 //! `rtmp://<site>:<port>/live` and the stream key is the same as for WHIP. One broadcaster at a
 //! time, the newest with the key; wrong keys count towards the same limit as WHIP. The media goes to the relay through
 //! `syrnyk_media::rtmp::bridge`, so viewers, recordings and restreams see an ordinary broadcast.
+//!
+//! RTMPS, the same over TLS, is a second door the streamer may open beside it or instead of it
+//! (owner's decision of 25 December 2026): plain RTMP sends the stream key over the network in
+//! the open. Its certificate is the site's own, as two PEM files in `<data_dir>/rtmps/`
+//! (`fullchain.pem` and `privkey.pem`, the names Let's Encrypt gives them); a renewed file is read
+//! again on the next connection.
 
 use crate::app::{App, AppError};
 use crate::crypto::{secrets_equal, sha256_hex};
 use crate::server::STREAM_KEY;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 use syrnyk_bridge::now_ms;
+use syrnyk_media::rtmp::TlsAcceptor;
 use syrnyk_media::rtmp::bridge::{self, Sound};
 use syrnyk_media::rtmp::ingest;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
@@ -23,6 +33,13 @@ use tokio::task::JoinHandle;
 const KEY: &str = "rtmp_ingest";
 /// The usual RTMP port, which OBS assumes when the address names none.
 pub const DEFAULT_PORT: u16 = 1935;
+/// The RTMPS port the panel suggests. RTMPS usually runs on 443, but the server does not have the
+/// administrator's rights a port below 1024 needs, and 443 is the site's own.
+pub const DEFAULT_TLS_PORT: u16 = 1936;
+/// The certificate files of the RTMPS door, inside the data directory.
+pub const CERTIFICATE_FOLDER: &str = "rtmps";
+const CERTIFICATE_FILE: &str = "fullchain.pem";
+const KEY_FILE: &str = "privkey.pem";
 /// Opus bitrate for the sound; OBS's usual AAC is 160 kbit/s, and Opus at 128 sounds as good.
 const SOUND_KBPS: u32 = 128;
 /// Wrong keys from one address: as many as WHIP allows.
@@ -40,10 +57,14 @@ const DETAIL_LIMIT: usize = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IngestSettings {
-    /// Whether the server listens for RTMP.
+    /// Whether the server listens for plain RTMP.
     pub enabled: bool,
-    /// The TCP port.
+    /// The TCP port of plain RTMP.
     pub port: u16,
+    /// Whether the server listens for RTMPS.
+    pub tls: bool,
+    /// The TCP port of RTMPS.
+    pub tls_port: u16,
 }
 
 impl Default for IngestSettings {
@@ -51,6 +72,8 @@ impl Default for IngestSettings {
         Self {
             enabled: false,
             port: DEFAULT_PORT,
+            tls: false,
+            tls_port: DEFAULT_TLS_PORT,
         }
     }
 }
@@ -98,7 +121,10 @@ impl Default for IngestStatus {
 #[derive(Debug, Default)]
 pub struct IngestState {
     status: Arc<Mutex<IngestStatus>>,
-    task: Mutex<Option<JoinHandle<()>>>,
+    tls_status: Arc<Mutex<IngestStatus>>,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// The RTMPS certificate as last read, with the times its files were changed.
+    certificate: Mutex<Option<Certificate>>,
     /// Set by the bridge the moment the broadcast shows B-frames.
     b_frames: AtomicBool,
 }
@@ -115,6 +141,62 @@ impl IngestState {
         status.b_frames = self.b_frames.load(Ordering::Relaxed);
         status
     }
+
+    /// What the RTMPS door is doing now.
+    #[must_use]
+    pub fn tls_status(&self) -> IngestStatus {
+        let mut status = self
+            .tls_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        status.b_frames = self.b_frames.load(Ordering::Relaxed);
+        status
+    }
+}
+
+/// When the certificate and key files were last changed.
+type Stamp = (SystemTime, SystemTime);
+
+/// The certificate as last read.
+struct Certificate(Stamp, TlsAcceptor);
+
+impl std::fmt::Debug for Certificate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Certificate")
+    }
+}
+
+/// The RTMPS certificate, read again whenever one of its files changed (a renewal).
+fn certificate(app: &App) -> Result<TlsAcceptor, String> {
+    let folder: PathBuf = app.config.data_dir.join(CERTIFICATE_FOLDER);
+    let (chain_path, key_path) = (folder.join(CERTIFICATE_FILE), folder.join(KEY_FILE));
+    let changed = |path: &PathBuf| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .map_err(|_| {
+                format!(
+                    "немає файлів сертифіката: покладіть {CERTIFICATE_FILE} і {KEY_FILE} у теку {}",
+                    folder.display()
+                )
+            })
+    };
+    let stamp = (changed(&chain_path)?, changed(&key_path)?);
+    let mut cached = app
+        .rtmp_ingest
+        .certificate
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(Certificate(known, acceptor)) = cached.as_ref()
+        && *known == stamp
+    {
+        return Ok(acceptor.clone());
+    }
+    let read = |path: &PathBuf| std::fs::read(path).map_err(|error| error.to_string());
+    let acceptor = syrnyk_media::rtmp::tls_acceptor(&read(&chain_path)?, &read(&key_path)?)
+        .map_err(|error| format!("сертифікат не підходить: {error}"))?;
+    *cached = Some(Certificate(stamp, acceptor.clone()));
+    Ok(acceptor)
 }
 
 fn set(status: &Mutex<IngestStatus>, phase: Phase, detail: &str) {
@@ -130,6 +212,9 @@ pub enum SettingsError {
     /// Ports below 1024 need the administrator's rights, which the server does not have.
     #[error("Порт — від 1024 до 65535; звичний для RTMP — 1935.")]
     Port,
+    /// Both doors cannot share one port.
+    #[error("RTMP і RTMPS мають бути на різних портах.")]
+    SamePort,
 }
 
 /// The streamer's choice; off until they turn it on.
@@ -149,15 +234,23 @@ pub async fn save_settings(
     actor: &str,
     settings: IngestSettings,
 ) -> Result<Result<(), SettingsError>, AppError> {
-    if settings.port < 1024 {
+    if settings.port < 1024 || settings.tls_port < 1024 {
         return Ok(Err(SettingsError::Port));
+    }
+    if settings.enabled && settings.tls && settings.port == settings.tls_port {
+        return Ok(Err(SettingsError::SamePort));
     }
     app.save_setting(KEY, &settings).await?;
     app.audit(
         actor,
         "rtmp_ingest_saved",
-        if settings.enabled { "on" } else { "off" },
-        &settings.port.to_string(),
+        match (settings.enabled, settings.tls) {
+            (true, true) => "rtmp+rtmps",
+            (true, false) => "rtmp",
+            (false, true) => "rtmps",
+            (false, false) => "off",
+        },
+        &format!("{} {}", settings.port, settings.tls_port),
     )
     .await?;
     apply(app).await?;
@@ -171,31 +264,61 @@ pub async fn save_settings(
 pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
     let settings = settings(app).await?;
     let state = &app.rtmp_ingest;
-    if let Some(task) = state
-        .task
+    for task in state
+        .tasks
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .take()
+        .drain(..)
     {
         task.abort();
     }
-    if !settings.enabled {
-        set(&state.status, Phase::Off, "");
-        return Ok(());
-    }
-    let address = SocketAddr::from(([0, 0, 0, 0], settings.port));
-    let listener = match TcpListener::bind(address).await {
-        Ok(listener) => listener,
-        Err(error) => {
-            tracing::warn!(%error, port = settings.port, "the RTMP port did not open");
-            set(&state.status, Phase::Failed, &error.to_string());
-            return Ok(());
+    // One broadcast at a time, whichever door it came through.
+    let latest = Arc::new(tokio::sync::watch::channel(0_u64).0);
+    for (open, port, door, status) in [
+        (settings.enabled, settings.port, Door::Plain, &state.status),
+        (
+            settings.tls,
+            settings.tls_port,
+            Door::Tls,
+            &state.tls_status,
+        ),
+    ] {
+        if !open {
+            set(status, Phase::Off, "");
+            continue;
         }
-    };
-    set(&state.status, Phase::Listening, "");
-    let task = tokio::spawn(listen(Arc::clone(app), listener));
-    *state.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+        if door == Door::Tls
+            && let Err(error) = certificate(app)
+        {
+            tracing::warn!(%error, "the RTMPS certificate could not be read");
+            set(status, Phase::Failed, &error);
+            continue;
+        }
+        let address = SocketAddr::from(([0, 0, 0, 0], port));
+        let listener = match TcpListener::bind(address).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                tracing::warn!(%error, port, "the RTMP port did not open");
+                set(status, Phase::Failed, &error.to_string());
+                continue;
+            }
+        };
+        set(status, Phase::Listening, "");
+        let task = tokio::spawn(listen(Arc::clone(app), listener, door, Arc::clone(&latest)));
+        state
+            .tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(task);
+    }
     Ok(())
+}
+
+/// Which door a connection came through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Door {
+    Plain,
+    Tls,
 }
 
 /// Takes the broadcaster. Connections that have not shown the key yet get a few places and a
@@ -203,10 +326,13 @@ pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
 /// replaces the broadcast that runs, as WHIP does, so OBS reconnecting after a dropped network
 /// does not wait for the old connection to time out. Stopping this task (the streamer closed the
 /// door) also stops the broadcast.
-async fn listen(app: Arc<App>, listener: TcpListener) {
+async fn listen(
+    app: Arc<App>,
+    listener: TcpListener,
+    door: Door,
+    latest: Arc<tokio::sync::watch::Sender<u64>>,
+) {
     let waiting = Arc::new(tokio::sync::Semaphore::new(MAX_WAITING));
-    let (latest, _) = tokio::sync::watch::channel(0_u64);
-    let latest = Arc::new(latest);
     let mut running = tokio::task::JoinSet::new();
     loop {
         while running.try_join_next().is_some() {}
@@ -220,23 +346,49 @@ async fn listen(app: Arc<App>, listener: TcpListener) {
         let app = Arc::clone(&app);
         let latest = Arc::clone(&latest);
         running.spawn(async move {
-            receive(&app, socket, peer.ip(), place, &latest).await;
+            let ip = peer.ip();
+            // Counted before any work, a TLS handshake included.
+            if !app.limiter.allow("whip", ip, TRIES, TRY_WINDOW_MS) {
+                return;
+            }
+            let _ = socket.set_nodelay(true);
+            match door {
+                Door::Plain => receive(&app, socket, ip, place, &latest, door).await,
+                Door::Tls => {
+                    let acceptor = match certificate(&app) {
+                        Ok(acceptor) => acceptor,
+                        Err(error) => {
+                            set(&app.rtmp_ingest.tls_status, Phase::Failed, &error);
+                            return;
+                        }
+                    };
+                    match tokio::time::timeout(HANDSHAKE_TIME, acceptor.accept(socket)).await {
+                        Ok(Ok(stream)) => receive(&app, stream, ip, place, &latest, door).await,
+                        Ok(Err(error)) => {
+                            tracing::info!(%error, %ip, "an RTMPS connection failed its TLS handshake");
+                        }
+                        Err(_) => tracing::info!(%ip, "an RTMPS connection did not finish TLS in time"),
+                    }
+                }
+            }
         });
     }
 }
 
-async fn receive(
+async fn receive<S>(
     app: &Arc<App>,
-    socket: tokio::net::TcpStream,
+    socket: S,
     ip: IpAddr,
     place: tokio::sync::OwnedSemaphorePermit,
     latest: &tokio::sync::watch::Sender<u64>,
-) {
-    let status = &app.rtmp_ingest.status;
-    if !app.limiter.allow("whip", ip, TRIES, TRY_WINDOW_MS) {
-        return;
-    }
-    let _ = socket.set_nodelay(true);
+    door: Door,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let status = match door {
+        Door::Plain => &app.rtmp_ingest.status,
+        Door::Tls => &app.rtmp_ingest.tls_status,
+    };
     let expected = match app.load_secret::<String>(STREAM_KEY.to_owned()).await {
         Ok(Some(key)) => sha256_hex(key.as_bytes()),
         _ => return,
@@ -268,7 +420,19 @@ async fn receive(
     });
     let mut replaced = latest.subscribe();
     set(status, Phase::Receiving, "");
-    tracing::info!(%ip, "a broadcast arrived over RTMP");
+    // A broadcast that came through the other door has just been replaced.
+    let other = match door {
+        Door::Plain => &app.rtmp_ingest.tls_status,
+        Door::Tls => &app.rtmp_ingest.status,
+    };
+    {
+        let mut other = other.lock().unwrap_or_else(PoisonError::into_inner);
+        if other.phase == Phase::Receiving {
+            other.phase = Phase::Listening;
+            other.since_ms = now_ms();
+        }
+    }
+    tracing::info!(%ip, tls = door == Door::Tls, "a broadcast arrived over RTMP");
     let sound = Sound {
         ffmpeg: app.config.media.ffmpeg.clone(),
         kbps: SOUND_KBPS,

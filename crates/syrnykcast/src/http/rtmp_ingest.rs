@@ -19,6 +19,8 @@ async fn show(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json
     Ok(Json(json!({
         "settings": rtmp_ingest::settings(&app).await?,
         "status": app.rtmp_ingest.status(),
+        "tls_status": app.rtmp_ingest.tls_status(),
+        "certificate_folder": app.config.data_dir.join(rtmp_ingest::CERTIFICATE_FOLDER),
     })))
 }
 
@@ -34,5 +36,7 @@ async fn save(
     Ok(Json(json!({
         "settings": settings,
         "status": app.rtmp_ingest.status(),
+        "tls_status": app.rtmp_ingest.tls_status(),
+        "certificate_folder": app.config.data_dir.join(rtmp_ingest::CERTIFICATE_FOLDER),
     })))
 }
