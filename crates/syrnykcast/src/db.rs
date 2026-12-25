@@ -126,6 +126,9 @@ impl Db {
         connection.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY;",
         )?;
+        // After a big write (a migration, a long history deleted) the journal file would otherwise
+        // keep its largest size on disk until the server stops.
+        connection.execute_batch("PRAGMA journal_size_limit = 16777216;")?;
         let applied: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let applied = usize::try_from(applied).unwrap_or(0);
         for (index, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
@@ -195,6 +198,39 @@ impl Db {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_journal_file_shrinks_again_after_a_big_write() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-db-journal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.db");
+        let db = Db::open(&path).unwrap();
+        let journal = dir.join("test.db-wal");
+        db.run(|db| {
+            db.execute_batch("CREATE TABLE scratch (x BLOB); BEGIN;")?;
+            for _ in 0..3000 {
+                db.execute("INSERT INTO scratch VALUES (randomblob(10000))", [])?;
+            }
+            db.execute_batch("COMMIT;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let after_big = std::fs::metadata(&journal).unwrap().len();
+        db.run(|db| {
+            for _ in 0..2000 {
+                db.execute("INSERT INTO scratch VALUES (randomblob(100))", [])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let after_small = std::fs::metadata(&journal).unwrap().len();
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(after_big > 20 * 1024 * 1024, "{after_big}");
+        assert!(after_small <= 16 * 1024 * 1024, "{after_small}");
+    }
 
     #[tokio::test]
     async fn lookups_by_person_role_and_action_use_indexes() {
