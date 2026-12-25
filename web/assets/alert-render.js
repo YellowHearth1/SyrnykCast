@@ -465,15 +465,26 @@ export const SOUND_LIBRARY = [
 export const MAX_CLIP_S = 60;
 
 const decodedSounds = new Map();
+/**
+ * Decoded sounds kept at once. A decoded minute of stereo sound takes about 23 MB, and an OBS
+ * browser source runs for hours while the owner tries and changes sounds, so the least recently
+ * played go first.
+ */
+const KEPT_SOUNDS = 12;
 /** A sound file decoded once and kept, so the next alert plays it at once. */
 export function decodeSound(url) {
-  if (!decodedSounds.has(url)) {
-    decodedSounds.set(url, fetch(url)
+  let decoded = decodedSounds.get(url);
+  if (decoded) decodedSounds.delete(url);
+  else {
+    decoded = fetch(url)
       .then((response) => { if (!response.ok) throw new Error(String(response.status)); return response.arrayBuffer(); })
       .then((data) => context().decodeAudioData(data))
-      .catch(() => { decodedSounds.delete(url); return null; }));
+      .catch(() => { decodedSounds.delete(url); return null; });
   }
-  return decodedSounds.get(url);
+  // The Map keeps the order of insertion: the newest at the end, the oldest first.
+  decodedSounds.set(url, decoded);
+  while (decodedSounds.size > KEPT_SOUNDS) decodedSounds.delete(decodedSounds.keys().next().value);
+  return decoded;
 }
 
 /** Plays a piece of a decoded sound with fades (seconds); returns a function that stops it. */
