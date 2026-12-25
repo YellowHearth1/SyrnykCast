@@ -213,6 +213,10 @@ pub struct SiteSettings {
     pub twitch_bot_is_moderator: bool,
     /// Longest message, in characters, that people may write in this site's chat (В-700).
     pub max_message_chars: usize,
+    /// Only signed-in people see the stream on this site (owner's decision of 25 December 2026):
+    /// its picture, the fallback through the site, rewinding, recordings and clips. Off by default.
+    #[serde(default)]
+    pub members_only_stream: bool,
     /// Days the chat is kept; 0 keeps it for good. `None` on a site written before this setting
     /// existed: nothing is removed there until the streamer chooses (`chat_keeping`).
     #[serde(default)]
@@ -285,6 +289,7 @@ impl Default for SiteSettings {
             twitch_bot_is_moderator: false,
             max_message_chars: DEFAULT_MESSAGE_CHARS,
             chat_keep_days: Some(1),
+            members_only_stream: false,
             relay: RelaySettings::default(),
             follow_thanks: FollowThanks::default(),
             owner_remote_access: false,

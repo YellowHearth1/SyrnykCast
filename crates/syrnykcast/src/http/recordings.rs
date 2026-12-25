@@ -26,7 +26,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 const CHUNK: usize = 256 * 1024;
 
 /// The list and the owner's routes.
-pub(super) fn routes() -> Router<Arc<App>> {
+pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/v1/recordings", get(list))
         .route("/api/v1/recordings/{id}/parts", get(parts))
@@ -50,11 +50,15 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/api/v1/admin/recordings/{id}",
             axum::routing::delete(remove),
         )
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(app),
+            super::require_watcher,
+        ))
 }
 
 /// The files. They are added to the router outside its compression layer: a video is already
 /// compressed, and a compressed answer could not be cut into byte ranges.
-pub(super) fn file_routes() -> Router<Arc<App>> {
+pub(super) fn file_routes(app: &Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/v1/recordings/{id}/parts/{part}", get(part_file))
         .route("/api/v1/rewind/parts/{part}", get(rewind_part))
@@ -63,6 +67,10 @@ pub(super) fn file_routes() -> Router<Arc<App>> {
         .route("/api/v1/clips/{id}/file", get(clip_file))
         .route("/api/v1/kept-clips/{id}/video", get(kept_video))
         .route("/api/v1/kept-clips/{id}/frame", get(kept_frame))
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(app),
+            super::require_watcher,
+        ))
 }
 
 /// A clip: seconds on the recording's timeline and, if asked, the height to scale it to.

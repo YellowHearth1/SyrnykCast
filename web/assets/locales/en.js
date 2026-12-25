@@ -57,6 +57,7 @@ export default {
   waiting: 'Offline right now. This page connects by itself when the stream starts.',
   // Shown in: chat, player, points menu.
   connecting: 'Connecting…',
+  signInToWatch: 'Only signed-in people can watch this stream. Sign in to see it.',
   noWebrtc: 'This browser has no WebRTC, so the live stream cannot play here. Open the page in Firefox, Chrome or Safari. Stream recordings work here too.',
   // Shown in: player, viewer page.
   high: 'High',

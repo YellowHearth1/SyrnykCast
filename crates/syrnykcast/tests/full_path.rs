@@ -16083,3 +16083,50 @@ async fn a_chat_socket_announcing_a_huge_frame_is_closed_at_once() {
     let closed = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
     assert!(closed.is_ok(), "the server kept waiting for a 10 MiB frame");
 }
+
+/// Owner's decision of 25 December 2026: the streamer may show the stream to signed-in people only.
+/// Then no road to its picture is open without a sign-in: WebRTC, the fallback through the site,
+/// rewinding, a clip of the live stream, recordings and kept clips.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_for_signed_in_people_has_no_open_road() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let stranger = Browser::new(&h.base);
+    let roads = [
+        (reqwest::Method::POST, "/whep"),
+        (reqwest::Method::GET, "/api/v1/rewind"),
+        (reqwest::Method::GET, "/api/v1/rewind/buffer/init.mp4"),
+        (reqwest::Method::GET, "/api/v1/rewind/window/live.m3u8"),
+        (reqwest::Method::GET, "/api/v1/rewind/parts/0"),
+        (reqwest::Method::POST, "/api/v1/rewind/clip"),
+        (reqwest::Method::GET, "/api/v1/recordings"),
+        (reqwest::Method::GET, "/api/v1/recordings/1/parts"),
+        (reqwest::Method::GET, "/api/v1/recordings/1/parts/0"),
+        (reqwest::Method::GET, "/api/v1/kept-clips"),
+        (reqwest::Method::GET, "/api/v1/kept-clips/1/video"),
+        (reqwest::Method::GET, "/api/v1/kept-clips/1/frame"),
+    ];
+    // Off by default: the roads answer strangers as before.
+    for (method, path) in &roads {
+        let status = stranger.raw(method.clone(), path, None).await.status();
+        assert_ne!(status, 401, "{method} {path}");
+    }
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    assert_eq!(settings["members_only_stream"], false);
+    settings["members_only_stream"] = json!(true);
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    for (method, path) in &roads {
+        let response = stranger.raw(method.clone(), path, None).await;
+        assert_eq!(response.status(), 401, "{method} {path}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["code"], "sign_in_to_watch", "{method} {path}");
+        let status = owner.raw(method.clone(), path, None).await.status();
+        assert_ne!(status, 401, "signed in: {method} {path}");
+    }
+    // The chat and the page itself stay open.
+    assert_eq!(stranger.get("/api/v1/chat/limits").await.0, 200);
+    assert_eq!(
+        stranger.raw(reqwest::Method::GET, "/", None).await.status(),
+        200
+    );
+}

@@ -23,11 +23,18 @@ const SDP_TYPE: &str = "application/sdp";
 /// without a limit this list would grow for as long as the server runs.
 const MAX_TRACKED_SESSIONS: usize = 10_000;
 
-pub(super) fn routes() -> Router<Arc<App>> {
+pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
+    let watching = Router::new()
+        .route("/whep", post(watch))
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(app),
+            super::require_watcher,
+        ))
+        .route("/whep", axum::routing::options(options));
     Router::new()
         .route("/whip", post(publish).options(options))
         .route("/whip/{token}", axum::routing::delete(stop_publish))
-        .route("/whep", post(watch).options(options))
+        .merge(watching)
         .route("/whep/{token}", axum::routing::delete(stop_watch))
         .route("/whep/{token}/quality", post(set_quality))
         .layer(DefaultBodyLimit::max(MAX_SDP_BYTES))

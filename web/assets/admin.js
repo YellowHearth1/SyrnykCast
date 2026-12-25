@@ -855,7 +855,7 @@ function sitePanel() {
   const relay = { to_twitch: check('Пересилати чат у Twitch', s.relay.to_twitch), to_youtube: check('Пересилати чат у YouTube', s.relay.to_youtube), to_syrnykcast: check('Показувати чат платформ на сайті', s.relay.to_syrnykcast), notices: check('Розповідати іншим платформам про підписки, рейди й підтримку', s.relay.notices) };
   const catalogUrl = input(s.game_catalog_url, { type: 'url', inputMode: 'url', placeholder: 'https://' });
   const catalogName = input(s.game_catalog_name, { maxLength: 60 });
-  return [channelCard(), freeSiteCard(), siteLanguageCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
+  return [channelCard(), watchersCard(s), freeSiteCard(), siteLanguageCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
     directoryCard(), pushCard(),
     card('Каталог ігор', field('Адреса каталогу', catalogUrl, 'Сторінки ігор і попередження беруться з цього сайту. На ваш сервер каталог не завантажується. Порожнє поле вимикає його.'), field('Назва джерела', catalogName),
       el('button', { type: 'button', text: 'Зберегти каталог', onclick: () => saveSettings((next) => Object.assign(next, { game_catalog_url: catalogUrl.value, game_catalog_name: catalogName.value })) })),
@@ -870,6 +870,16 @@ function sitePanel() {
     chatKeepingCard(s), chatShieldCard(s, saveSettings), followThanksCard(s, saveSettings),
     card('Правила чату', el('p', { class: 'note', text: 'Правила й спосіб, яким глядач потрапляє в чат (правила, кожен пункт правил, анкета чи тест), тепер у розділі «Допуск у чат».' }),
       el('button', { type: 'button', text: 'Відкрити «Допуск у чат»', onclick: () => { location.hash = 'admission'; } }))];
+}
+
+/** Whether only signed-in people see the stream here (owner's decision of 25 December 2026). */
+function watchersCard(s) {
+  const only = check('Етер бачать лише ті, хто ввійшов на сайт', s.members_only_stream);
+  return card('Хто бачить етер',
+    el('p', { class: 'note', text: 'Сервер не віддасть без входу ні відео, ні запасний шлях, ні перемотування, ні записи, ні кліпи. Сторінка й чат лишаються відкритими, а гість бачить напис, що треба ввійти.' }),
+    el('p', { class: 'note warn', text: 'Якщо етер іде ще й на Twitch чи YouTube, там його й далі бачать усі.' }),
+    only,
+    el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => saveSettings((next) => Object.assign(next, { members_only_stream: only.box.checked })) }));
 }
 
 /** How many days the chat is kept (owner's decision of 25 December 2026). */

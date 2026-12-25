@@ -280,6 +280,32 @@ pub(crate) async fn current_viewer(app: &App, headers: &HeaderMap) -> ApiResult<
     Ok(people::viewer_for_session(app, &token).await?)
 }
 
+/// When the streamer shows the stream to signed-in people only, every road to its picture asks for
+/// a sign-in: WebRTC, the fallback through the site, rewinding, recordings and clips.
+pub(super) async fn require_watcher(
+    State(app): State<Arc<App>>,
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    if app.site().members_only_stream {
+        match current_viewer(&app, request.headers()).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({
+                        "error": "Етер на цьому сайті бачать лише ті, хто ввійшов.",
+                        "code": "sign_in_to_watch",
+                    })),
+                )
+                    .into_response();
+            }
+            Err(error) => return error.into_response(),
+        }
+    }
+    next.run(request).await
+}
+
 /// The signed-in person, or an error.
 pub(crate) async fn require_viewer(app: &App, headers: &HeaderMap) -> ApiResult<Viewer> {
     current_viewer(app, headers)
@@ -624,7 +650,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(guide::routes())
         .merge(directory::routes())
         .merge(tools::routes())
-        .merge(media::routes())
+        .merge(media::routes(&app))
         .merge(messaging::routes())
         .merge(rewards::routes())
         .merge(alerts::routes(&app))
@@ -637,7 +663,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(nudity::routes())
         .merge(transcoding::routes())
         .merge(restream::routes())
-        .merge(recordings::routes())
+        .merge(recordings::routes(&app))
         .merge(badges::routes())
         .merge(packs::routes(&app))
         .merge(votes::routes())
@@ -664,7 +690,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(pages::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(CompressionLayer::new().gzip(true))
-        .merge(recordings::file_routes())
+        .merge(recordings::file_routes(&app))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),
             check_origin,

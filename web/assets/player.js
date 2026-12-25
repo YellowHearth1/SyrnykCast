@@ -82,7 +82,7 @@ export class Player {
 
   retry() {
     this.stop();
-    if (!this.wanted) return;
+    if (!this.wanted || this.locked) return;
     this.failures += 1;
     if (this.failures >= FAILURES_TO_FALL_BACK && this.fallBack()) return;
     this.show(t('connecting'));
@@ -145,6 +145,8 @@ export class Player {
       const quality = this.chosenQuality();
       const start = typeof quality === 'string' ? quality : String(quality.height);
       const response = await fetch(`/whep?quality=${encodeURIComponent(start)}`, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
+      // The streamer shows this stream to signed-in people only: say so instead of trying again.
+      if (response.status === 401) { this.stop(); this.locked = true; this.show(t('signInToWatch')); return; }
       if (!response.ok) throw new Error('whep');
       this.resource = response.headers.get('Location');
       await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
