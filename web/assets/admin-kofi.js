@@ -2,6 +2,7 @@
 // site's address into Ko-fi, and each donation or membership payment shows in chat at once.
 import { api, el, formatTime } from './common.js';
 import { card, copyRow, field, flash, input, outsideLink, run } from './admin-ui.js';
+import { foreignSupportCard } from './admin-foreign.js';
 
 /** The Ko-fi section; `reload` draws it again after a change. */
 export async function kofiPanel(reload) {
@@ -19,7 +20,7 @@ export async function kofiPanel(reload) {
   return [
     card('Донати з Ko-fi',
       el('p', { class: 'note', text: 'Кожен донат і кожен платіж за членство на Ko-fi з\'являється в чаті рядком «Підтримка» в ту ж секунду, а на Twitch і YouTube іде так само, як донати Donatello. Якщо донатер на Ko-fi обрав приватний донат, у чаті буде «Анонім» без його слів. Замовлення з крамниці й комісії в чаті не показуються.' }),
-      el('p', { class: 'note', text: 'Ko-fi платить у доларах, євро та інших валютах, тому донат з Ko-fi не поповнює гаманець глядача і не йде в збір: обидва рахують гривні.' }),
+      el('p', { class: 'note', text: 'Ko-fi платить у доларах, євро та інших валютах. Що платіж дає на сайті (гаманець за вашим курсом чи рівень підписки), задайте в картці «Що дає платіж на сайті».' }),
       el('p', { class: 'note', text: 'Сайт має бути доступний з інтернету за вашим доменом (HTTPS): до сайту лише в домашній мережі Ko-fi не достукається.' }),
       setup.enabled
         ? el('p', { class: 'note', text: setup.last_at ? `Останній донат з Ko-fi: ${formatTime(setup.last_at)}.` : 'Від Ko-fi ще нічого не надходило.' })
@@ -33,5 +34,6 @@ export async function kofiPanel(reload) {
       copyRow('Адреса (поле «Webhook URL» на Ko-fi)', setup.url).node,
       field('Verification Token з Ko-fi', token, 'Сервер зберігає його зашифрованим і більше ніде не показує. Не показуйте його на етері: хто знає токен, той може надсилати на сайт несправжні донати. Тоді створіть новий на Ko-fi і вставте сюди.'),
       el('div', { class: 'row' }, save, remove)),
+    await foreignSupportCard('kofi'),
   ];
 }

@@ -7,9 +7,8 @@
 //! the same token is refused. Shop orders and commissions are not support for the stream and are
 //! taken without a chat line, so Ko-fi does not retry them.
 //!
-//! Ko-fi pays in dollars, euros and other currencies, never in hryvnias, so a Ko-fi donation does
-//! not top up a viewer's wallet or a fundraising goal: both count hryvnias, and a rate is the
-//! owner's decision.
+//! Ko-fi pays in dollars, euros and other currencies, never in hryvnias: a payment tops up a
+//! viewer's wallet or gives a tier only as the streamer set in `foreign_support`.
 
 use crate::app::{App, AppError};
 use crate::donatello::{ANONYMOUS, MAX_MESSAGE_CHARS, MAX_NAME_CHARS, shorten, without_code};
@@ -108,6 +107,9 @@ struct Payment {
     amount: String,
     #[serde(default)]
     currency: String,
+    /// The membership tier of a membership payment.
+    #[serde(default)]
+    tier_name: Option<String>,
 }
 
 impl fmt::Debug for Payment {
@@ -205,6 +207,22 @@ pub async fn receive(app: &App, body: &[u8]) -> Result<Taken, WebhookError> {
         (String::new(), String::new())
     };
     let amount = amount_text(&payment.amount, &payment.currency).ok_or(WebhookError::Malformed)?;
+    let paid_id = format!("kf-{id}");
+    crate::foreign_support::credit(
+        app,
+        crate::foreign_support::Paid {
+            service: crate::foreign_support::Service::Kofi,
+            id: &paid_id,
+            // The code counts even in a private payment, whose words stay out of the chat.
+            message: payment.message.as_deref().unwrap_or(""),
+            amount: &payment.amount,
+            currency: &payment.currency,
+            level: (payment.kind == "Subscription")
+                .then_some(payment.tier_name.as_deref())
+                .flatten(),
+        },
+    )
+    .await?;
     crate::chat::announce_donation(
         app,
         crate::chat::Donation {

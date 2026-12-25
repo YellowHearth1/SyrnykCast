@@ -117,6 +117,10 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
         )
         .route(crate::kofi::WEBHOOK_PATH, post(kofi_webhook))
         .route(
+            "/api/v1/admin/foreign-support",
+            get(foreign_support).put(save_foreign_support),
+        )
+        .route(
             "/api/v1/admin/buy-me-a-coffee",
             get(buy_me_a_coffee_setup)
                 .put(buy_me_a_coffee_connect)
@@ -1044,6 +1048,37 @@ async fn donatello_callback(
         }
         Err(crate::donatello::CallbackError::App(error)) => Err(error.into()),
     }
+}
+
+/// What Ko-fi and Buy Me a Coffee payments give: rates and matched membership levels.
+async fn foreign_support(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    let tiers: Vec<String> = crate::subscriptions::stored_settings(&app)
+        .await?
+        .tiers
+        .into_iter()
+        .map(|tier| tier.name)
+        .collect();
+    Ok(Json(json!({
+        "settings": crate::foreign_support::settings(&app).await?,
+        "tiers": tiers,
+        "free_site": app.site().free_site,
+    })))
+}
+
+async fn save_foreign_support(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<crate::foreign_support::ForeignSupport>,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    let saved = crate::foreign_support::save_settings(&app, &owner.display_name, body)
+        .await?
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    Ok(Json(json!({ "settings": saved })))
 }
 
 /// Ko-fi's webhook address and whether the token is saved (В-691).

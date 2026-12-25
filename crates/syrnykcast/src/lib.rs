@@ -40,6 +40,7 @@ pub mod first_steps;
 pub mod fluxer_community;
 pub mod follow_thanks;
 pub mod follows;
+pub mod foreign_support;
 pub mod fund_goal;
 pub mod games;
 pub mod geo;

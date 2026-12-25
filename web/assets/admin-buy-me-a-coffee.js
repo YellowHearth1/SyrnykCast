@@ -2,6 +2,7 @@
 // here and the site's address into Buy Me a Coffee, and each donation shows in chat at once.
 import { api, el, formatTime } from './common.js';
 import { card, copyRow, field, flash, input, run } from './admin-ui.js';
+import { foreignSupportCard } from './admin-foreign.js';
 
 const EVENTS = ['donation.created', 'membership.started', 'recurring_donation.started'];
 
@@ -21,7 +22,7 @@ export async function buyMeACoffeePanel(reload) {
   return [
     card('Донати з Buy Me a Coffee',
       el('p', { class: 'note', text: 'Кожен донат, нове членство й новий щомісячний донат з\'являються в чаті рядком «Підтримка» в ту ж секунду, а на Twitch і YouTube ідуть так само, як донати Donatello. Якщо донатер приховав свою примітку, у чаті буде лише його ім\'я й сума. Повернення, продовження й скасування в чаті не показуються.' }),
-      el('p', { class: 'note', text: 'Buy Me a Coffee платить у доларах та інших валютах, тому донат звідти не поповнює гаманець глядача і не йде в збір: обидва рахують гривні.' }),
+      el('p', { class: 'note', text: 'Buy Me a Coffee платить у доларах та інших валютах. Що платіж дає на сайті (гаманець за вашим курсом чи рівень підписки), задайте в картці «Що дає платіж на сайті».' }),
       el('p', { class: 'note', text: 'Сайт має бути доступний з інтернету за вашим доменом (HTTPS): до сайту лише в домашній мережі Buy Me a Coffee не достукається.' }),
       setup.enabled
         ? el('p', { class: 'note', text: setup.last_at ? `Останній донат з Buy Me a Coffee: ${formatTime(setup.last_at)}.` : 'Від Buy Me a Coffee ще нічого не надходило.' })
@@ -35,5 +36,6 @@ export async function buyMeACoffeePanel(reload) {
       copyRow('Адреса вебхука', setup.url).node,
       field('Ключ підпису вебхука', secret, 'Сервер зберігає його зашифрованим і більше ніде не показує. Не показуйте його на етері: хто знає ключ, той може надсилати на сайт несправжні донати. Тоді створіть новий ключ на Buy Me a Coffee (старий одразу перестає діяти) і вставте сюди.'),
       el('div', { class: 'row' }, save, remove)),
+    await foreignSupportCard('bmc'),
   ];
 }

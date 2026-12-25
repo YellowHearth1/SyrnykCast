@@ -29,9 +29,19 @@ on the home network.
 - The site accepts refunds, renewals, cancellations, shop purchases, commissions and wishlist items so that Buy Me a
   Coffee does not send them again, but does not show them in the chat.
 
-Buy Me a Coffee pays in dollars and other currencies, never in hryvnias. So a donation from there does not top up a
-viewer's wallet and does not count towards a fundraising goal: both count hryvnias. A site subscription for a
-membership is not given yet either.
+## What a payment gives on the site
+
+Buy Me a Coffee pays in dollars and other currencies, never in hryvnias, so you decide what a payment gives, in the «Що дає
+платіж на сайті» (What a payment gives on the site) card of the «Buy Me a Coffee» section of the panel.
+
+- **Rate:** how many hryvnias for a dollar, a euro or another currency. It is shared by Ko-fi and Buy Me a Coffee. A
+  payment in a currency without a rate tops up no wallet.
+- **Membership levels:** the level's name on Buy Me a Coffee and the site's subscription tier it gives. Case does not matter.
+- The viewer writes their subscription code (`SC-…`) from the «Підписка» (Subscription) page into the payment's message.
+  A membership payment of a matched level gives that tier for a month; any other payment tops up the wallet at the rate
+  and counts towards a fundraising goal, like a Donatello donation. Without a code the payment only shows in the chat.
+- The same payment sent again by the service gives nothing twice. On a completely free site payments stay plain
+  donations.
 
 ## Safeguards
 

@@ -116,6 +116,9 @@ struct Payment {
     amount: Value,
     #[serde(default)]
     currency: String,
+    /// The membership level of a membership.
+    #[serde(default)]
+    membership_level_name: Option<String>,
 }
 
 /// The panel's view; `origin` is the site's own address.
@@ -210,6 +213,23 @@ pub async fn receive(
     let amount = amount_of(&payment.amount)
         .and_then(|amount| crate::kofi::amount_text(&amount, &payment.currency))
         .ok_or(WebhookError::Malformed)?;
+    let paid_id = format!("bm-{prefix}-{}", payment.id);
+    if let Some(digits) = amount_of(&payment.amount) {
+        crate::foreign_support::credit(
+            app,
+            crate::foreign_support::Paid {
+                service: crate::foreign_support::Service::BuyMeACoffee,
+                id: &paid_id,
+                message: payment.support_note.as_deref().unwrap_or(""),
+                amount: &digits,
+                currency: &payment.currency,
+                level: (prefix == "m")
+                    .then_some(payment.membership_level_name.as_deref())
+                    .flatten(),
+            },
+        )
+        .await?;
+    }
     crate::chat::announce_donation(
         app,
         crate::chat::Donation {

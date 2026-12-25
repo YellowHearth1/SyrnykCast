@@ -16239,3 +16239,124 @@ async fn the_rtmps_door_needs_the_certificate_and_then_takes_the_broadcast() {
     let _ = obs.kill();
     let _ = obs.wait();
 }
+
+/// Owner's decision of 25 December 2026: what a Ko-fi or Buy Me a Coffee payment gives is the
+/// streamer's to set. A matched membership level gives a month of the site's tier to the viewer
+/// whose code stands in the message, once however often the service repeats it; another payment
+/// tops up the wallet at the streamer's rate.
+#[tokio::test(flavor = "multi_thread")]
+async fn kofi_payments_give_what_the_streamer_set_to_the_viewer_with_the_code() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let mut settings = owner.get("/api/v1/admin/subscriptions").await.1["settings"].clone();
+    settings["enabled"] = json!(true);
+    assert_eq!(
+        owner.put("/api/v1/admin/subscriptions", settings).await.0,
+        200
+    );
+    let token = "11111111-2222-3333-4444-555555555555";
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/kofi", json!({"token": token}))
+            .await
+            .0,
+        200
+    );
+
+    // Off until set: a rate of zero or an unknown tier is refused.
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/foreign-support",
+            json!({"rates": [{"currency": "USD", "hryvnias": 0}]}),
+        )
+        .await;
+    assert_eq!(status, 400, "{refused}");
+    let (status, refused) = owner
+        .put(
+            "/api/v1/admin/foreign-support",
+            json!({"kofi_tiers": [{"name": "Сирник", "tier": 99}]}),
+        )
+        .await;
+    assert_eq!(status, 400, "{refused}");
+    let stranger = Browser::new(&h.base);
+    assert_eq!(stranger.get("/api/v1/admin/foreign-support").await.0, 401);
+    let (status, saved) = owner
+        .put(
+            "/api/v1/admin/foreign-support",
+            json!({"rates": [{"currency": "usd", "hryvnias": 40}], "kofi_tiers": [{"name": " Сирник ", "tier": 1}]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["settings"]["rates"][0]["currency"], "USD");
+
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    let code = viewer.get("/api/v1/me/subscription").await.1["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let kofi = reqwest::Client::new();
+    let webhook = format!("{}/api/v1/kofi/webhook", h.base);
+    let send = |id: &str, kind: &str, amount: &str, tier: Option<&str>, public: bool| {
+        let payment = json!({
+            "verification_token": token, "message_id": id, "type": kind, "is_public": public,
+            "from_name": "Olena", "message": format!("Дякую! {code}"), "amount": amount,
+            "currency": "USD", "tier_name": tier,
+        });
+        kofi.post(&webhook)
+            .form(&[("data", payment.to_string())])
+            .send()
+    };
+
+    // A private donation with the code: 3 dollars at 40 hryvnias top up the wallet.
+    assert_eq!(
+        send("p1", "Donation", "3.00", None, false)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let balance = || async { viewer.get("/api/v1/me/subscription").await.1["balance"].clone() };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while balance().await != json!(120) {
+        assert!(std::time::Instant::now() < deadline, "{}", balance().await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Sent again by Ko-fi, it counts once.
+    assert_eq!(
+        send("p1", "Donation", "3.00", None, false)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(balance().await, json!(120));
+
+    // A membership payment of the matched level gives tier 1 for a month, also only once.
+    for _ in 0..2 {
+        assert_eq!(
+            send("m1", "Subscription", "5.00", Some("сирник"), true)
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+    }
+    let mine = viewer.get("/api/v1/me/subscription").await.1;
+    assert_eq!(mine["status"]["tier"], 1, "{mine}");
+    assert_eq!(mine["status"]["months"], 1, "{mine}");
+    assert_eq!(
+        mine["balance"], 120,
+        "a matched level gives the tier, not a top-up"
+    );
+    // An unmatched level tops up the wallet instead.
+    assert_eq!(
+        send("m2", "Subscription", "1.00", Some("Інший"), true)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(balance().await, json!(160));
+}
