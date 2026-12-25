@@ -196,6 +196,16 @@ async fn load_stored_state(app: &Arc<App>) -> Result<(), AppError> {
         *app.settings
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(site);
+    } else if crate::chat_keeping::has_old_chat(app).await? {
+        // A site that never saved its settings but already has a chat keeps it until its
+        // streamer chooses, the same as one whose settings predate the choice.
+        let site = SiteSettings {
+            chat_keep_days: None,
+            ..SiteSettings::default()
+        };
+        *app.settings
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(site);
     }
     if let Some(rules) = app.load_setting::<Vec<WordRule>>("rules").await? {
         let compiled = RuleSet::new(rules)?;
@@ -243,6 +253,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
         background.link_jobs,
     ));
     tokio::spawn(crate::lifecycle::run(Arc::clone(app)));
+    tokio::spawn(crate::chat_keeping::run(Arc::clone(app)));
     tokio::spawn(crate::security::run_reminders(Arc::clone(app)));
     tokio::spawn(crate::games::run_refresh(Arc::clone(app)));
     tokio::spawn(crate::directory::run(Arc::clone(app)));

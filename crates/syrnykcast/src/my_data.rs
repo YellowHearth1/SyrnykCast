@@ -41,6 +41,7 @@ pub const TABLES: &[(&str, &str, &[&str])] = &[
     ("saved_media", "person_id", &[]),
     ("kept_clips", "person_id", &[]),
     ("menu_usage", "person_id", &[]),
+    ("chat_tallies", "person_id", &[]),
     ("chat_admission", "person_id", &["decided_by"]),
     ("design_suggestions", "person_id", &[]),
     ("proofs", "person_id", &[]),

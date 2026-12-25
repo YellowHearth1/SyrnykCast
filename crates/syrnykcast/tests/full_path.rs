@@ -12538,6 +12538,26 @@ async fn statistics_and_ratings_count_people_fairly() {
     let (_, ratings) = stranger.get("/api/v1/ratings").await;
     assert_eq!(ratings["enabled"], false);
     assert!(ratings["chatters"].as_array().unwrap().is_empty());
+
+    // The chat is kept a short time; once its messages are gone, their counts still add up.
+    let mut db = rusqlite::Connection::open(h.data_dir.join("syrnykcast.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let removed =
+        syrnykcast::chat_keeping::forget_before(&mut db, i64::try_from(now).unwrap() + 60_000)
+            .unwrap();
+    assert!(removed >= 4, "{removed}");
+    let left: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE notice IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+    let (_, after) = owner.get("/api/v1/admin/stats?period=week").await;
+    assert_eq!(after["messages"], 4, "{after}");
+    assert_eq!(after["chatters"][0]["name"], "Олена", "{after}");
+    assert_eq!(after["chatters"][0]["value"], 3, "{after}");
 }
 
 fn browser_marker(browser: &Browser) -> String {

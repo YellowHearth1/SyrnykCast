@@ -213,6 +213,10 @@ pub struct SiteSettings {
     pub twitch_bot_is_moderator: bool,
     /// Longest message, in characters, that people may write in this site's chat (В-700).
     pub max_message_chars: usize,
+    /// Days the chat is kept; 0 keeps it for good. `None` on a site written before this setting
+    /// existed: nothing is removed there until the streamer chooses (`chat_keeping`).
+    #[serde(default)]
+    pub chat_keep_days: Option<u32>,
     /// Where chat is relayed.
     pub relay: RelaySettings,
     /// The bot's thanks for new followers on the other platforms (requirement В-692).
@@ -280,6 +284,7 @@ impl Default for SiteSettings {
             censor_platform_chat: true,
             twitch_bot_is_moderator: false,
             max_message_chars: DEFAULT_MESSAGE_CHARS,
+            chat_keep_days: Some(1),
             relay: RelaySettings::default(),
             follow_thanks: FollowThanks::default(),
             owner_remote_access: false,
@@ -400,6 +405,9 @@ impl SiteSettings {
         self.max_message_chars = self
             .max_message_chars
             .clamp(MIN_MESSAGE_CHARS, MAX_MESSAGE_CHARS);
+        self.chat_keep_days = self
+            .chat_keep_days
+            .map(|days| days.min(crate::chat_keeping::MAX_DAYS));
         let ceiling = syrnyk_core::relay::MAX_RELAY_DELAY_S;
         self.relay.twitch_delay_s = self.relay.twitch_delay_s.min(ceiling);
         self.relay.youtube_delay_s = self.relay.youtube_delay_s.min(ceiling);

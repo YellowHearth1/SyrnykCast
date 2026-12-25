@@ -867,9 +867,27 @@ function sitePanel() {
         sync_platform_bans: sync.box.checked, censor_platform_chat: censor.box.checked, twitch_bot_is_moderator: mod.box.checked,
         relay: { to_twitch: relay.to_twitch.box.checked, to_youtube: relay.to_youtube.box.checked, to_syrnykcast: relay.to_syrnykcast.box.checked, notices: relay.notices.box.checked, twitch_delay_s: Number(twitchDelay.value) || 0, youtube_delay_s: Number(youtubeDelay.value) || 0 },
       })) })),
-    chatShieldCard(s, saveSettings), followThanksCard(s, saveSettings),
+    chatKeepingCard(s), chatShieldCard(s, saveSettings), followThanksCard(s, saveSettings),
     card('Правила чату', el('p', { class: 'note', text: 'Правила й спосіб, яким глядач потрапляє в чат (правила, кожен пункт правил, анкета чи тест), тепер у розділі «Допуск у чат».' }),
       el('button', { type: 'button', text: 'Відкрити «Допуск у чат»', onclick: () => { location.hash = 'admission'; } }))];
+}
+
+/** How many days the chat is kept (owner's decision of 25 December 2026). */
+function chatKeepingCard(s) {
+  const chosen = s.chat_keep_days;
+  const periods = [[1, '1 день'], [7, '7 днів'], [30, '30 днів'], [90, '90 днів'], [365, 'Рік'], [0, 'Назавжди']];
+  const known = periods.some(([days]) => days === chosen);
+  const keep = el('select', {},
+    ...(chosen == null ? [el('option', { value: '', text: 'Не вибрано', selected: true, disabled: true })] : []),
+    ...(chosen != null && !known ? [el('option', { value: String(chosen), text: `${chosen} дн.`, selected: true })] : []),
+    ...periods.map(([days, text]) => el('option', { value: String(days), text, selected: days === chosen })));
+  return card('Скільки зберігати чат',
+    ...(chosen == null ? [el('p', { class: 'note warn', text: 'Поки ви не виберете строк, сайт зберігає весь чат, як і раніше. Після вибору старіші повідомлення зникнуть назавжди протягом години.' })] : []),
+    field('Зберігати повідомлення', keep, 'Новий сайт зберігає чат один день. Старіші повідомлення сервер видаляє щогодини, а для статистики й рейтингів лишає тільки кількість повідомлень кожної людини за день. Фолови, підписки, подарунки й рейди лишаються подіями, але без слів, які людина до них написала.'),
+    el('button', { class: 'primary', type: 'button', text: 'Зберегти строк', onclick: () => {
+      if (keep.value === '') return;
+      saveSettings((next) => Object.assign(next, { chat_keep_days: Number(keep.value) }));
+    } }));
 }
 
 /** One switch for a site with nothing to pay for (requirement В-588). */

@@ -157,6 +157,15 @@ pub struct Ratings {
 }
 
 /// Messages of people: no channel notices, no deleted or held lines, no bot, not the streamer.
+/// Counts left by messages the chat no longer keeps (`chat_keeping`), joined to the live ones.
+/// A count covers a whole day, so a week reaches back to the start of its first day.
+const TALLIED_BY_PLATFORM: &str = "SELECT platform, SUM(n) FROM chat_tallies
+    WHERE kind = 'people' AND day >= ?1 / 86400000 GROUP BY platform";
+const TALLIED_AUTHORS: &str = "SELECT platform, author_id, person_id, author_name, n, last_at
+    FROM chat_tallies WHERE kind = 'people' AND day >= ?1 / 86400000";
+const TALLIED_PEOPLE: &str = "SELECT person_id, SUM(n) FROM chat_tallies
+    WHERE kind = 'people' AND day >= ?1 / 86400000 AND person_id IS NOT NULL GROUP BY person_id";
+
 const PEOPLE_MESSAGES: &str =
     "notice IS NULL AND deleted_at IS NULL AND hidden = 0 AND is_owner = 0
     AND author_badges NOT LIKE '%\"bot\"%'";
@@ -250,8 +259,11 @@ pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError
         .read(move |db| {
             let streams = streams(db, since, now)?;
             let mut statement = db.prepare(&format!(
-                "SELECT platform, COUNT(*) AS n FROM messages WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1
-                 GROUP BY platform ORDER BY n DESC"
+                "SELECT platform, SUM(n) AS n FROM (
+                   SELECT platform, COUNT(*) AS n FROM messages WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1
+                   GROUP BY platform
+                   UNION ALL {TALLIED_BY_PLATFORM}
+                 ) GROUP BY platform ORDER BY n DESC"
             ))?;
             let messages_by_platform: Vec<(String, i64)> = statement
                 .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -260,10 +272,15 @@ pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError
             let chatters = entries(
                 db,
                 &format!(
-                    "SELECT COALESCE((SELECT display_name FROM people WHERE id = m.person_id), m.author_name),
-                       m.platform, m.person_id, COUNT(*) AS n, MAX(m.sent_at)
-                     FROM messages m WHERE {PEOPLE_MESSAGES} AND m.sent_at >= ?1
-                     GROUP BY m.platform, m.author_id ORDER BY n DESC, MAX(m.sent_at) DESC LIMIT ?2"
+                    "SELECT COALESCE((SELECT display_name FROM people WHERE id = c.person_id), c.author_name),
+                       c.platform, c.person_id, SUM(c.n) AS n, MAX(c.last_at)
+                     FROM (
+                       SELECT platform, author_id, person_id, author_name, COUNT(*) AS n, MAX(sent_at) AS last_at
+                       FROM messages WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1
+                       GROUP BY platform, author_id
+                       UNION ALL {TALLIED_AUTHORS}
+                     ) c
+                     GROUP BY c.platform, c.author_id ORDER BY n DESC, MAX(c.last_at) DESC LIMIT ?2"
                 ),
                 since,
             )?;
@@ -384,9 +401,12 @@ async fn count_ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
                     // Counting first and joining each person once is twice as fast as joining
                     // every message: 0.54 s instead of 1.19 s for a month of a million messages.
                     "SELECT p.display_name, 'syrnykcast', p.id, c.n FROM
-                       (SELECT person_id, COUNT(*) AS n FROM messages
-                        WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1 AND person_id IS NOT NULL
-                        GROUP BY person_id) c
+                       (SELECT person_id, SUM(n) AS n FROM (
+                          SELECT person_id, COUNT(*) AS n FROM messages
+                          WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1 AND person_id IS NOT NULL
+                          GROUP BY person_id
+                          UNION ALL {TALLIED_PEOPLE}
+                        ) GROUP BY person_id) c
                      JOIN people p ON p.id = c.person_id
                      WHERE {RATED}
                      ORDER BY c.n DESC, p.display_name LIMIT ?2"
@@ -531,8 +551,8 @@ pub async fn streams_csv(app: &App, period: Period) -> Result<String, AppError> 
                         COALESCE(datetime(s.ended_at / 1000, 'unixepoch'), ''),
                         (COALESCE(s.ended_at, ?2) - s.started_at) / 60000,
                         s.title, s.game, s.peak_viewers,
-                        (SELECT COUNT(*) FROM messages WHERE {PEOPLE_MESSAGES}
-                           AND sent_at >= s.started_at AND sent_at <= COALESCE(s.ended_at, ?2))
+                        COALESCE(s.chat_messages, (SELECT COUNT(*) FROM messages WHERE {PEOPLE_MESSAGES}
+                           AND sent_at >= s.started_at AND sent_at <= COALESCE(s.ended_at, ?2)))
                  FROM streams s WHERE s.started_at >= ?1 ORDER BY s.started_at DESC"
             ))?;
             let rows = statement

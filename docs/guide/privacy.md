@@ -23,6 +23,10 @@ plain words on the `/privacy` page.
   with everything the site keeps about the person: profile, linked accounts, messages, wallet, subscriptions, orders,
   stickers, clips, sanctions. It has no passwords, sign-in sessions, notification addresses or ban-evasion marks. An
   automatic test makes sure every table about a person is either in the file or deliberately left out.
+- **The chat** is kept for as many days as you choose in «Налаштування» → «Скільки зберігати чат» (Settings → How long
+  to keep the chat), one day on a new site. The server removes older messages every hour; the statistics keep only how
+  many messages each person wrote that day. A site that already had a chat before this setting removes nothing until
+  you choose a period.
 - **Logs.** The program does not write addresses. Libraries that could show them are limited even if someone turns on
   a detailed log.
 - **Protection from bots.** Limits are counted by an irreversible fingerprint of the address. The key is random, lives
