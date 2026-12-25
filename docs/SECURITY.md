@@ -138,6 +138,9 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
 - **WebSocket frames.** The chat socket refused messages over 24 KiB only after reading the whole frame, and the
   library lets a frame be 16 MiB; the program socket and the answers of Nostr relays allowed 64 MiB. Each frame now has
   the same limit as its message (24 KiB, 4 KiB and 256 KiB).
+- **Dependencies (25 December).** `cargo audit` found RUSTSEC-2026-0716 in `ammonia` 4.2.5, which cleans the owner's
+  header and footer HTML: an XSS through namespaces of the SVG `set` tag. Updated to 4.2.7. `scripts/check.sh` runs
+  `cargo audit` whenever it is installed.
 - **Database under load.** Long counts (the streamer's statistics, the ratings) held the only database connection, so the
   chat waited: 1.7 s for the chat history with a million messages. They now use a read-only connection.
 - **Checks.** ESLint (when installed) and WebKit now also look for failing code in every panel card and on every page.
