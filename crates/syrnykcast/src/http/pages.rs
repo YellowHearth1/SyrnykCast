@@ -225,6 +225,16 @@ fn render_page(app: &App, name: &str, footer_note: &str) -> Response {
     ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
 }
 
+/// Whether an `If-None-Match` header names `etag`. The comparison is weak, as the standard asks
+/// for this header: a proxy that compresses the file, as Cloudflare does in front of `cloudflared`,
+/// marks the tag `W/`, and the browser sends it back that way. The header may list several tags.
+fn etag_matches(header: &str, etag: &str) -> bool {
+    header
+        .split(',')
+        .map(str::trim)
+        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
+}
+
 /// Serves one embedded file from `web/assets`.
 pub(crate) async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
     let name = format!("assets/{path}");
@@ -238,7 +248,8 @@ pub(crate) async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Respo
     let revalidate = HeaderValue::from_static("no-cache");
     if headers
         .get(header::IF_NONE_MATCH)
-        .is_some_and(|value| value == etag.as_str())
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| etag_matches(value, &etag))
     {
         return (
             StatusCode::NOT_MODIFIED,
@@ -830,6 +841,17 @@ mod tests {
         let (parts, body) = response.into_parts();
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         (parts.headers, bytes.to_vec())
+    }
+
+    #[test]
+    fn a_weak_or_listed_tag_still_means_not_modified() {
+        let etag = "\"abc\"";
+        assert!(etag_matches("\"abc\"", etag));
+        assert!(etag_matches("W/\"abc\"", etag));
+        assert!(etag_matches("\"old\", W/\"abc\"", etag));
+        assert!(etag_matches("*", etag));
+        assert!(!etag_matches("\"abd\"", etag));
+        assert!(!etag_matches("abc", etag));
     }
 
     #[tokio::test]
