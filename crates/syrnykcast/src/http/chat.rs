@@ -29,6 +29,11 @@ use tokio::sync::broadcast::error::RecvError;
 /// Largest chat frame from a browser: the longest message the site allows (2000 characters,
 /// at most `chat_guard::MAX_BYTES`) with room for the JSON around it.
 const MAX_FRAME_BYTES: usize = 24 * 1024;
+
+/// Room each chat socket keeps for reading. The library's 128 KiB is filled with zeros on the
+/// first read, so a thousand viewers held over 100 MiB for messages of a few hundred bytes; a
+/// larger frame still gets the room it needs.
+pub(crate) const READ_BUFFER_BYTES: usize = 4 * 1024;
 /// Open chat connections from one address: a family or a dormitory behind one router with many
 /// tabs stays well below this, and one stranger cannot hold thousands.
 const SOCKETS_PER_ADDRESS: u32 = 40;
@@ -157,6 +162,7 @@ async fn websocket(
     Ok(upgrade
         .max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
+        .read_buffer_size(READ_BUFFER_BYTES)
         .on_upgrade(move |socket| async move {
             run_socket(Arc::clone(&app), socket, viewer).await;
             drop(slot);

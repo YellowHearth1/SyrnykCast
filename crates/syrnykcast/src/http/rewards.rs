@@ -804,6 +804,7 @@ async fn app_events(
     Ok(upgrade
         .max_message_size(APP_FRAME_BYTES)
         .max_frame_size(APP_FRAME_BYTES)
+        .read_buffer_size(super::chat::READ_BUFFER_BYTES)
         .on_upgrade(move |socket| run_app_socket(app, socket, token))
         .into_response())
 }
