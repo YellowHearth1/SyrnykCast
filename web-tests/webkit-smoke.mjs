@@ -563,14 +563,14 @@ async function backupWay(session, js) {
 }
 
 /**
- * «Старий спосіб: RTMP»: the streamer opens the door in the panel, sees the address for OBS, and
+ * «Старий спосіб: RTMP і RTMPS»: the streamer opens the door in the panel, sees the address for OBS, and
  * FFmpeg sending over RTMP with the stream key makes the site live. Skipped without FFmpeg.
  */
 async function rtmpDoor(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
   const rtmpPort = port + 117;
   let errors = await visit(session, '/admin#stream', '.card', 'admin-rtmp');
-  const card = `[...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Старий спосіб: RTMP')`;
+  const card = `[...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Старий спосіб: RTMP і RTMPS')`;
   // The glossary loads after the panel and still marks its technical words (В-496).
   await until('a technical word explained', async () => js('return !!document.querySelector("#panel .term");'));
   await until('the RTMP card', async () => js(`const card = ${card}; return !!card && /Вимкнено/.test(card.textContent);`));
