@@ -1,5 +1,5 @@
 // Viewer page: player, stream information, chat and sign-in.
-import { api, el, $, trackViewport, registerServiceWorker, addLookButton, openLook, icon, setIcon } from './common.js';
+import { api, apiRecent, el, $, trackViewport, registerServiceWorker, addLookButton, openLook, icon, setIcon } from './common.js';
 import { t, count, language, money } from './i18n.js';
 import { Chat, chatMarkup, loadSubscriptionOffer } from './chat.js';
 import { Player } from './player.js';
@@ -396,7 +396,7 @@ function watchVotesOverVideo(viewer, chat) {
   const draw = async () => {
     const data = await api('/api/v1/votes').catch(() => null);
     if ((!data?.poll && !data?.prediction) || data.place?.over_video === false) { box.replaceChildren(); box.hidden = true; return; }
-    import('./votes-panel.js').then((module) => module.showVotes(overVideo)).catch(() => {});
+    import('./votes-panel.js').then((module) => module.showVotes(overVideo, data)).catch(() => {});
   };
   document.addEventListener('syrnyk-votes-folded', () => { draw(); chat.loadVotes?.(); });
   chat.onVotesChanged = draw;
@@ -801,7 +801,7 @@ let panelEmotes = null;
 function fillPanelEmotes(box) {
   const named = [...box.querySelectorAll('.panel-emote')];
   if (!named.length) return;
-  panelEmotes ??= api('/api/v1/emotes').then((answer) => new Map((answer?.emotes || []).map((emote) => [emote.name, emote]))).catch(() => new Map());
+  panelEmotes ??= apiRecent('/api/v1/emotes', 60_000).then((answer) => new Map((answer?.emotes || []).map((emote) => [emote.name, emote]))).catch(() => new Map());
   panelEmotes.then((emotes) => {
     for (const node of named) {
       const emote = emotes.get(node.dataset.emote);

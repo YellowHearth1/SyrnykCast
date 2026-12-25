@@ -3,6 +3,8 @@
 /** Calls the JSON API and throws an Error with a readable message on failure. */
 /** Reads that are on their way, by address: parts of a page that ask at once share one request. */
 const inflight = new Map();
+/** The last answer of each read and when it came, for parts of the page that can take it a little old. */
+const recent = new Map();
 
 export function api(path, options = {}) {
   if ((options.method || 'GET') !== 'GET' || options.body !== undefined) return request(path, options);
@@ -10,9 +12,17 @@ export function api(path, options = {}) {
   if (!shared) {
     shared = request(path, options).finally(() => inflight.delete(path));
     inflight.set(path, shared);
+    shared.then(() => recent.set(path, { at: Date.now(), shared }), () => {});
   }
   // Each caller gets its own copy, so one part changing the answer does not change another's.
   return shared.then((data) => (data && typeof data === 'object' ? structuredClone(data) : data));
+}
+
+/** Like `api` for a read, but an answer this page got less than `maxAgeMs` ago is used again. */
+export function apiRecent(path, maxAgeMs) {
+  const kept = recent.get(path);
+  if (!kept || Date.now() - kept.at > maxAgeMs) return api(path);
+  return kept.shared.then((data) => (data && typeof data === 'object' ? structuredClone(data) : data));
 }
 
 async function request(path, options) {

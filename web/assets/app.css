@@ -1260,5 +1260,3 @@ a.button.primary { display: inline-flex; align-items: center; justify-self: star
 
 /* Economy mode (В-486): lazy pictures that are not shown are not loaded either. */
 html.economy .msg .avatar, html.economy .link-card-image { display: none; }
-/* The live dot blinks for the whole stream; a weak device keeps it lit and paints nothing. */
-html.economy .live-pill::before { animation: none; }

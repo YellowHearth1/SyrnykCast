@@ -151,11 +151,14 @@ function announce(data) {
   region.textContent = fresh.map(([, text]) => text).join(' ');
 }
 
-/** Draws the running poll and prediction into the chat's box, or hides it when there is none. */
-export async function showVotes(chat) {
+/**
+ * Draws the running poll and prediction into the chat's box, or hides it when there is none.
+ * `known` is the answer the caller has just read, so the page does not ask twice.
+ */
+export async function showVotes(chat, known) {
   const box = chat.votesBox;
   if (!box) return;
-  const data = await api('/api/v1/votes').catch(() => null);
+  const data = known !== undefined ? known : await api('/api/v1/votes').catch(() => null);
   const reload = () => showVotes(chat);
   const key = runningKey(data);
   const remember = (value) => { try { if (value) sessionStorage.setItem(FOLDED_KEY, value); else sessionStorage.removeItem(FOLDED_KEY); } catch { /* storage off */ } };
