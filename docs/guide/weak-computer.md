@@ -1,0 +1,42 @@
+# The server on an old computer
+
+[Українська](weak-computer.uk.md)
+
+SyrnykCast is meant to run on an old home computer too. This page says how much it takes and what helps when there
+is little to spare.
+
+## What the server takes
+
+Measured on 24–25 December 2026 with a release build in a cloud container with four cores:
+
+| When | Processor | Memory |
+|---|---|---|
+| Between streams | wakes the processor twice a second | about 24 MB |
+| A 720p 30 fps stream over RTMP, 50 viewers in the chat, a message every second | 8 % of one core, with FFmpeg for the sound and for «Останні хвилини в пам'яті» (Last minutes in memory) | 24 MB plus the size of the last minutes in memory |
+| 720p video for 200 viewers | about 45 % of one core | — |
+
+Memory grows only by the size of the last minutes in memory and then stays flat: nothing leaks.
+
+## What helps
+
+1. **OBS makes the qualities, not the server.** In the owner panel open **Трансляція → «Хто робить якості для
+   глядачів»** (Broadcast → Who makes the qualities for viewers) and keep **«Комп'ютер з OBS»** (The computer with OBS). The server then only hands the video out. Qualities that the
+   server makes it encodes itself, which is heavy without a graphics card ([more](obs.md)).
+2. **Fewer last minutes in memory.** The **«Записи етерів»** (Stream recordings) card on the **«Етер»** (Stream) tab,
+   the **«Останні хвилини в пам'яті»** field: 1.5 minutes of a
+   2.5 Mbit/s stream take about 30 MB, 5 minutes of 6 Mbit/s about 225 MB. It can be turned off; clips and rewinding
+   then come from recordings only ([more](recordings.md#last-minutes-in-memory)).
+3. **A lower recording quality.** A 360p recording is lighter to encode and takes less disk
+   ([recording quality](recordings.md#recording-quality)).
+4. **Two memory arenas.** The systemd, dinit and OpenRC services and the container start the server with
+   `MALLOC_ARENA_MAX=2`: after a few streams the server held 83 MB instead of 113 MB. If you start the program
+   yourself from a terminal, put the variable before the command:
+
+   ```bash
+   MALLOC_ARENA_MAX=2 syrnykcast serve --config /etc/syrnykcast/config.toml
+   ```
+
+5. **Other services during the stream.** If other services run in Docker on the same computer,
+   `deploy/container/stream-mode.sh` stops them for the stream ([more](install.md#free-the-computer-for-a-stream)).
+6. **Viewers on weak phones.** Look → Page → Economy mode: the page loads no avatars and link pictures, has no
+   animations, and the video quality stays at the lightest by itself ([more](troubleshooting.md#a-viewer-has-slow-internet)).
