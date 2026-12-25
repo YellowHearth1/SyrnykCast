@@ -28,7 +28,7 @@ measured on the drawings and what contrast they give is in [THEME-BADGES.md](THE
 | Live | `#c91203` | only the live mark (the red berry of the logo) |
 
 The light pair is «Sour cream»: a cream background, ink-coloured text, a blueberry accent `#1a50b2`. «Like the device»
-takes it when the device asks for a light theme. All 30 themes pass a WCAG 2.2 contrast check in the automated tests
+takes it when the device asks for a light theme. All 36 themes pass a WCAG 2.2 contrast check in the automated tests
 (`crates/syrnyk-core/src/look.rs`).
 
 ## Font

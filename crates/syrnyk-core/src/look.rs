@@ -686,6 +686,88 @@ pub const PRESETS: &[Preset] = &[
             ],
         ),
     ),
+    // Catppuccin (https://github.com/catppuccin/palette, MIT): the four flavours as their
+    // palette gives them — base, mantle, surface0, surface1, text, subtext0, mauve, red, green —
+    // with red as the live mark (owner's wish of 25 December 2026, THIRD-PARTY-NOTICES). Latte's
+    // muted text is subtext1, and its mauve, red and green are a shade darker, so text in them
+    // reads on every Latte surface (WCAG AA). Frappé's red is too light for surface0, so its page
+    // is mantle, its panels base and its buttons crust.
+    preset(
+        "catppuccin-latte",
+        "Catppuccin Latte",
+        "Catppuccin Latte",
+        palette(
+            LIGHT,
+            [
+                0xeff1f5, 0xe6e9ef, 0xdce0e8, 0xccd0da, 0x4c4f69, 0x5c5f77, 0x7529d9, 0xb80d32,
+                0x2b6e1e, 0xd20f39,
+            ],
+        ),
+    ),
+    preset(
+        "catppuccin-frappe",
+        "Catppuccin Frappé",
+        "Catppuccin Frappé",
+        palette(
+            DARK,
+            [
+                0x292c3c, 0x303446, 0x232634, 0x414559, 0xc6d0f5, 0xa5adce, 0xca9ee6, 0xe78284,
+                0xa6d189, 0xe78284,
+            ],
+        ),
+    ),
+    preset(
+        "catppuccin-macchiato",
+        "Catppuccin Macchiato",
+        "Catppuccin Macchiato",
+        palette(
+            DARK,
+            [
+                0x24273a, 0x1e2030, 0x363a4f, 0x494d64, 0xcad3f5, 0xa5adcb, 0xc6a0f6, 0xed8796,
+                0xa6da95, 0xed8796,
+            ],
+        ),
+    ),
+    preset(
+        "catppuccin-mocha",
+        "Catppuccin Mocha",
+        "Catppuccin Mocha",
+        palette(
+            DARK,
+            [
+                0x1e1e2e, 0x181825, 0x313244, 0x45475a, 0xcdd6f4, 0xa6adc8, 0xcba6f7, 0xf38ba8,
+                0xa6e3a1, 0xf38ba8,
+            ],
+        ),
+    ),
+    preset(
+        "retro",
+        "SyrnykCast98",
+        "SyrnykCast98",
+        // A pale desktop teal (dark names must read on it), grey windows with raised edges and a navy title bar, in the manner of the
+        // desktops of 1998; the edges and the bar are in [`preset_extra_css`].
+        palette(
+            LIGHT,
+            [
+                0xc8e8e8, 0xe2e0da, 0xf2f1ec, 0x808080, 0x000000, 0x303030, 0x000080, 0x8b0000,
+                0x005a00, 0xc00000,
+            ],
+        ),
+    ),
+    preset(
+        "suchasna",
+        "Сучасна",
+        "Modern",
+        // Near-black surfaces without lines between them, rounded panels and a clear blue; the
+        // rounding is in [`preset_extra_css`].
+        palette(
+            DARK,
+            [
+                0x0b0c0f, 0x14161b, 0x1d2027, 0x2a2e37, 0xeef0f4, 0x9aa1ad, 0x5b9dff, 0xff6b6b,
+                0x3ecf8e, 0xff3b30,
+            ],
+        ),
+    ),
 ];
 
 /// Light theme used by «as on my device» when the device prefers light: the pair of the default.
@@ -704,6 +786,67 @@ pub fn default_preset() -> &'static Preset {
     &PRESETS[0]
 }
 
+/// Rules beyond colours for the themes that change the shape of things too (the owner's wish of
+/// 25 December 2026: themes that show how different the site can look). `scope` is the selector of
+/// the element that carries the theme, for example `html[data-theme="retro"]`.
+#[must_use]
+pub fn preset_extra_css(id: &str, scope: &str) -> String {
+    let rules: &[(&str, &str)] = match id {
+        "retro" => &[
+            (
+                "button, .card, .panel, dialog, .side, .clip-panel",
+                "border-radius: 0; border: 0; box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #ffffff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;",
+            ),
+            ("button", "background: var(--panel); color: #000000;"),
+            (
+                "button:active",
+                "box-shadow: inset 1px 1px #0a0a0a, inset -1px -1px #ffffff, inset 2px 2px #808080, inset -2px -2px #dfdfdf;",
+            ),
+            (
+                "button.primary",
+                "background: var(--panel); color: #000000; outline: 1px solid #000000; outline-offset: -1px;",
+            ),
+            (
+                "input, select, textarea",
+                "border-radius: 0; border: 0; background: #ffffff; color: #000000; box-shadow: inset -1px -1px #ffffff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #0a0a0a;",
+            ),
+            (
+                ".topbar",
+                "background: linear-gradient(90deg, #000080, #1084d0); color: #ffffff; border-bottom: 0;",
+            ),
+            (".topbar a, .topbar button.ghost", "color: #ffffff;"),
+            (
+                ".card > h2:first-child, .panel > h3:first-child, dialog h2:first-child",
+                "margin: -4px -4px 10px; padding: 3px 6px; background: linear-gradient(90deg, #000080, #1084d0); color: #ffffff; font-size: 1rem;",
+            ),
+        ],
+        "suchasna" => &[
+            (
+                ".card, .panel, dialog, .clip-panel",
+                "border: 0; border-radius: 16px;",
+            ),
+            (".side", "border-radius: 16px; margin: 8px 8px 8px 0;"),
+            (
+                ".player",
+                "width: calc(100% - 16px); border-radius: 16px; margin: 8px;",
+            ),
+            ("button, input, select, textarea", "border-radius: 999px;"),
+            ("textarea", "border-radius: 14px;"),
+            (".topbar", "border-bottom: 0;"),
+        ],
+        _ => &[],
+    };
+    let mut css = String::new();
+    for (selectors, declarations) in rules {
+        let scoped: Vec<String> = selectors
+            .split(',')
+            .map(|selector| format!("{scope} {}", selector.trim()))
+            .collect();
+        let _ = writeln!(css, "{} {{ {declarations} }}", scoped.join(", "));
+    }
+    css
+}
+
 /// CSS with one rule per built-in theme, plus `auto`, which follows the device.
 #[must_use]
 pub fn presets_css() -> String {
@@ -715,6 +858,12 @@ pub fn presets_css() -> String {
             theme.id,
             theme.palette.css_declarations()
         );
+    }
+    for theme in PRESETS {
+        css.push_str(&preset_extra_css(
+            theme.id,
+            &format!("html[data-theme=\"{}\"]", theme.id),
+        ));
     }
     let light = find_preset(AUTO_LIGHT_PRESET).unwrap_or_else(|| default_preset());
     let _ = writeln!(

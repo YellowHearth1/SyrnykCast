@@ -90,19 +90,29 @@ A fresh site starts in the «Syrnyk with blueberries» theme (its light pair is 
 
 ## Screenshots
 
-The default «Syrnyk with blueberries» theme, with the chat badges drawn by
-[BuffyHunter21](https://buffyhunter21.neocities.org/) (CC BY 4.0). The channel, the nicknames and the messages are
-invented examples.
+The same viewer page in eight of the 36 built-in themes, each picture 1280×800. The chat badges are drawn by
+[BuffyHunter21](https://buffyhunter21.neocities.org/) (CC BY 4.0), the Catppuccin colours come from
+[Catppuccin](https://github.com/catppuccin/palette) (MIT). The channel, the names and the messages are invented examples.
+The pictures are made by `web-tests/readme-shots.mjs`.
 
-<p>
-  <img src="docs/screenshots/viewer-desktop-en.png" alt="The viewer page on a computer: the player, the channel line under it and the chat on the right, with the owner, moderator, subscriber, follower and bot badges" width="640">
-  <img src="docs/screenshots/viewer-phone-en.png" alt="The same page on a phone: the chat under the player" width="180">
-</p>
-
-<p>
-  <img src="docs/screenshots/wizard.png" alt="The setup wizard: where the site will run" width="400">
-  <img src="docs/screenshots/admin-manual.png" alt="A settings card with its «Вручну» (Manually) panel open: what the easy setup did, the state now and the commands to change it by hand" width="200">
-</p>
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/themes/en/chornytsia.png" alt="The viewer page in the «Syrnyk with blueberries» theme: the player, the channel line and the chat on the right" width="100%"><br><b>Syrnyk with blueberries</b>: the default theme, in the colours of the logo and the badges</td>
+    <td width="50%"><img src="docs/screenshots/themes/en/smetana.png" alt="The viewer page in the «Sour cream» theme: the player, the channel line and the chat on the right" width="100%"><br><b>Sour cream</b>: its light pair</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/themes/en/catppuccin-latte.png" alt="The viewer page in the «Catppuccin Latte» theme: the player, the channel line and the chat on the right" width="100%"><br><b>Catppuccin Latte</b>: light</td>
+    <td width="50%"><img src="docs/screenshots/themes/en/catppuccin-frappe.png" alt="The viewer page in the «Catppuccin Frappé» theme: the player, the channel line and the chat on the right" width="100%"><br><b>Catppuccin Frappé</b>: dark, soft</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/themes/en/catppuccin-macchiato.png" alt="The viewer page in the «Catppuccin Macchiato» theme: the player, the channel line and the chat on the right" width="100%"><br><b>Catppuccin Macchiato</b>: dark</td>
+    <td width="50%"><img src="docs/screenshots/themes/en/catppuccin-mocha.png" alt="The viewer page in the «Catppuccin Mocha» theme: the player, the channel line and the chat on the right" width="100%"><br><b>Catppuccin Mocha</b>: the darkest</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/themes/en/retro.png" alt="The viewer page in the «SyrnykCast98» theme: the player, the channel line and the chat on the right" width="100%"><br><b>SyrnykCast98</b>: raised grey edges and a navy title bar, in the manner of 1998</td>
+    <td width="50%"><img src="docs/screenshots/themes/en/suchasna.png" alt="The viewer page in the «Modern» theme: the player, the channel line and the chat on the right" width="100%"><br><b>Modern</b>: dark, rounded panels without lines between them</td>
+  </tr>
+</table>
 
 ## Project status
 
@@ -114,7 +124,7 @@ Version 0.0.1 is ready for testing, not for public use.
 | Unified chat, bans, word filter, roles | Covered by automated tests |
 | Twitch | Tested against an imitation of the API, not on a real account yet |
 | YouTube | Logic partly tested, not on a real account yet |
-| Themes and appearance | 30 themes with checked contrast («Syrnyk with blueberries» by default and its light pair «Sour cream», in the style of BuffyHunter21's drawings; «Embroidery», «Blue and yellow», «Newspaper», «Terminal» among them), Ubuntu Sans and other fonts, an Appearance window for viewers with chat positions and shareable designs, a theme editor for the streamer |
+| Themes and appearance | 36 themes with checked contrast («Syrnyk with blueberries» by default and its light pair «Sour cream», in the style of BuffyHunter21's drawings; «Embroidery», «Blue and yellow», «Newspaper», «Terminal» among them), Ubuntu Sans and other fonts, an Appearance window for viewers with chat positions and shareable designs, a theme editor for the streamer |
 | Donatello, subscriptions, channel wallet | Covered by automated tests against an imitation of the Donatello API; not tried on a real account yet |
 | monobank jar | Covered by automated tests against an imitation of the monobank API; not tried with a real token yet |
 | ПриватБанк sole-trader account, envelope | Covered by automated tests against an imitation of the bank's API; not tried on a real account yet |

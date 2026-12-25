@@ -153,6 +153,13 @@ The pack's own licence note lies next to them: `web/assets/sounds/LICENSE-kenney
 (<https://creativecommons.org/publicdomain/zero/1.0/>). The marks remain trademarks of their owners; they only show which
 service a sign-in button leads to.
 
+## Catppuccin
+
+`crates/syrnyk-core/src/look.rs`: the colours of the four «Catppuccin» themes come from
+[Catppuccin's palette](https://github.com/catppuccin/palette), MIT licence, Copyright (c) 2021 Catppuccin. Changes: in
+Latte the muted text is subtext1 and mauve, red and green are a shade darker, and in Frappé the page, panels and buttons
+use mantle, base and crust, so that text keeps the WCAG AA contrast.
+
 ## Gradle Wrapper
 
 `apps/syrnykcast-android/gradlew`, `gradlew.bat` and `gradle/wrapper/gradle-wrapper.jar`: the wrapper of

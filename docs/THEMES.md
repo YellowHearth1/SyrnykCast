@@ -9,12 +9,17 @@ design off completely. Requirements В-158…В-164 are in [REQUIREMENTS.md](REQ
 
 Admin panel → «Вигляд» (Look):
 
-- 30 built-in themes, among them 11 light ones, 2 high-contrast ones, «Нічник» (Night light) with less blue and «Чіткі
+- 36 built-in themes, among them 13 light ones, 2 high-contrast ones, «Нічник» (Night light) with less blue and «Чіткі
   кольори» (Clear colours) for colour blindness. The default theme «Сирник з чорницею» (Syrnyk with blueberries) is in the
   colours of the badges and the logo by the artist BuffyHunter21; its light pair is «Сметана» (Sour cream)
   ([THEME-BADGES.md](THEME-BADGES.md), В-780). A site where a theme was never chosen (the old default «Сіра» (Grey)
   without own colours) gets the new default theme once after the update; the program does not change a theme the
   streamer chose.
+- Themes that show how different the site can be (25 December 2026): the four «Catppuccin» flavours (Latte, Frappé,
+  Macchiato, Mocha, from Catppuccin's MIT palette), «SyrnykCast98» in the manner of the desktops of 1998 (raised grey
+  edges, sunken fields, a navy title bar) and «Сучасна» (Modern), dark with rounded panels and no lines between them.
+  The last two also change shapes: their rules come from `preset_extra_css` in `look.rs`, for the viewer's pick in
+  `/themes.css` and for the streamer's in `/theme.css`.
 - Own colours: 10 colours, a «Підібрати решту» (Pick the rest) button and a readability check by WCAG 2.2. Poor
   combinations can be saved, but the admin panel shows exactly what is hard to read.
 - Font, interface size, chat size, corner rounding, spacing between messages.
@@ -28,7 +33,7 @@ Admin panel → «Вигляд» (Look):
 
 The «Aa» button at the top of the stream page and the studio opens the «Appearance» window:
 
-- Theme: as the streamer has it, as on the device (light or dark by the system setting), any of the 30 built-in ones, or
+- Theme: as the streamer has it, as on the device (light or dark by the system setting), any of the 36 built-in ones, or
   own colours.
 - Separate switches: the streamer's font and sizes, the streamer's CSS, the streamer's HTML blocks. A «Don't apply the
   streamer's design» button turns everything off at once.

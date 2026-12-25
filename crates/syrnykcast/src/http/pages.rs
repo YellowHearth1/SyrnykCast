@@ -508,8 +508,14 @@ fn css_response(css: String) -> Response {
 /// enumerations and clamped numbers), so nothing a person typed can break out of the rules.
 async fn theme(State(app): State<Arc<App>>) -> Response {
     let site = app.site();
+    // A built-in theme that changes shapes as well as colours keeps them for the streamer's pick.
+    let shapes = if site.palette.is_none() {
+        look::preset_extra_css(&site.theme, "html[data-theme=\"streamer\"]")
+    } else {
+        String::new()
+    };
     css_response(format!(
-        "/* The streamer's look. */\n:root[data-theme=\"streamer\"] {{ {} }}\n:root:not([data-streamer-layout=\"off\"]) {{ {} }}\n{}",
+        "/* The streamer's look. */\n:root[data-theme=\"streamer\"] {{ {} }}\n:root:not([data-streamer-layout=\"off\"]) {{ {} }}\n{}{shapes}",
         site.resolved_palette().css_declarations(),
         site.layout.css_declarations(),
         site.own_look.css(site.layout.font.stack())

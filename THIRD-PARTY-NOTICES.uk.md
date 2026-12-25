@@ -150,6 +150,13 @@ authorization of the copyright holder.
 (<https://creativecommons.org/publicdomain/zero/1.0/deed.uk>). Знаки лишаються торговельними марками їхніх власників і
 лише показують, до якого сервісу веде кнопка входу.
 
+
+## Catppuccin
+
+`crates/syrnyk-core/src/look.rs`: кольори чотирьох тем «Catppuccin» узято з
+[палітри Catppuccin](https://github.com/catppuccin/palette), ліцензія MIT, Copyright (c) 2021 Catppuccin. Зміни: у Latte
+приглушений текст — subtext1, а бузковий, червоний і зелений на відтінок темніші, а у Frappé сторінка, панелі й кнопки
+мають кольори mantle, base і crust, щоб текст тримав контраст WCAG AA.
 ## Gradle Wrapper
 
 `apps/syrnykcast-android/gradlew`, `gradlew.bat` і `gradle/wrapper/gradle-wrapper.jar`: обгортка
