@@ -668,7 +668,7 @@ async function donationSources(session) {
   const seen = await js(`return { title: document.querySelector('.card h2, .card h3, .card summary')?.textContent,
     rows: [...document.querySelectorAll('.donation-source')].map((row) => [row.querySelector('b').textContent, row.querySelector('.good, .note:not(small)')?.textContent]) };`);
   const envelope = seen.rows.find(([name]) => name === 'Конверт ПриватБанку');
-  check(seen.rows.length === 6 && envelope?.[1] === 'Підключено' && /1 з 6/.test(seen.title || ''), `the donation sources: ${JSON.stringify(seen)}`);
+  check(seen.rows.length === 7 && envelope?.[1] === 'Підключено' && /1 з 7/.test(seen.title || ''), `the donation sources: ${JSON.stringify(seen)}`);
   await js(`[...document.querySelectorAll('.donation-source')].find((row) => row.querySelector('b').textContent === 'Ko-fi').querySelector('button').click();`);
   await until('the Ko-fi section', async () => js('return location.hash === "#kofi" || document.querySelector("#panel-title")?.textContent === "Ko-fi";'));
   if (errors.length) throw new Error(`donation sources: ${errors.join('; ')}`);
