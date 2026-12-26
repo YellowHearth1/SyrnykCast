@@ -810,6 +810,9 @@ pub fn preset_extra_css(id: &str, scope: &str) -> String {
                 "input, select, textarea",
                 "border-radius: 0; border: 0; background: #ffffff; color: #000000; box-shadow: inset -1px -1px #ffffff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #0a0a0a;",
             ),
+            // The quality list on the video keeps `color-scheme: dark` for the other themes, and
+            // WebKit then draws a dark list under this theme's black text.
+            (".quality select", "color-scheme: light; padding: 0 6px;"),
             (
                 ".topbar",
                 "background: linear-gradient(90deg, #000080, #1084d0); color: #ffffff; border-bottom: 0;",
