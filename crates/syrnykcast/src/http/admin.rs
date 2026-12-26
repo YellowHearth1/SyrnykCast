@@ -121,6 +121,10 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
             get(foreign_support).put(save_foreign_support),
         )
         .route(
+            "/api/v1/admin/spelling",
+            get(spelling).put(save_spelling).post(check_spelling),
+        )
+        .route(
             "/api/v1/admin/buy-me-a-coffee",
             get(buy_me_a_coffee_setup)
                 .put(buy_me_a_coffee_connect)
@@ -1079,6 +1083,53 @@ async fn save_foreign_support(
         .await?
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     Ok(Json(json!({ "settings": saved })))
+}
+
+/// The owner's LanguageTool server for the channel's public texts; empty when the check is off.
+async fn spelling(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(
+        json!({ "settings": crate::spelling::settings(&app).await? }),
+    ))
+}
+
+async fn save_spelling(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<crate::spelling::Spelling>,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    let saved = crate::spelling::save_settings(&app, &owner.display_name, body)
+        .await
+        .map_err(spelling_error)?;
+    Ok(Json(json!({ "settings": saved })))
+}
+
+#[derive(serde::Deserialize)]
+struct SpellingBody {
+    text: String,
+    #[serde(default)]
+    language: String,
+}
+
+/// Checks one public text of the channel; only the owner may ask, so the chat never goes there.
+async fn check_spelling(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<SpellingBody>,
+) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    let mistakes = crate::spelling::check(&app, &body.text, &body.language)
+        .await
+        .map_err(spelling_error)?;
+    Ok(Json(json!({ "mistakes": mistakes })))
+}
+
+fn spelling_error(error: crate::spelling::SpellingError) -> ApiError {
+    match error {
+        crate::spelling::SpellingError::App(error) => error.into(),
+        other => ApiError::BadRequest(other.to_string()),
+    }
 }
 
 /// Ko-fi's webhook address and whether the token is saved (В-691).

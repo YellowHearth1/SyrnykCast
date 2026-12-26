@@ -93,6 +93,7 @@ pub mod settings;
 pub mod site_language;
 pub mod slash_commands;
 pub mod sound_clean;
+pub mod spelling;
 pub mod stats;
 pub mod sticker_access;
 pub mod sticker_bans;

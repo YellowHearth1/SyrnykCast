@@ -1279,3 +1279,5 @@ html.economy .msg .avatar, html.economy .link-card-image { display: none; }
 [data-name-font="montserrat-alternates"] { font-family: "SyrnykName Montserrat Alternates", var(--font, system-ui), sans-serif; }
 /* The handwritten and calligraphic ones run small at the same size. */
 [data-name-font="caveat"] { font-size: 1.18em; } [data-name-font="pacifico"] { font-size: 1.04em; font-weight: 400; }
+.spelling-list { display: grid; gap: 6px; margin: 0; padding-inline-start: 1.2em; }
+.spelling-list .row { margin-top: 4px; }

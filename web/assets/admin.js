@@ -10,6 +10,7 @@ import { recordingsCard } from './admin-recordings.js';
 import { networkStatusCards } from './admin-network.js';
 import { followThanksCard } from './admin-follow.js';
 import { chatShieldCard } from './admin-chat-shield.js';
+import { spellButton, spellingCard } from './admin-spelling.js';
 import { aiReportButton } from './ai-report.js';
 import { codeLine, manualPanel } from './manual-setup.js';
 import { FONT_TYPES, IMAGE_TYPES, choose, colour, fileSlot, hasUkrainianLetters, shownWhen, slider } from './style-controls.js';
@@ -830,7 +831,7 @@ function ownSiteCard() {
   api('/api/v1/own-site').then((site) => {
     if (site) fill(site);
     box.replaceChildren(field('Адреса вашого сайту', el('div', { class: 'row' }, el('div', { class: 'grow' }, address), discover)), enabled,
-      field('Назва', title), field('Опис', about), el('b', { text: 'Розділи з мапи сайту' }), list,
+      field('Назва', title), field('Опис', about), spellButton(about), el('b', { text: 'Розділи з мапи сайту' }), list,
       el('div', { class: 'row' }, el('button', { type: 'button', text: 'Додати посилання', onclick: () => addRow() }), save),
       el('p', { class: 'note', text: '«Підтягнути» читає назву, картинку для прев\'ю й мапу сайту (sitemap.xml). Картинка зберігається на вашому сервері. Посилання мають вести на той самий сайт.' }));
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
@@ -855,7 +856,7 @@ function sitePanel() {
   const relay = { to_twitch: check('Пересилати чат у Twitch', s.relay.to_twitch), to_youtube: check('Пересилати чат у YouTube', s.relay.to_youtube), to_syrnykcast: check('Показувати чат платформ на сайті', s.relay.to_syrnykcast), notices: check('Розповідати іншим платформам про підписки, рейди й підтримку', s.relay.notices) };
   const catalogUrl = input(s.game_catalog_url, { type: 'url', inputMode: 'url', placeholder: 'https://' });
   const catalogName = input(s.game_catalog_name, { maxLength: 60 });
-  return [channelCard(), watchersCard(s), freeSiteCard(), siteLanguageCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
+  return [channelCard(), watchersCard(s), freeSiteCard(), siteLanguageCard(), spellingCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
     directoryCard(), pushCard(),
     card('Каталог ігор', field('Адреса каталогу', catalogUrl, 'Сторінки ігор і попередження беруться з цього сайту. На ваш сервер каталог не завантажується. Порожнє поле вимикає його.'), field('Назва джерела', catalogName),
       el('button', { type: 'button', text: 'Зберегти каталог', onclick: () => saveSettings((next) => Object.assign(next, { game_catalog_url: catalogUrl.value, game_catalog_name: catalogName.value })) })),
@@ -921,7 +922,7 @@ function channelCard() {
   const when = input(toLocalInput(s.next_stream_at_ms), { type: 'datetime-local' });
   const note = input(s.next_stream_note, { maxLength: 280 });
   const links = el('textarea', { rows: 5, spellcheck: false, value: s.social_links.map((link) => `${link.title} | ${link.url}`).join('\n') });
-  return card('Анонс і соцмережі', field('Час наступного етеру', when), field('Текст анонсу', note),
+  return card('Анонс і соцмережі', field('Час наступного етеру', when), field('Текст анонсу', note), spellButton(note),
     field('Посилання', links, 'Кожне з нового рядка: Назва | https://адреса'),
     el('p', { class: 'note', text: 'Це бачать глядачі на офлайн-сторінці, коли сервер вимкнено.' }),
     el('div', { class: 'row' },
@@ -1043,7 +1044,7 @@ function panelEditor(panel, remove, move) {
   const order = el('div', { class: 'row' }, wide,
     el('button', { type: 'button', text: 'Вище', 'aria-label': 'Перемістити панель вище', onclick: () => move(-1) }),
     el('button', { type: 'button', text: 'Нижче', 'aria-label': 'Перемістити панель нижче', onclick: () => move(1) }));
-  const node = card('', field('Заголовок', title), pictureBox, textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
+  const node = card('', field('Заголовок', title), pictureBox, textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), spellButton(text), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
     order, el('button', { class: 'danger', type: 'button', text: 'Прибрати панель', onclick: remove }));
   node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked, image, image_alt: alt.value });
   return node;

@@ -869,6 +869,27 @@ async fn eventsub(State(mock): State<Shared>, upgrade: WebSocketUpgrade) -> impl
     })
 }
 
+/// An imitation of LanguageTool: marks every «помилкa» (with a Latin «a») and says which language
+/// it was asked for.
+async fn languagetool_check(
+    axum::extract::Form(form): axum::extract::Form<std::collections::HashMap<String, String>>,
+) -> Json<Value> {
+    let text = form.get("text").cloned().unwrap_or_default();
+    let language = form.get("language").cloned().unwrap_or_default();
+    let mut matches = Vec::new();
+    for (start, _) in text.match_indices("помилкa") {
+        let offset = text[..start].encode_utf16().count();
+        matches.push(json!({
+            "message": format!("Латинська літера ({language})"),
+            "offset": offset,
+            "length": "помилкa".encode_utf16().count(),
+            "replacements": [{"value": "помилка"}, {"value": "помилки"}],
+            "rule": {"id": "MIXED_ALPHABETS"}
+        }));
+    }
+    Json(json!({ "matches": matches }))
+}
+
 async fn catalog_meta() -> Json<Value> {
     Json(json!({"version": 1, "word": 2, "parts": {"games": 1024, "find": 512, "names": 128}}))
 }
@@ -1039,6 +1060,7 @@ async fn harness_blocking(
         .route("/site/page", get(mock_page))
         .route("/site/picture.gif", get(mock_picture))
         .route("/catalog/ua/api/1/meta.json", get(catalog_meta))
+        .route("/languagetool/v2/check", post(languagetool_check))
         .route("/catalog/ua/api/1/rules.json", get(catalog_rules))
         .route("/catalog/ua/api/1/g/{file}", get(catalog_games))
         .route("/catalog/ua/api/1/find/{file}", get(catalog_find))
@@ -11646,6 +11668,42 @@ async fn subscribers_choose_a_name_font_that_everybody_sees() {
     })
     .await;
     assert!(frame["message"]["name_font"].is_null(), "{frame}");
+}
+
+/// Spelling of the channel's public texts (owner's decision of 25.12.2026): off until the owner
+/// names a LanguageTool server, only the owner may ask, and the offsets fit a browser's text.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_checks_spelling_and_only_with_a_server_named() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let text = json!({"text": "Ось 👋 помилкa тут", "language": "uk"});
+    let (status, off) = owner.post("/api/v1/admin/spelling", text.clone()).await;
+    assert_eq!(status, 400, "{off}");
+    assert!(off.to_string().contains("LanguageTool"), "{off}");
+    let odd = json!({"url": "file:///etc/passwd"});
+    assert_eq!(owner.put("/api/v1/admin/spelling", odd).await.0, 400);
+    let url = json!({"url": format!("{}/languagetool/", h.mock_base)});
+    let (status, saved) = owner.put("/api/v1/admin/spelling", url).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(
+        saved["settings"]["url"],
+        format!("{}/languagetool", h.mock_base)
+    );
+
+    let (status, answer) = owner.post("/api/v1/admin/spelling", text).await;
+    assert_eq!(status, 200, "{answer}");
+    let mistake = &answer["mistakes"][0];
+    // «Ось 👋 » is seven UTF-16 units: the emoji counts as two, as in JavaScript.
+    assert_eq!(mistake["offset"], 7, "{answer}");
+    assert_eq!(mistake["length"], 7);
+    assert_eq!(mistake["replacements"][0], "помилка");
+    assert!(mistake["message"].as_str().unwrap().contains("uk-UA"));
+
+    let viewer = Browser::new(&h.base);
+    let (status, _) = viewer
+        .post("/api/v1/admin/spelling", json!({"text": "помилкa"}))
+        .await;
+    assert!(status == 401 || status == 403, "{status}");
 }
 
 /// Every route path the server's HTTP modules declare with `.route("…"`, read from the sources so
