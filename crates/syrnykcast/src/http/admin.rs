@@ -121,6 +121,13 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
             get(foreign_support).put(save_foreign_support),
         )
         .route(
+            "/api/v1/admin/patreon",
+            get(patreon_setup)
+                .put(patreon_connect)
+                .delete(patreon_disconnect),
+        )
+        .route(crate::patreon::WEBHOOK_PATH, post(patreon_webhook))
+        .route(
             "/api/v1/admin/spelling",
             get(spelling).put(save_spelling).post(check_spelling),
         )
@@ -1256,6 +1263,81 @@ async fn buy_me_a_coffee_webhook(
             Err(ApiError::BadRequest("Це не подія Buy Me a Coffee.".into()))
         }
         Err(crate::buy_me_a_coffee::WebhookError::App(error)) => Err(error.into()),
+    }
+}
+
+/// Patreon's webhook address, whether its secret is saved and the page's currency (В-691).
+async fn patreon_setup(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    let origin = super::local::request_origin(&app);
+    Ok(Json(serde_json::to_value(
+        crate::patreon::setup(&app, &origin).await?,
+    )?))
+}
+
+#[derive(serde::Deserialize)]
+struct PatreonKey {
+    token: String,
+    currency: String,
+}
+
+/// Saves the webhook's secret copied from Patreon and the currency of the creator's page.
+async fn patreon_connect(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<PatreonKey>,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    crate::patreon::connect(&app, &owner.display_name, &body.token, &body.currency)
+        .await
+        .map_err(|error| match error {
+            crate::patreon::SecretError::App(error) => ApiError::from(error),
+            other => ApiError::BadRequest(other.to_string()),
+        })?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn patreon_disconnect(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    crate::patreon::disconnect(&app, &owner.display_name).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// An event signed by Patreon. Kinds that are not shown are answered as taken, so the service
+/// does not retry them; a request without the right signature is refused, and while Patreon is
+/// not connected the address answers «not found».
+async fn patreon_webhook(
+    State(app): State<Arc<App>>,
+    peer: Peer,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<Value>> {
+    limit(
+        &app,
+        "patreon_webhook",
+        client_ip(&app, &headers, peer.0),
+        120,
+        MINUTE_MS,
+    )?;
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    match crate::patreon::receive(
+        &app,
+        header(crate::patreon::EVENT_HEADER),
+        header(crate::patreon::SIGNATURE_HEADER),
+        &body,
+    )
+    .await
+    {
+        Ok(_) => Ok(Json(json!({ "ok": true }))),
+        Err(crate::patreon::WebhookError::Off) => Err(ApiError::NotFound),
+        Err(crate::patreon::WebhookError::WrongSignature) => Err(ApiError::Unauthorized),
+        Err(crate::patreon::WebhookError::Malformed) => {
+            Err(ApiError::BadRequest("Це не подія Patreon.".into()))
+        }
+        Err(crate::patreon::WebhookError::App(error)) => Err(error.into()),
     }
 }
 

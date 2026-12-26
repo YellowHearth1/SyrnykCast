@@ -13,6 +13,7 @@ const SOURCES = [
   { section: 'privatbank', name: 'Конверт ПриватБанку', url: '/api/v1/admin/privat-envelope', ready: (state) => Boolean(state), what: 'Картка з посиланням і QR-кодом для будь-якої картки.' },
   { section: 'kofi', name: 'Ko-fi', url: '/api/v1/admin/kofi', ready: (state) => Boolean(state?.enabled), what: 'Донати й підписки Ko-fi в чаті.' },
   { section: 'buy_me_a_coffee', name: 'Buy Me a Coffee', url: '/api/v1/admin/buy-me-a-coffee', ready: (state) => Boolean(state?.enabled), what: 'Донати й членство Buy Me a Coffee в чаті.' },
+  { section: 'patreon', name: 'Patreon', url: '/api/v1/admin/patreon', ready: (state) => Boolean(state?.enabled), what: 'Нові патрони Patreon у чаті.' },
 ];
 
 /** `open(section)` shows that source's own section. */

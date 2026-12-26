@@ -69,6 +69,7 @@ pub mod oauth;
 pub mod own_site;
 pub mod owner_link;
 pub mod packs;
+pub mod patreon;
 pub mod people;
 pub mod platform_badges;
 pub mod privacy;

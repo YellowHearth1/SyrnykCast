@@ -41,6 +41,9 @@ sha2 = "0.11"
 sha1 = "0.11"
 qrcode = { version = "0.14", default-features = false }
 hmac = "0.13"
+# The signature of Patreon's webhook, which only offers HMAC-MD5 (owner's decision of 25 December
+# 2026); used only while Patreon is connected.
+md-5 = "0.11"
 subtle = "2"
 getrandom = "0.4"
 base64 = "0.23"

@@ -11706,6 +11706,121 @@ async fn only_the_owner_checks_spelling_and_only_with_a_server_named() {
     assert!(status == 401 || status == 403, "{status}");
 }
 
+/// New patrons from Patreon (В-691, owner's decision of 25.12.2026): nothing is taken until the
+/// owner connects it, the HMAC-MD5 signature is checked, and only a new pledge shows in chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn patreon_pledges_show_in_chat_only_when_connected_and_signed() {
+    use hmac::Mac;
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let webhook = format!("{}/api/v1/patreon/webhook", h.base);
+    let secret = "patreon-webhook-secret";
+    let service = reqwest::Client::new();
+    let send = |kind: &str, body: String, key: &str| {
+        let mut mac =
+            <hmac::Hmac<md5::Md5> as hmac::KeyInit>::new_from_slice(key.as_bytes()).unwrap();
+        mac.update(body.as_bytes());
+        let signature = hex::encode(mac.finalize().into_bytes());
+        service
+            .post(&webhook)
+            .header("Content-Type", "application/json")
+            .header("X-Patreon-Event", kind)
+            .header("X-Patreon-Signature", signature)
+            .body(body)
+            .send()
+    };
+    let pledge = |member: &str, cents: u64| {
+        json!({
+            "data": {
+                "id": member, "type": "member",
+                "attributes": {
+                    "full_name": "Марта", "currently_entitled_amount_cents": cents,
+                    "patron_status": "active_patron", "pledge_relationship_start": "2026-12-27T00:10:00.000+00:00"
+                },
+                "relationships": {"currently_entitled_tiers": {"data": [{"id": "1", "type": "tier"}]}}
+            },
+            "included": []
+        })
+        .to_string()
+    };
+
+    // Not connected: the address is not there.
+    assert_eq!(
+        send("members:pledge:create", pledge("m-1", 500), secret)
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let odd = json!({"token": secret, "currency": "долар"});
+    assert_eq!(owner.put("/api/v1/admin/patreon", odd).await.0, 400);
+    let key = json!({"token": secret, "currency": "eur"});
+    assert_eq!(owner.put("/api/v1/admin/patreon", key).await.0, 200);
+    let setup = owner.get("/api/v1/admin/patreon").await.1;
+    assert_eq!(setup["enabled"], true, "{setup}");
+    assert_eq!(setup["currency"], "EUR");
+    assert!(!setup.to_string().contains(secret));
+
+    // Another secret is refused.
+    assert_eq!(
+        send("members:pledge:create", pledge("m-1", 500), "another")
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let mut staff = owner.socket().await;
+    assert_eq!(
+        send("members:pledge:create", pledge("m-1", 500), secret)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let shown = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+    })
+    .await;
+    assert_eq!(shown["message"]["author"], "Марта", "{shown}");
+    assert_eq!(shown["message"]["notice"]["amount"], "5.00\u{a0}€");
+    assert_eq!(shown["message"]["notice"]["detail"], "Patreon");
+
+    // An update and a retry of the same pledge are taken without a second line; a new member is.
+    for (kind, member) in [
+        ("members:pledge:update", "m-1"),
+        ("members:pledge:create", "m-1"),
+        ("members:pledge:create", "m-2"),
+    ] {
+        assert_eq!(
+            send(kind, pledge(member, 300), secret)
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+    }
+    let next = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+    })
+    .await;
+    assert_eq!(next["message"]["notice"]["amount"], "3.00\u{a0}€", "{next}");
+
+    assert_eq!(
+        owner
+            .json(reqwest::Method::DELETE, "/api/v1/admin/patreon", None)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        send("members:pledge:create", pledge("m-3", 500), secret)
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+}
+
 /// Every route path the server's HTTP modules declare with `.route("…"`, read from the sources so
 /// that a route added later is covered without touching this test.
 fn declared_routes() -> Vec<String> {

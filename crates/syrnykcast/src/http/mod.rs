@@ -455,6 +455,8 @@ fn is_token_path(path: &str) -> bool {
         || path == crate::kofi::WEBHOOK_PATH
         // Buy Me a Coffee's server signs the donations it sends here.
         || path == crate::buy_me_a_coffee::WEBHOOK_PATH
+        // So does Patreon's, for new pledges.
+        || path == crate::patreon::WEBHOOK_PATH
 }
 
 /// Refuses state-changing requests that come from other websites.
@@ -542,7 +544,8 @@ async fn check_interface_language(request: Request, next: Next) -> Response {
     let exempt = path.starts_with("/assets/blocked")
         || path == "/api/v1/donatello/callback"
         || path == crate::kofi::WEBHOOK_PATH
-        || path == crate::buy_me_a_coffee::WEBHOOK_PATH;
+        || path == crate::buy_me_a_coffee::WEBHOOK_PATH
+        || path == crate::patreon::WEBHOOK_PATH;
     if !exempt && asks_for_russian(request.headers()) {
         return pages::russian_interface_page();
     }
