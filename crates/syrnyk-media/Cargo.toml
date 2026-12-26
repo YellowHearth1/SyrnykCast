@@ -28,6 +28,8 @@ rustls-platform-verifier = "0.7"
 serde_json.workspace = true
 # A certificate for the local TLS test of RTMPS.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+# Only the hand-run measurement of sending in batches (UDP GSO, owner's decision of 25 December 2026).
+quinn-udp = { version = "0.6.3", default-features = false }
 
 [lints]
 workspace = true
