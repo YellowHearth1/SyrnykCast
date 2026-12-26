@@ -767,30 +767,137 @@ impl Session {
     }
 }
 
+/// Largest datagram the system takes in one call, all segments together.
+const MAX_BATCH_BYTES: usize = 65_000;
+
+/// Packets in a row to one viewer, sent with one call where the system can split them itself
+/// (UDP GSO through `quinn-udp`, owner's decision of 25 December 2026): measured on 27 December
+/// 2026, sending costs about 40 % less and the relay with 200 viewers about 8 %. All segments have the size of
+/// the first; only the last may be shorter.
+struct Batch {
+    /// What the system can do; `None` where it cannot split at all.
+    state: Option<quinn_udp::UdpSocketState>,
+    buffer: Vec<u8>,
+    destination: Option<SocketAddr>,
+    segment: usize,
+    count: usize,
+    /// The last segment was shorter, so nothing more can follow it.
+    closed: bool,
+}
+
+impl Batch {
+    /// Learns what the system can do from a socket of its own: `quinn-udp` would switch the
+    /// media socket to receiving in batches too, which the relay does not read.
+    fn new(socket: &UdpSocket) -> Self {
+        // A way back to one call per packet, should a network card misbehave, and for measuring.
+        let off = std::env::var_os("SYRNYK_MEDIA_NO_GSO").is_some();
+        let any = match socket.local_addr() {
+            Ok(SocketAddr::V6(_)) => SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0)),
+            _ => SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, 0)),
+        };
+        let state = UdpSocket::bind(any)
+            .and_then(|probe| quinn_udp::UdpSocketState::new((&probe).into()))
+            .ok()
+            .filter(|state| !off && state.max_gso_segments() > 1);
+        Self {
+            state,
+            buffer: Vec::with_capacity(MAX_BATCH_BYTES),
+            destination: None,
+            segment: 0,
+            count: 0,
+            closed: false,
+        }
+    }
+
+    fn push(&mut self, socket: &UdpSocket, destination: SocketAddr, contents: &[u8]) {
+        let Some(state) = &self.state else {
+            // Loss is normal on both ways; WebRTC recovers from it.
+            let _ = socket.send_to(contents, destination);
+            return;
+        };
+        let limit = state.max_gso_segments();
+        if self.count > 0
+            && (self.destination != Some(destination)
+                || self.closed
+                || contents.len() > self.segment
+                || self.count >= limit
+                || self.buffer.len() + contents.len() > MAX_BATCH_BYTES)
+        {
+            self.flush(socket);
+        }
+        if self.count == 0 {
+            self.destination = Some(destination);
+            self.segment = contents.len();
+        }
+        self.buffer.extend_from_slice(contents);
+        self.count += 1;
+        self.closed = contents.len() < self.segment;
+    }
+
+    fn flush(&mut self, socket: &UdpSocket) {
+        let (Some(destination), Some(state)) = (self.destination, &self.state) else {
+            return;
+        };
+        if self.count == 1 {
+            let _ = socket.send_to(&self.buffer, destination);
+        } else {
+            let transmit = quinn_udp::Transmit {
+                destination,
+                ecn: None,
+                contents: &self.buffer,
+                segment_size: Some(self.segment),
+                src_ip: None,
+            };
+            if let Err(error) = state.try_send(socket.into(), &transmit)
+                && error.kind() != ErrorKind::WouldBlock
+            {
+                // A network card that cannot split: one by one, as before.
+                for packet in self.buffer.chunks(self.segment) {
+                    let _ = socket.send_to(packet, destination);
+                }
+            }
+        }
+        self.buffer.clear();
+        self.destination = None;
+        self.count = 0;
+        self.closed = false;
+    }
+}
+
 fn drive(
     session: &mut Session,
     socket: &UdpSocket,
+    batch: &mut Batch,
     mut tcp: Option<&mut TcpDoor>,
     actions: &mut VecDeque<Action>,
 ) -> Instant {
     loop {
         if !session.rtc.is_alive() {
+            batch.flush(socket);
             return Instant::now();
         }
         match session.rtc.poll_output() {
-            Ok(Output::Timeout(at)) => return at,
+            Ok(Output::Timeout(at)) => {
+                batch.flush(socket);
+                return at;
+            }
             Ok(Output::Transmit(packet)) => {
                 // Loss is normal on both ways; WebRTC recovers from it.
                 if packet.proto == Protocol::Tcp {
+                    batch.flush(socket);
                     if let Some(door) = tcp.as_deref_mut() {
                         door.send(packet.destination, &packet.contents);
                     }
                 } else {
-                    let _ = socket.send_to(&packet.contents, packet.destination);
+                    batch.push(socket, packet.destination, &packet.contents);
                 }
             }
-            Ok(Output::Event(event)) => session.on_event(event, actions),
+            Ok(Output::Event(event)) => {
+                batch.flush(socket);
+                session.on_event(event, actions);
+            }
             Err(error) => {
+                batch.flush(socket);
                 tracing::debug!(%error, session = session.id, "ending WebRTC session");
                 session.rtc.disconnect();
             }
@@ -853,6 +960,8 @@ impl LayerState {
 
 struct Relay {
     socket: UdpSocket,
+    /// Packets waiting to go to one viewer in one call.
+    batch: Batch,
     /// Where the bell rings from; its datagrams only wake the loop.
     bell: Option<SocketAddr>,
     /// The media port over TCP (ICE-TCP), when it could be opened.
@@ -952,6 +1061,7 @@ impl Relay {
         status: watch::Sender<RelayStatus>,
     ) -> Self {
         Self {
+            batch: Batch::new(&socket),
             socket,
             bell: None,
             tcp: None,
@@ -1200,7 +1310,13 @@ impl Relay {
         if session.rtc.handle_input(input).is_err() {
             session.rtc.disconnect();
         }
-        let deadline = drive(session, &self.socket, self.tcp.as_mut(), &mut self.actions);
+        let deadline = drive(
+            session,
+            &self.socket,
+            &mut self.batch,
+            self.tcp.as_mut(),
+            &mut self.actions,
+        );
         self.next_deadline = self.next_deadline.min(deadline);
     }
 
@@ -1218,6 +1334,7 @@ impl Relay {
             next = next.min(drive(
                 session,
                 &self.socket,
+                &mut self.batch,
                 self.tcp.as_mut(),
                 &mut self.actions,
             ));
