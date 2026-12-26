@@ -818,6 +818,8 @@ export class Chat {
     }
     // On a plate the colours come from the server, made readable on the plate (В-531…В-534); the
     // page's theme does not move them, so the theme listener above leaves this name alone.
+    // The subscriber's font shows for everybody, on a plate too (В-587).
+    if (message.name_font) author.dataset.nameFont = message.name_font;
     if (message.name_plate) {
       paintPlate(author, message.author, message.name_plate, { color: message.name_color, style: message.name_style });
       return author;

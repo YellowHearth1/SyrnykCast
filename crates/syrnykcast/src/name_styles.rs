@@ -37,6 +37,32 @@ pub async fn subscribed(app: &App, person_id: &str) -> Result<bool, AppError> {
         .is_some())
 }
 
+/// Stores the person's name font (В-587); an empty id removes it.
+///
+/// # Errors
+/// Refuses people without a subscription and fonts the site does not have.
+pub async fn save_font(app: &App, person_id: String, font: String) -> Result<(), StyleError> {
+    if !font.is_empty() {
+        if syrnyk_core::name_font::find(&font).is_none() {
+            return Err(StyleError::Invalid);
+        }
+        if !subscribed(app, &person_id).await? {
+            return Err(StyleError::NotSubscriber);
+        }
+    }
+    app.db
+        .run(move |db| {
+            db.execute(
+                "UPDATE people SET name_font = ?2 WHERE id = ?1",
+                (person_id, font),
+            )
+            .map(|_| ())
+        })
+        .await
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
 /// Stores the person's style; an empty one removes it.
 ///
 /// # Errors

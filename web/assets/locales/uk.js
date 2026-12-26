@@ -464,6 +464,15 @@ export default {
 
   // ── Profile: the subscriber's name gradient ──
   nameStyleTitle: 'Градієнт імені',
+  nameFontTitle: 'Шрифт імені',
+  nameFontHint: "Для передплатників каналу: ім'я своїм шрифтом, однаковим для всіх у чаті, щоб вас упізнавали за ним. Повідомлення лишаються шрифтом сайту. Видно, поки діє підписка.",
+  nameFontNone: 'Шрифт сайту',
+  nameFontRemoved: "Ім'я знову шрифтом сайту.",
+  nameFont_caveat: 'Рукописний (Caveat)',
+  nameFont_pacifico: 'Каліграфічний (Pacifico)',
+  nameFont_unbounded: 'Широкий (Unbounded)',
+  nameFont_jura: 'Технічний (Jura)',
+  'nameFont_montserrat-alternates': 'Геометричний (Montserrat Alternates)',
   nameStyleHint: "Для передплатників каналу: ім'я переливається від 2 до 4 кольорів, а поверх можна покласти свою текстуру. Видно в чаті, поки діє підписка.",
   nameZones: 'Скільки кольорів',
   // {n} is the colour's number, 1 to 4.

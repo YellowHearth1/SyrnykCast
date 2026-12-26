@@ -279,6 +279,7 @@ function head(message, settings, light) {
   }
   if (settings.show_avatars && message.avatar) parts.push(el('img', { class: 'co-avatar', src: `/avatars/${message.avatar}`, alt: '' }));
   const name = el('span', { class: 'co-name', text: message.author.normalize('NFC') });
+  if (message.name_font) name.dataset.nameFont = message.name_font;
   // The plate keeps the person's look only where names keep their own colours; its colours are
   // already readable on the plate (В-531…В-534).
   if (message.name_plate && settings.show_name_plates !== false && settings.name_colors === 'person') {

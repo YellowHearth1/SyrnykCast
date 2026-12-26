@@ -11587,6 +11587,67 @@ async fn subscribers_wear_a_gradient_name_and_others_do_not() {
     assert!(frame["message"]["name_style"].is_null(), "{frame}");
 }
 
+/// A paid subscriber's name font (В-587): refused without a subscription and for a font the site
+/// does not have, shown on every message while the subscription lasts, and removable.
+#[tokio::test(flavor = "multi_thread")]
+async fn subscribers_choose_a_name_font_that_everybody_sees() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    let jura = json!({"font": "jura"});
+    let (status, refused) = olena.put("/api/v1/me/name-font", jura.clone()).await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("передплатник"), "{refused}");
+
+    let olena_id = olena.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let grant = json!({"person_id": olena_id, "tier": 1, "months": 1});
+    assert_eq!(
+        owner
+            .post("/api/v1/admin/subscriptions/grant", grant)
+            .await
+            .0,
+        200
+    );
+    let unknown = json!({"font": "comic-sans"});
+    assert_eq!(olena.put("/api/v1/me/name-font", unknown).await.0, 400);
+    assert_eq!(olena.put("/api/v1/me/name-font", jura).await.0, 200);
+    let (_, profile) = olena
+        .get(&format!(
+            "/api/v1/people/{}/profile",
+            olena_id.as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(profile["name_font"], "jura", "{profile}");
+
+    // Somebody else in chat sees it too: the font is not the reader's choice.
+    let taras = Browser::new(&h.base);
+    taras.oauth("/auth/start/github", "github", "taras").await;
+    let mut reader = taras.socket().await;
+    let mut socket = olena.socket().await;
+    say(&mut socket, "мій шрифт", None).await;
+    let frame = expect(&mut reader, |frame| {
+        frame["t"] == "message" && frame["message"]["text"] == "мій шрифт"
+    })
+    .await;
+    assert_eq!(frame["message"]["name_font"], "jura", "{frame}");
+
+    assert_eq!(
+        olena
+            .put("/api/v1/me/name-font", json!({"font": ""}))
+            .await
+            .0,
+        200
+    );
+    say(&mut socket, "знову звичайний", None).await;
+    let frame = expect(&mut reader, |frame| {
+        frame["t"] == "message" && frame["message"]["text"] == "знову звичайний"
+    })
+    .await;
+    assert!(frame["message"]["name_font"].is_null(), "{frame}");
+}
+
 /// Every route path the server's HTTP modules declare with `.route("…"`, read from the sources so
 /// that a route added later is covered without touching this test.
 fn declared_routes() -> Vec<String> {

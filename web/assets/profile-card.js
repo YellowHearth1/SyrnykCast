@@ -3,7 +3,7 @@
 import { api, el, icon, formatTime } from './common.js';
 import { t } from './i18n.js';
 import { colorPicker } from './color-picker.js';
-import { nameStyleEditor } from './name-style-editor.js';
+import { nameFontEditor, nameStyleEditor } from './name-style-editor.js';
 import { namePlateEditor } from './name-plate-editor.js';
 import { achievementCatalog, achievementBadge, achievementTitle, achievementDescription, readableNameColor } from './chat.js';
 
@@ -106,5 +106,6 @@ export async function lookSection(viewer) {
     el('label', { class: 'check' }, useColor, el('span', { text: t('ownNameColor') })), color, preview,
     el('button', { type: 'button', text: t('save'), onclick: save }), status,
     nameStyleEditor(profile),
+    nameFontEditor(profile),
     namePlateEditor(profile));
 }

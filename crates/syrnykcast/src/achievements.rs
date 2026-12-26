@@ -248,6 +248,9 @@ pub struct Profile {
     /// while the subscription lasts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_style: Option<syrnyk_core::name_style::NameStyle>,
+    /// The saved name font (В-587), for the editor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_font: Option<String>,
     /// The saved plate under the name, for the editor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_plate: Option<syrnyk_core::name_plate::NamePlate>,
@@ -653,7 +656,7 @@ pub async fn profile(app: &App, person_id: String) -> Result<Option<Profile>, Ap
         .run(move |db| {
             let base = db
                 .query_row(
-                    "SELECT id, display_name, avatar_hash, name_color, created_at, message_count, watch_minutes, name_style, name_plate FROM people WHERE id = ?1",
+                    "SELECT id, display_name, avatar_hash, name_color, created_at, message_count, watch_minutes, name_style, name_plate, name_font FROM people WHERE id = ?1",
                     [&person_id],
                     |row| {
                         let color: String = row.get(3)?;
@@ -667,6 +670,8 @@ pub async fn profile(app: &App, person_id: String) -> Result<Option<Profile>, Ap
                             )
                             .ok()
                             .filter(syrnyk_core::name_style::NameStyle::is_valid),
+                            name_font: Some(row.get::<_, String>(9)?)
+                                .filter(|font| syrnyk_core::name_font::find(font).is_some()),
                             name_plate: serde_json::from_str::<syrnyk_core::name_plate::NamePlate>(
                                 &row.get::<_, String>(8)?,
                             )

@@ -23,6 +23,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/people/{id}/profile", get(profile))
         .route("/api/v1/me/look", put(save_look))
         .route("/api/v1/me/name-style", put(save_style))
+        .route("/api/v1/me/name-font", put(save_font))
         .route("/api/v1/me/name-texture", post(upload_texture))
         .route("/api/v1/me/name-plate", put(save_plate))
         .route("/api/v1/name-plates", get(plate_presets))
@@ -89,6 +90,22 @@ impl From<crate::name_styles::StyleError> for ApiError {
             other => Self::BadRequest(other.to_string()),
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct FontBody {
+    font: String,
+}
+
+/// A paid subscriber's name font (В-587); an empty id removes it.
+async fn save_font(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<FontBody>,
+) -> ApiResult<Json<Value>> {
+    let viewer = require_viewer(&app, &headers).await?;
+    crate::name_styles::save_font(&app, viewer.id, body.font).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// A paid subscriber's gradient and texture (В-525); an empty style removes it.

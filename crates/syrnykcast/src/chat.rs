@@ -149,6 +149,10 @@ pub struct ChatView {
     /// subscription lasts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_style: Option<syrnyk_core::name_style::NameStyle>,
+    /// A paid subscriber's name font (В-587), one of `syrnyk_core::name_font::FONTS`; shown while
+    /// the subscription lasts, and to everybody.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_font: Option<String>,
     /// The plate under the name (В-531…В-534), with the text colour and
     /// outline that keep the name readable on it. A gradient plate only while the subscription
     /// lasts.
@@ -198,7 +202,10 @@ const SELECT_VIEW: &str = "SELECT m.id, m.platform, m.author_id, m.author_name, 
     a.name_plate, a.name_style, m.clip,
     (SELECT group_concat(b.set_id, ',') FROM platform_badges b WHERE m.platform = 'twitch'
       AND b.platform = 'twitch' AND b.set_id IN ('broadcaster', 'moderator', 'vip') AND b.version = '1'),
-    EXISTS(SELECT 1 FROM follows f WHERE f.person_id = m.person_id AND f.active = 1)
+    EXISTS(SELECT 1 FROM follows f WHERE f.person_id = m.person_id AND f.active = 1),
+    (SELECT a.name_font FROM subscriptions s WHERE s.person_id = m.person_id
+      AND s.expires_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000),
+    a.name_font
     FROM messages m LEFT JOIN messages p ON p.id = m.reply_to AND p.deleted_at IS NULL AND p.hidden = 0 LEFT JOIN people a ON a.id = m.person_id";
 
 /// One message as people see it. On a free site (requirement В-588) nobody wears a subscription
@@ -260,6 +267,9 @@ fn view_from_row(row: &Row<'_>, free_site: bool) -> rusqlite::Result<ChatView> {
         .get::<_, Option<String>>(if free_site { 33 } else { 31 })?
         .and_then(|text| serde_json::from_str::<syrnyk_core::name_style::NameStyle>(&text).ok())
         .filter(syrnyk_core::name_style::NameStyle::is_valid);
+    let name_font = row
+        .get::<_, Option<String>>(if free_site { 38 } else { 37 })?
+        .filter(|font| syrnyk_core::name_font::find(font).is_some());
     let subscription = match (
         row.get::<_, Option<i64>>(26)?,
         row.get::<_, Option<i64>>(27)?,
@@ -321,6 +331,7 @@ fn view_from_row(row: &Row<'_>, free_site: bool) -> rusqlite::Result<ChatView> {
             .filter(|version| !version.is_empty()),
         twitch_roles,
         name_style,
+        name_font,
         name_plate,
         link: None,
         preview: None,

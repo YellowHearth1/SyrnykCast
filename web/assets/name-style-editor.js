@@ -84,3 +84,31 @@ export function nameStyleEditor(profile) {
       el('button', { type: 'button', text: t('nameStyleRemove'), onclick: () => save({ zones: [] }, t('nameStyleRemoved')) })),
     status);
 }
+
+/** The name fonts a subscriber may choose (В-587); `syrnyk_core::name_font::FONTS` has the same ids. */
+export const NAME_FONTS = ['caveat', 'pacifico', 'unbounded', 'jura', 'montserrat-alternates'];
+
+/** The name font picker: the person's own name drawn in each font, and «none». */
+export function nameFontEditor(profile) {
+  const status = el('p', { class: 'note', role: 'status' });
+  const preview = el('strong', { class: 'name-preview', text: profile.display_name || '' });
+  const choice = el('select', {},
+    el('option', { value: '', text: t('nameFontNone'), selected: !profile.name_font }),
+    ...NAME_FONTS.map((id) => el('option', { value: id, text: t(`nameFont_${id}`), selected: profile.name_font === id })));
+  const show = () => { if (choice.value) preview.dataset.nameFont = choice.value; else delete preview.dataset.nameFont; };
+  choice.addEventListener('change', show);
+  show();
+  const save = async () => {
+    try {
+      await api('/api/v1/me/name-font', { method: 'PUT', body: { font: choice.value } });
+      status.textContent = choice.value ? t('saved') : t('nameFontRemoved');
+    } catch (error) { status.textContent = error.message; }
+  };
+  return el('section', { class: 'stack' },
+    el('h2', { text: t('nameFontTitle') }),
+    el('p', { class: 'note', text: t('nameFontHint') }),
+    el('label', { class: 'field' }, t('nameFontTitle'), choice),
+    preview,
+    el('button', { type: 'button', class: 'primary', text: t('save'), onclick: save }),
+    status);
+}

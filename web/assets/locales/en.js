@@ -464,6 +464,15 @@ export default {
 
   // ── Profile: the subscriber's name gradient ──
   nameStyleTitle: 'Gradient name',
+  nameFontTitle: 'Name font',
+  nameFontHint: 'For subscribers of the channel: your name in a font of its own, the same for everybody in chat, so people know you by it. Messages keep the site\'s font. Shown while the subscription lasts.',
+  nameFontNone: 'The site\'s font',
+  nameFontRemoved: 'The name is back in the site\'s font.',
+  nameFont_caveat: 'Handwritten (Caveat)',
+  nameFont_pacifico: 'Calligraphic (Pacifico)',
+  nameFont_unbounded: 'Wide (Unbounded)',
+  nameFont_jura: 'Technical (Jura)',
+  'nameFont_montserrat-alternates': 'Geometric (Montserrat Alternates)',
   nameStyleHint: 'For subscribers of the channel: the name flows through 2 to 4 colours, and a texture of your own can lie over it. Shown in chat while the subscription lasts.',
   nameZones: 'How many colours',
   // {n} is the colour's number, 1 to 4.

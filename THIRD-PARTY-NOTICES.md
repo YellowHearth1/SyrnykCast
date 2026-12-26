@@ -47,6 +47,17 @@ the address. The desktop and Android app carries the same three files and licenc
 (the check compares them with the site's). Ubuntu and Canonical are registered trademarks of Canonical Ltd.; the font's name is shown only as its name
 in the font choice.
 
+## Subscriber name fonts
+
+`web/assets/fonts/names/*.woff2`: the fonts a channel subscriber may choose for their name in chat, each under the SIL
+Open Font License 1.1 without a Reserved Font Name: [Caveat](https://github.com/googlefonts/caveat) (Copyright 2014 The
+Caveat Project Authors), [Pacifico](https://github.com/googlefonts/Pacifico) (Copyright 2018 The Pacifico Project
+Authors), [Unbounded](https://github.com/googlefonts/unbounded) (Copyright 2022 The Unbounded Project Authors),
+[Jura](https://github.com/ossobuffo/jura) (Copyright 2019 The Jura Project Authors) and
+[Montserrat Alternates](https://github.com/JulietaUla/Montserrat) (Copyright 2011 The Montserrat Project Authors). The
+full licence text with all five notices: [web/assets/fonts/names/OFL.txt](web/assets/fonts/names/OFL.txt). These are the
+web subsets by alphabet (Cyrillic and Latin) that Google Fonts serves; the files were not changed, only renamed.
+
 ## Material Design Icons
 
 `web/assets/icons.svg` contains the outlines of 85 [Material Design Icons](https://github.com/Templarian/MaterialDesign-SVG)

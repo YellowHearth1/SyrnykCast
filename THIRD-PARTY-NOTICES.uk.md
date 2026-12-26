@@ -45,6 +45,17 @@ Ubuntu Font Licence 1.0. Повний текст ліцензії: [web/assets/f
 Canonical сама нарізала по абетках (`webfont-subsets` у випуску), файли не змінювалися, лише перейменовані для адреси.
 Ubuntu і Canonical — зареєстровані торгові марки Canonical Ltd.; назва шрифту показується лише як його назва у виборі шрифтів.
 
+## Шрифти імен передплатників
+
+`web/assets/fonts/names/*.woff2` — шрифти, які передплатник каналу може вибрати для свого імені в чаті, кожен за SIL Open
+Font License 1.1 без зарезервованої назви: [Caveat](https://github.com/googlefonts/caveat) (Copyright 2014 The Caveat
+Project Authors), [Pacifico](https://github.com/googlefonts/Pacifico) (Copyright 2018 The Pacifico Project Authors),
+[Unbounded](https://github.com/googlefonts/unbounded) (Copyright 2022 The Unbounded Project Authors),
+[Jura](https://github.com/ossobuffo/jura) (Copyright 2019 The Jura Project Authors) і
+[Montserrat Alternates](https://github.com/JulietaUla/Montserrat) (Copyright 2011 The Montserrat Project Authors). Повний
+текст ліцензії з усіма п'ятьма примітками: [web/assets/fonts/names/OFL.txt](web/assets/fonts/names/OFL.txt). Це вебнабори
+за абетками (кирилиця й латиниця), які віддає Google Fonts; файли не змінювалися, лише перейменовані.
+
 ## Material Design Icons
 
 `web/assets/icons.svg` містить контури 85 іконок [Material Design Icons](https://github.com/Templarian/MaterialDesign-SVG)

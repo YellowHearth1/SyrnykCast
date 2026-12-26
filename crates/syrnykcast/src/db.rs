@@ -59,6 +59,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0048_message_notices.sql"),
     include_str!("../migrations/0049_chat_keeping.sql"),
     include_str!("../migrations/0050_foreign_payments.sql"),
+    include_str!("../migrations/0051_name_fonts.sql"),
 ];
 
 /// How many migrations this version knows: the schema version a database ends up with. An

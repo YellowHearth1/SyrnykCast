@@ -32,6 +32,7 @@ pub mod look;
 pub mod mailbox;
 pub mod media_requests;
 pub mod muscovy_flag;
+pub mod name_font;
 pub mod name_plate;
 pub mod name_style;
 pub mod own_look;
