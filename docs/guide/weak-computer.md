@@ -17,6 +17,20 @@ Measured on 24–25 December 2026 with a release build in a cloud container with
 
 Memory grows only by the size of the last minutes in memory and then stays flat: nothing leaks.
 
+## Measure your own computer
+
+One command, run in the source folder, measures the chat and the video relay with test viewers on this computer and
+prints the numbers. It changes nothing and sends nothing anywhere:
+
+```sh
+scripts/load-test.sh
+```
+
+By default it tries the chat with 500 and 2000 viewers and the video with 50 and 200. Other steps:
+`scripts/load-test.sh --chat 1000,5000 --video 100,400`. The test viewers run on the same computer as the server, so the
+numbers are an upper bound. The end of its output says how to read them; the lines hold no addresses or names, so they
+can be pasted into a message to compare computers.
+
 ## What helps
 
 1. **OBS makes the qualities, not the server.** In the owner panel open **Трансляція → «Хто робить якості для
