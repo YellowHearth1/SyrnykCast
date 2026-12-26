@@ -11821,6 +11821,82 @@ async fn patreon_pledges_show_in_chat_only_when_connected_and_signed() {
     );
 }
 
+/// The server's own voices (Piper, owner's decision of 25.12.2026): listed only when the program
+/// and voices are there, one voice per speaker of a model, and only the words the server just sent
+/// to the reading pages are spoken.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_reads_with_piper_only_what_it_sent_to_the_reading_page() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let guest = Browser::new(&h.base);
+    assert_eq!(guest.get("/api/v1/tts/voices").await.1["voices"], json!([]));
+    let folder = h.data_dir.join("piper");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("uk_UA-ukrainian_tts-medium.onnx"), b"model").unwrap();
+    std::fs::write(
+        folder.join("uk_UA-ukrainian_tts-medium.onnx.json"),
+        json!({"language": {"code": "uk_UA"}, "num_speakers": 3,
+               "speaker_id_map": {"lada": 0, "mykyta": 1, "tetiana": 2}})
+        .to_string(),
+    )
+    .unwrap();
+    // An imitation of piper: the sound file holds its arguments and the words it got.
+    let program = folder.join("piper");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nout=''\nall=\"$*\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --output_file ]; then out=\"$2\"; fi\n  shift\ndone\n{ printf 'RIFF....WAVE'; echo \"$all\"; cat; } > \"$out\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let voices = guest.get("/api/v1/tts/voices").await.1;
+    assert_eq!(voices["voices"].as_array().unwrap().len(), 3, "{voices}");
+    assert_eq!(voices["voices"][1]["id"], "uk_UA-ukrainian_tts-medium#1");
+    assert_eq!(
+        voices["voices"][1]["name"],
+        "uk_UA-ukrainian_tts-medium: mykyta"
+    );
+
+    let on = json!({"enabled": true, "mode": "prefix", "prefix": "%", "max_chars": 100});
+    assert_eq!(owner.put("/api/v1/admin/tts", on).await.0, 200);
+    let mut page = guest.socket().await;
+    let mut writer = owner.socket().await;
+    say(&mut writer, "%привіт усім", None).await;
+    let spoken = expect(&mut page, |frame| frame["t"] == "speak").await;
+    let id = spoken["id"].as_str().unwrap().to_owned();
+    let voice = "uk_UA-ukrainian_tts-medium%231";
+    let answer = guest
+        .client
+        .get(format!("{}/api/v1/tts/speech/{id}?voice={voice}", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), 200);
+    assert_eq!(answer.headers()["content-type"], "audio/wav");
+    let wav = String::from_utf8(answer.bytes().await.unwrap().to_vec()).unwrap();
+    assert!(wav.starts_with("RIFF"), "{wav}");
+    assert!(wav.contains("--speaker 1"), "{wav}");
+    assert!(wav.contains("привіт усім"), "{wav}");
+
+    // Nothing else is spoken: an unknown message, or a voice that is not there.
+    let status = |path: String| {
+        let client = guest.client.clone();
+        async move { client.get(path).send().await.unwrap().status() }
+    };
+    assert_eq!(
+        status(format!("{}/api/v1/tts/speech/other?voice={voice}", h.base)).await,
+        404
+    );
+    assert_eq!(
+        status(format!(
+            "{}/api/v1/tts/speech/{id}?voice=..%2Fpiper",
+            h.base
+        ))
+        .await,
+        400
+    );
+}
+
 /// Every route path the server's HTTP modules declare with `.route("…"`, read from the sources so
 /// that a route added later is covered without touching this test.
 fn declared_routes() -> Vec<String> {

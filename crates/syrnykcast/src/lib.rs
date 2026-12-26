@@ -71,6 +71,7 @@ pub mod owner_link;
 pub mod packs;
 pub mod patreon;
 pub mod people;
+pub mod piper;
 pub mod platform_badges;
 pub mod privacy;
 pub mod privat_envelope;

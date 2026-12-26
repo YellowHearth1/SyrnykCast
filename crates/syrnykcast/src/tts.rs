@@ -5,8 +5,8 @@
 //! or only those that start with a sign (`%` unless they pick another; the sign is not read). The
 //! text is the one the chat already shows after its word filter; links are read as «посилання»,
 //! emoji codes are left out and a long message is cut. A moderator can skip what is being read.
-//! The page speaks with the browser's own voices that work without the network; the server's own
-//! voices (Piper) are a later slice, as they need a new dependency.
+//! The page speaks with the browser's own voices that work without the network, or with the
+//! server's own voices (`crate::piper`) when the owner installed them.
 
 use crate::app::{App, AppError, ServerEvent};
 use serde::{Deserialize, Serialize};
@@ -181,12 +181,7 @@ fn is_emote_code(word: &str) -> bool {
 pub async fn offer(app: &App, id: String, author: String, text: &str) -> Result<(), AppError> {
     let settings = settings(app).await?;
     if let Some(text) = spoken_text(&settings, text) {
-        app.publish(ServerEvent::Speak {
-            id,
-            author,
-            text,
-            viewers: settings.viewers,
-        });
+        say(app, id, author, text, settings.viewers);
     }
     Ok(())
 }
@@ -205,12 +200,7 @@ pub async fn offer_support(
 ) -> Result<(), AppError> {
     let settings = settings(app).await?;
     if let Some(text) = support_text(&settings, amount, text) {
-        app.publish(ServerEvent::Speak {
-            id,
-            author,
-            text,
-            viewers: settings.viewers,
-        });
+        say(app, id, author, text, settings.viewers);
     }
     Ok(())
 }
@@ -255,14 +245,20 @@ pub async fn offer_reward(
         ..settings
     };
     if let Some(text) = spoken_text(&all, text) {
-        app.publish(ServerEvent::Speak {
-            id,
-            author,
-            text,
-            viewers: settings.viewers,
-        });
+        say(app, id, author, text, settings.viewers);
     }
     Ok(())
+}
+
+/// Sends the words to the reading pages and remembers them for the server's own voices.
+fn say(app: &App, id: String, author: String, text: String, viewers: ForViewers) {
+    crate::piper::remember(&id, format!("{author}: {text}"));
+    app.publish(ServerEvent::Speak {
+        id,
+        author,
+        text,
+        viewers,
+    });
 }
 
 /// Stops what the reading page is reading now.

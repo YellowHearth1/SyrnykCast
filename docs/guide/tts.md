@@ -42,6 +42,21 @@ The page uses only voices that work without the network (a browser marks them as
 text to other services. With no Ukrainian voice, the page says so and reads with the chosen one. On Linux, voices
 come from speech-dispatcher; Chromium has none without the `--enable-speech-dispatcher` flag.
 
+## The server's voices (Piper)
+
+The server can read with voices of its own: the same in any browser and in OBS, even when the system has no Ukrainian
+voice. This needs the Piper program and voices for it; none of it sends the text to the internet.
+
+1. Download Piper for your system (github.com/rhasspy/piper, the releases page) and put the `piper` program into a
+   `piper` folder inside the site's data folder (next to the database), or install it so that it is on `PATH`.
+2. Put the voices there too: for each, a `name.onnx` file and a `name.onnx.json`. Piper's Ukrainian voices are
+   `uk_UA-lada-x_low` and `uk_UA-ukrainian_tts-medium` (three voices in one: lada, mykyta, tetiana). Check each voice's
+   licence on the page you download it from.
+3. Reload the `/tts-overlay` page: the server's voices come first in the list, marked «голос сервера» (server voice).
+
+The server reads only the messages it has just sent to the reading page, one at a time, and keeps the last 30 readings
+so as not to read twice. On a weak processor the `medium` quality may read more slowly than `x_low`.
+
 ## For viewers
 
 In the «Озвучення чату» card, «Читати й глядачам на сторінці етеру» (read to viewers on the stream page too) has three
@@ -56,4 +71,4 @@ Each viewer hears what you hear, in a voice of their own device that works witho
 next to the button. The viewer's browser remembers their choice. Browsers start speaking only after the first touch on
 the page, so the first message may be read once the viewer presses something.
 
-The server's own voices (Piper, the same in every browser) are the next step; they need a new dependency.
+A viewer's page still reads with the voices of their own device; the server's voices are on the streamer's page only (below).
