@@ -3,7 +3,9 @@
 //! also on a computer whose system has no Ukrainian voice.
 //!
 //! No new library: the server runs the `piper` program (github.com/rhasspy/piper) the owner put
-//! next to the voices, in `<data_dir>/piper/`, or one on `PATH`. Each voice is a model file
+//! next to the voices, in `<data_dir>/piper/` (its release archive unpacks to a `piper/` folder
+//! there), or one on `PATH`. The arguments (`--model`, `--speaker`, `--output_file`, words on
+//! the standard input) are those of its 2023.11.14-2 release. Each voice is a model file
 //! `<name>.onnx` with its `<name>.onnx.json`; a model with several speakers (the Ukrainian
 //! `uk_UA-ukrainian_tts-medium` has three) gives one voice per speaker. Without the program or a
 //! voice nothing here runs, and the reading page keeps the browser's voices.
@@ -103,12 +105,15 @@ fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join("piper")
 }
 
-/// The `piper` program: next to the voices, or on `PATH`.
+/// The `piper` program: next to the voices, in the `piper/` folder its release archive unpacks
+/// to, or on `PATH`.
 #[must_use]
 pub fn program(data_dir: &Path) -> Option<PathBuf> {
     let beside = folder(data_dir).join("piper");
-    if beside.is_file() {
-        return Some(beside);
+    for candidate in [beside.clone(), beside.join("piper")] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
     }
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)

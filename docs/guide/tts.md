@@ -47,8 +47,9 @@ come from speech-dispatcher; Chromium has none without the `--enable-speech-disp
 The server can read with voices of its own: the same in any browser and in OBS, even when the system has no Ukrainian
 voice. This needs the Piper program and voices for it; none of it sends the text to the internet.
 
-1. Download Piper for your system (github.com/rhasspy/piper, the releases page) and put the `piper` program into a
-   `piper` folder inside the site's data folder (next to the database), or install it so that it is on `PATH`.
+1. Download Piper for your system (github.com/rhasspy/piper, the releases page, for example
+   `piper_linux_x86_64.tar.gz`) and unpack the archive into a `piper` folder inside the site's data folder (next to
+   the database): that gives `piper/piper/piper`. Or install the program so that it is on `PATH`.
 2. Put the voices there too: for each, a `name.onnx` file and a `name.onnx.json`. Piper's Ukrainian voices are
    `uk_UA-lada-x_low` and `uk_UA-ukrainian_tts-medium` (three voices in one: lada, mykyta, tetiana). Check each voice's
    licence on the page you download it from.
