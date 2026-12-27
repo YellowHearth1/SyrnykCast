@@ -34,6 +34,8 @@ const ACCOUNT_KINDS: [AccountKind; 3] = [
     AccountKind::YouTubeBot,
 ];
 const MAX_SEARCH_RESULTS: i64 = 30;
+/// Roles a site keeps, the built-in ones included.
+const MAX_ROLES: i64 = 40;
 /// Changes of the stream title and game accepted per minute.
 const MAX_STREAM_CHANGES: usize = 30;
 const MINUTE_MS: u64 = 60_000;
@@ -158,6 +160,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/v1/admin/people", get(search_people))
         .route("/api/v1/admin/people/{id}", put(update_person))
         .route("/api/v1/admin/roles", get(list_roles).post(save_role))
+        .route("/api/v1/admin/roles/{id}", delete(delete_role))
         .route("/api/v1/emotes", get(list_emotes))
         .route("/api/v1/admin/emote-categories", put(save_categories))
         .route("/api/v1/admin/emote-category", put(set_emote_category))
@@ -1928,11 +1931,20 @@ async fn list_roles(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResul
     let rows: Vec<Value> = app
         .db
         .run(|db| {
-            let mut statement = db.prepare("SELECT id, title, color, permissions, builtin FROM roles ORDER BY builtin DESC, title")?;
+            let mut statement = db.prepare(
+                "SELECT id, title, color, permissions, builtin,
+                        (SELECT COUNT(*) FROM person_roles WHERE role_id = roles.id)
+                 FROM roles ORDER BY builtin DESC, title",
+            )?;
             let rows = statement.query_map([], |row| {
+                let id: String = row.get(0)?;
                 let permissions: String = row.get(3)?;
+                let first = BuiltinRole::ALL.iter().find(|role| role.id() == id);
                 Ok(json!({
-                    "id": row.get::<_, String>(0)?,
+                    "id": id,
+                    "people": row.get::<_, i64>(5)?,
+                    // What a built-in role starts with, for «Типові права».
+                    "defaults": first.map(|role| role.permissions()),
                     "title": row.get::<_, String>(1)?,
                     "color": row.get::<_, String>(2)?,
                     "permissions": serde_json::from_str::<Value>(&permissions).unwrap_or_default(),
@@ -1975,15 +1987,19 @@ async fn save_role(
             "Вкажіть назву й ідентифікатор ролі латиницею.".into(),
         ));
     }
-    if BuiltinRole::ALL.iter().any(|role| role.id() == body.id)
-        && body.id == BuiltinRole::Owner.id()
-    {
+    if body.id == BuiltinRole::Owner.id() {
         return Err(ApiError::Forbidden);
     }
-    let permissions = serde_json::to_string(&body.permissions)?;
+    let rights: Vec<Permission> = BuiltinRole::Owner
+        .permissions()
+        .iter()
+        .copied()
+        .filter(|right| body.permissions.contains(right))
+        .collect();
+    let permissions = serde_json::to_string(&rights)?;
     let builtin = BuiltinRole::ALL.iter().any(|role| role.id() == body.id);
     let row = (body.id.clone(), title, body.color, permissions, builtin);
-    let saved = app
+    let refused = app
         .db
         .run(move |db| {
             if body.new
@@ -1993,22 +2009,55 @@ async fn save_role(
                     |found| found.get(0),
                 )?
             {
-                return Ok(false);
+                return Ok(Some("Роль із таким ідентифікатором уже є. Виберіть інший."));
+            }
+            let count: i64 = db.query_row(
+                "SELECT COUNT(*) FROM roles WHERE id != ?1",
+                [&row.0],
+                |found| found.get(0),
+            )?;
+            if count >= MAX_ROLES {
+                return Ok(Some("Ролей забагато. Видаліть ті, якими не користуєтесь."));
             }
             db.execute(
                 "INSERT INTO roles (id, title, color, permissions, builtin) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(id) DO UPDATE SET title = excluded.title, color = excluded.color, permissions = excluded.permissions",
                 params![row.0, row.1, row.2, row.3, row.4],
             )
-            .map(|_| true)
+            .map(|_| None)
         })
         .await?;
-    if !saved {
-        return Err(ApiError::BadRequest(
-            "Роль із таким ідентифікатором уже є. Виберіть інший.".into(),
-        ));
+    if let Some(reason) = refused {
+        return Err(ApiError::BadRequest(reason.into()));
     }
     app.audit(&owner.display_name, "role_saved", &body.id, "")
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Deletes an own role and takes it from everyone who had it. The built-in ones stay: the bot's
+/// commands and the subscriptions name them.
+async fn delete_role(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    if BuiltinRole::ALL.iter().any(|role| role.id() == id) {
+        return Err(ApiError::BadRequest(
+            "Вбудовану роль не видалити. Заберіть у неї права, і вона нічого не дозволятиме."
+                .into(),
+        ));
+    }
+    let role = id.clone();
+    let deleted = app
+        .db
+        .run(move |db| db.execute("DELETE FROM roles WHERE id = ?1", [role]))
+        .await?;
+    if deleted == 0 {
+        return Err(ApiError::NotFound);
+    }
+    app.audit(&owner.display_name, "role_deleted", &id, "")
         .await?;
     Ok(Json(json!({ "ok": true })))
 }

@@ -1,6 +1,7 @@
 // Sign-in and account dialogs of the viewer page. Loaded only when somebody opens them.
 import { api, el, $, icon } from './common.js';
 import { t } from './i18n.js';
+import { panelsFor } from './admin-rights.js';
 
 const dialog = $('#login');
 /** Platforms the server offers for sign-in, as `/api/v1/me` reported them. */
@@ -197,7 +198,7 @@ export async function accountForm(viewer) {
   const blocked = await import('./blocked-people.js').then((module) => blockedSection(module)).catch(() => null);
   const links = [];
   if (viewer.permissions.includes('delete_messages')) links.push(el('a', { href: '/studio', text: t('studio') }));
-  if (viewer.roles.includes('owner')) links.push(el('a', { href: '/admin', text: t('settings') }));
+  if (viewer.roles.includes('owner') || panelsFor(viewer.permissions).length) links.push(el('a', { href: '/admin', text: t('settings') }));
   dialog.replaceChildren(el('form', { class: 'stack', onsubmit: (event) => { event.preventDefault(); act(() => api('/api/v1/me/name', { method: 'POST', body: { name: name.value } }))(); } },
     el('h2', { text: t('myAccount') }), links.length ? el('div', { class: 'row' }, ...links) : null,
     el('label', { class: 'field' }, t('newName'), name), nameError, el('button', { class: 'primary', type: 'submit', text: t('save') }),

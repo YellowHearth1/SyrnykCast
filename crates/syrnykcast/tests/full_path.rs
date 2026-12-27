@@ -6453,6 +6453,48 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn own_roles_open_only_their_part_of_the_panel_and_can_be_deleted() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (taras, taras_id) = signed_in_viewer(&h, "taras").await;
+    let role = |permissions: Value| json!({"id": "role-games", "title": "Ведучий ігор", "permissions": permissions});
+    let roles = "/api/v1/admin/roles";
+    let first = role(json!(["manage_rewards", "manage_rewards"]));
+    assert_eq!(owner.post(roles, first).await.0, 200);
+    let person = format!("/api/v1/admin/people/{taras_id}");
+    let given = json!({"roles": ["role-games"], "filter_exempt": false});
+    assert_eq!(owner.put(&person, given).await.0, 200);
+    assert_eq!(taras.get("/api/v1/admin/rewards").await.0, 200);
+    assert_eq!(taras.get("/api/v1/admin/rules").await.0, 403);
+    // The rights change for everyone who has the role at once.
+    let other = role(json!(["manage_bot"]));
+    assert_eq!(owner.post(roles, other).await.0, 200);
+    assert_eq!(taras.get("/api/v1/admin/rewards").await.0, 403);
+    assert_eq!(taras.get("/api/v1/admin/rules").await.0, 200);
+    let list = owner.get(roles).await.1;
+    let find = |id: &str| {
+        let all = list.as_array().unwrap();
+        all.iter().find(|role| role["id"] == id).unwrap().clone()
+    };
+    assert_eq!(find("role-games")["people"], 1);
+    assert_eq!(find("role-games")["defaults"], Value::Null);
+    assert_eq!(find("artist")["defaults"], json!(["manage_emotes"]));
+    // Only the owner changes and deletes roles, and the built-in ones stay.
+    let delete = reqwest::Method::DELETE;
+    let path = |id: &str| format!("{roles}/{id}");
+    let own = path("role-games");
+    assert_eq!(taras.json(delete.clone(), &own, None).await.0, 403);
+    let vip = path("vip");
+    assert_eq!(owner.json(delete.clone(), &vip, None).await.0, 400);
+    assert_eq!(owner.json(delete.clone(), &own, None).await.0, 200);
+    assert_eq!(owner.json(delete, &own, None).await.0, 404);
+    assert_eq!(taras.get("/api/v1/admin/rules").await.0, 403);
+    let me = taras.get("/api/v1/me").await.1;
+    assert_eq!(me["viewer"]["roles"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn kept_clips_keep_to_the_limits_and_go_away_for_their_author_or_a_moderator() {
     let h = harness().await;
     let owner = owner(&h).await;

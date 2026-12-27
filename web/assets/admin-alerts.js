@@ -627,7 +627,7 @@ function kindEditor([kind, title, hint], settings, { save, test, datalist }) {
 
 // ---------------------------------------------------------------------------------------------
 
-export async function alertsPanel() {
+export async function alertsPanel(owner = true) {
   const settings = await api('/api/v1/alerts/settings');
   const root = el('div', { class: 'stack' });
 
@@ -704,5 +704,6 @@ export async function alertsPanel() {
       el('div', { class: 'row sticky-save' }, el('button', { class: 'primary', type: 'button', text: 'Зберегти сповіщення', onclick: () => save(true) })));
   }
   draw();
-  return [root, ttsCard(), piperCard()];
+  // Reading the chat aloud is the owner's: it installs voices on the server.
+  return owner ? [root, ttsCard(), piperCard()] : [root];
 }

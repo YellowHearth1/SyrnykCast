@@ -373,7 +373,7 @@ async function namedButtons(session) {
   const nameless = 'return [...document.querySelectorAll("button")].filter((button) => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden" && !button.textContent.trim() && !button.getAttribute("aria-label") && !button.title && !button.getAttribute("aria-labelledby")).map((button) => button.id || button.className || button.outerHTML.slice(0, 80));';
   // A field's name comes from its <label>, aria-label or title; a placeholder vanishes as one types.
   const unlabelled = 'return [...document.querySelectorAll("input:not([type=hidden]), select, textarea")].filter((field) => field.getClientRects().length && !field.labels?.length && !field.getAttribute("aria-label") && !field.title && !field.getAttribute("aria-labelledby")).map((field) => field.id || field.name || field.className || field.outerHTML.slice(0, 80));';
-  const sections = ['home', 'stats', 'alerts', 'commands', 'friends', 'timers', 'quotes', 'start', 'security', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'requests', 'cinema', 'votes', 'space', 'backups', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
+  const sections = ['home', 'stats', 'alerts', 'chat_overlay', 'commands', 'friends', 'timers', 'auto_replies', 'quotes', 'start', 'security', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'requests', 'cinema', 'votes', 'space', 'backups', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
   const problems = [];
   for (const [path, selector] of [['/', '#share'], ...sections.map((name) => [`/admin#${name}`, '.card']), ['/studio', '.studio-main'], ['/help', 'h1']]) {
     const errors = await visit(session, path, selector, `named-${path.slice(1) || 'home'}`);
@@ -809,6 +809,62 @@ async function phoneWindows(session) {
   check(problems.length === 0, `the viewer's windows on a narrow screen:\n${problems.join('\n')}`);
 }
 
+/** The account window opens and offers the person's data. */
+async function accountWindow(session) {
+  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
+  await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
+}
+
+/**
+ * The roles in «Люди й ролі»: the owner makes one with a few rights, and the person who has it
+ * sees only the sections it opens, each of them without a refused request.
+ */
+async function helperPanel(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const problems = await visit(session, '/admin#people', '.card', 'admin-roles');
+  await until('the roles card', async () => js('return [...document.querySelectorAll(".card h2")].some((node) => node.textContent === "Нова роль");'));
+  await js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Нова роль');
+    card.querySelector('input:not([type=checkbox])').value = 'Помічниця';
+    for (const label of card.querySelectorAll('label.check')) if (!/повільного|фільтра слів$/.test(label.textContent)) label.querySelector('input').checked = true;
+    card.querySelector('button.primary').click();`);
+  await until('the new role in the list', async () => js('return [...document.querySelectorAll(".card strong")].some((node) => node.textContent === "Помічниця");'));
+  writeFileSync(join(results, 'webkit-admin-roles.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // This machine reaches no sign-in service, so the person and their session are written directly.
+  const { DatabaseSync } = await import('node:sqlite');
+  const { createHash } = await import('node:crypto');
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const now = Date.now();
+  const token = 'helper-session-for-the-smoke-test';
+  db.prepare('INSERT INTO people (id, display_name, name_key, created_at) VALUES (?, ?, ?, ?)').run('smoke-helper', 'Олена', 'олена-помічниця', now);
+  db.prepare("INSERT INTO person_roles (person_id, role_id) SELECT ?, id FROM roles WHERE title = 'Помічниця'").run('smoke-helper');
+  db.prepare('INSERT INTO sessions (token_hash, person_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(createHash('sha256').update(token).digest('hex'), 'smoke-helper', now, now + 3_600_000);
+  db.close();
+  const cookies = await wd('GET', `/session/${session}/cookie`);
+  const own = cookies.find((cookie) => cookie.httpOnly && !cookie.name.includes('browser'));
+  await wd('DELETE', `/session/${session}/cookie/${own.name}`);
+  await wd('POST', `/session/${session}/cookie`, { cookie: { ...own, value: token } });
+  try {
+    problems.push(...await visit(session, '/admin', '.card', 'helper-panel'));
+    const sections = await js('return [...document.querySelectorAll("#tabs button")].map((button) => button.dataset.panel);');
+    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'people', 'quotes', 'rewards', 'timers', 'votes', 'words'];
+    check(JSON.stringify([...sections].sort()) === JSON.stringify(expected), `the helper's sections: ${sections}`);
+    for (const name of sections) {
+      problems.push(...(await visit(session, `/admin#${name}`, '.card', `helper-${name}`)).map((error) => `${name}: ${error}`));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const red = await js("return [...document.querySelectorAll('.err')].filter((node) => node.textContent.trim() && node.getClientRects().length).map((node) => node.textContent);");
+      if (red.length) problems.push(`${name}: ${red.join('; ')}`);
+    }
+    await visit(session, '/admin#people', '.card', 'helper-people');
+    check(await js('return ![...document.querySelectorAll(".card h2")].some((node) => node.textContent === "Нова роль");'), 'a helper is offered to make roles');
+  } finally {
+    await wd('DELETE', `/session/${session}/cookie/${own.name}`);
+    await wd('POST', `/session/${session}/cookie`, { cookie: own });
+    // Leaving the page makes the next one start as the owner: a change after «#» alone reloads nothing.
+    await visit(session, '/', 'button.account-button', 'owner-again');
+  }
+  check(!problems.length, `the helper's panel:\n${problems.join('\n')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -839,26 +895,11 @@ async function main() {
     check(signedIn === 200, `the owner's sign-in in WebKit: ${signedIn}`);
     const errors = await visit(session, '/', 'button.account-button', 'signed-in');
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
-    await frequentEmoji(session);
-    await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
-    await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
-    await favouriteEmoji(session);
-    await channelGoals(session);
-    await lookFromAccount(session);
-    await panelMarks(session);
-    await panelPicture(session);
-    await foldedPoll(session);
-    await tomatoes(session);
-    await phoneWindows(session);
-    await donationSources(session);
-    await stickerBan(session);
-    await chatReadAloud(session);
-    await economyMode(session);
-    await latestCard(session);
-    await cardOrder(session);
-    await liveStream(session);
-    await rtmpDoor(session);
-    await namedButtons(session);
+    // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
+    const only = process.env.SMOKE_ONLY?.split(',');
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, namedButtons]) {
+      if (!only || only.includes(part.name)) await part(session);
+    }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);

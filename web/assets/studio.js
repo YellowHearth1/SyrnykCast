@@ -6,6 +6,7 @@ import { setupTools, showSyncResults } from './studio-tools.js';
 import { guardRegion } from './region-gate.js';
 import { watchHiddenNames } from './studio-hidden-names.js';
 import { showHealth, watchRtmpDoor } from './studio-health.js';
+import { panelsFor } from './admin-rights.js';
 
 // A browser set to the muscovite language is refused first (В-648).
 guardRegion();
@@ -188,6 +189,7 @@ async function main() {
   addLookButton($('#look-slot'), $('#look'), 'Вигляд');
   const me = await api('/api/v1/me');
   if (!me.viewer?.permissions.includes('delete_messages')) { location.href = '/'; return; }
+  $('#panel-link').hidden = !me.viewer.roles.includes('owner') && !panelsFor(me.viewer.permissions).length;
   const root = $('#chat');
   root.innerHTML = chatMarkup({ settings: true });
   $('.chat-settings', root).addEventListener('click', () => openLook($('#look')).catch(() => {}));

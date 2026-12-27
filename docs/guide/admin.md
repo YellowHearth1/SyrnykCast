@@ -31,7 +31,7 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
 - **«Щоденна робота без прав власника» (Day-to-day work without the owner's powers):** for streams and the chat you do
   not need to sign in as the owner. Sign in with another account, for example through Twitch or Google, and give it the
   «Редактор» (Editor) or «Модератор» (Moderator) role in «Люди й ролі» (People and roles). A stolen account of that kind
-  cannot change the password, the site settings, the keys or the roles.
+  cannot change the password, the site settings, the keys or the rights of the roles.
 - **GitHub token reminder:** the program checks the token once and remembers only the account and the expiry date. The
   token itself is not kept.
 
@@ -254,9 +254,20 @@ amount with «Зарахувати донат» (Credit the donation), giving «
 
 ## «Люди й ролі» (People and roles)
 
-Searching for people, roles, permission to bypass the word filter and making your own roles. Only an owner can change a
-person with the «Власник» (Owner) role. Rights of the built-in roles that you changed stay yours after the server
-restarts or updates.
+Searching for people, roles and permission to bypass the word filter. Only an owner can change a person with the
+«Власник» (Owner) role.
+
+Below, the owner decides what each role allows: press «Змінити» (Change) next to a role, tick the rights and save. The
+change takes effect at once for everyone who has the role. «Типові права» (Default rights) returns a built-in role to the
+set it started with. Built-in roles cannot be deleted, and the rights you gave them stay after the server restarts or
+updates.
+
+In the «Нова роль» (New role) card, make a role of your own: a name and the rights it needs. A role with no rights is
+only a mark. When you delete your own role, everyone who had it loses it.
+
+A helper sees only the sections of the panel that their role opens: emoji, rewards, forbidden words and others. The link
+to the panel is in the account window and in the studio. Keys, payments, site settings and the roles themselves stay with
+the owner. «Роздавати ролі» (Give roles) is a strong right: a person with it can give themselves any role except owner.
 
 ## «Нагороди» (Rewards)
 

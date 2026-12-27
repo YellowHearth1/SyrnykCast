@@ -26,7 +26,7 @@ const SCENES = [['game', 'Над грою'], ['dark', 'Над темним'], ['
 /** Ready looks; each changes only what it names, the rest stays the streamer's. */
 const THEMES = [
   { name: 'Класичний', swatch: ['#14121c', '#ffffff', '#9146ff'], apply: (s) => { Object.assign(s.bubble, { fill: 'color', color: '#14121c', opacity: 62, radius: 12, border: 0, padding: 8, shadow: false }); Object.assign(s.text, { stroke: 0, shadow: 18, shadow_x: 0, shadow_y: 6, font: '', uppercase_names: false }); s.platform_mark = 'logo'; s.badge_colors = 'platform'; } },
-  { name: 'Прозорий з обведенням', swatch: ['#3f7fbf', '#ffffff', '#000000'], apply: (s) => { Object.assign(s.bubble, { fill: 'clear', border: 0, padding: 4, shadow: false }); Object.assign(s.text, { stroke: 7, stroke_color: '#000000', shadow: 30, shadow_y: 8, weight: 700 }); s.platform_mark = 'plate'; } },
+  { name: 'Прозорий з обведенням', swatch: ['#38719f', '#ffffff', '#000000'], apply: (s) => { Object.assign(s.bubble, { fill: 'clear', border: 0, padding: 4, shadow: false }); Object.assign(s.text, { stroke: 7, stroke_color: '#000000', shadow: 30, shadow_y: 8, weight: 700 }); s.platform_mark = 'plate'; } },
   { name: 'Бульбашки', swatch: ['#2b1f4a', '#ffffff', '#11324a'], apply: (s) => { Object.assign(s.bubble, { fill: 'gradient', color: '#2b1f4a', color_to: '#11324a', angle: 135, opacity: 88, radius: 22, padding: 10, shadow: true }); Object.assign(s.text, { stroke: 0, shadow: 0, shadow_y: 0 }); s.arrangement = 'stacked'; s.entrance = 'pop'; } },
   { name: 'Смуги платформ', swatch: ['#0f1117', '#ffffff', '#ff0033'], apply: (s) => { Object.assign(s.bubble, { fill: 'color', color: '#0f1117', opacity: 80, radius: 4, padding: 8 }); s.platform_mark = 'stripe'; s.badge_colors = 'accent'; s.name_colors = 'platform'; } },
   { name: 'Світлий', swatch: ['#fff8e8', '#241a0c', '#ffc23d'], apply: (s) => { Object.assign(s.bubble, { fill: 'color', color: '#fff8e8', opacity: 94, radius: 14, border: 0, padding: 9, shadow: true }); Object.assign(s.text, { color: '#241a0c', stroke: 0, shadow: 0, shadow_y: 0 }); s.name_colors = 'person'; } },
@@ -305,7 +305,7 @@ export async function chatOverlayPanel(botName) {
       button.style.setProperty('--swatch-accent', accent);
       return button;
     }));
-    const css = el('textarea', { value: settings.custom_css, rows: 6, spellcheck: false, placeholder: '.co-name { letter-spacing: .04em; }' });
+    const css = el('textarea', { value: settings.custom_css, rows: 6, spellcheck: false, placeholder: '.co-name { letter-spacing: .04em; }', 'aria-label': 'Власний CSS чату на екрані' });
     css.addEventListener('input', () => { settings.custom_css = css.value; });
     const findFonts = 'queryLocalFonts' in window
       ? el('button', { type: 'button', text: "Показати шрифти цього комп'ютера", onclick: () => listLocalFonts(datalist, fontsNote) })

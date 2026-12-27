@@ -65,7 +65,7 @@ export async function upload(path, file, force = false) {
 /** An uploaded file kept by its hash: a picture shows itself, other files a note. */
 export function fileSlot(obj, key, { path, accept, empty, picture = true }, changed) {
   const slot = el('div', { class: 'alert-picture' });
-  const chooser = el('input', { type: 'file', accept });
+  const chooser = el('input', { type: 'file', accept, 'aria-label': empty });
   const draw = () => slot.replaceChildren(...[
     obj[key]
       ? picture ? el('img', { src: `/avatars/${obj[key]}`, alt: '', height: 72 }) : el('span', { class: 'pill ok', text: 'Файл на сервері' })
