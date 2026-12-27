@@ -19,7 +19,9 @@ pub const MAX_DAYS: u32 = 3_650;
 /// How often the clean-up runs.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// Messages handled in one write, so the chat never waits long for the database.
-const BATCH: usize = 2_000;
+const BATCH: usize = 500;
+/// The pause between two such writes.
+const PAUSE: Duration = Duration::from_millis(100);
 /// The last message already handled, so the next run starts after it.
 const MARK_SETTING: &str = "chat_forgotten_until";
 
@@ -35,11 +37,26 @@ pub async fn run(app: Arc<App>) {
             continue;
         }
         let cutoff = syrnyk_bridge::now_ms() - i64::from(days.min(MAX_DAYS)) * DAY_MS;
-        match app.db.run(move |db| forget_before(db, cutoff)).await {
+        match forget(&app, cutoff).await {
             Ok(0) => {}
             Ok(removed) => tracing::info!(removed, days, "old chat messages were removed"),
             Err(error) => tracing::warn!(%error, "old chat messages could not be removed"),
         }
+    }
+}
+
+/// [`forget_before`] in small steps with pauses, so the chat and the rest of the site write in
+/// between: a first run on an old site may have a million messages to go through.
+async fn forget(app: &App, cutoff: i64) -> Result<usize, crate::db::DbError> {
+    app.db.run(move |db| count_streams(db, cutoff)).await?;
+    let mut handled = 0;
+    loop {
+        let step = app.db.run(move |db| forget_step(db, cutoff)).await?;
+        handled += step;
+        if step < BATCH {
+            return Ok(handled);
+        }
+        tokio::time::sleep(PAUSE).await;
     }
 }
 
@@ -67,16 +84,19 @@ pub async fn has_old_chat(app: &App) -> Result<bool, crate::app::AppError> {
 /// # Errors
 /// Fails when the database fails; what was done before the failure stays done.
 pub fn forget_before(db: &mut Connection, cutoff: i64) -> rusqlite::Result<usize> {
-    let mut mark: (i64, String) = db
-        .query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [MARK_SETTING],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or((i64::MIN, String::new()));
-    // A stream's message count is written while its messages are all still there.
+    count_streams(db, cutoff)?;
+    let mut handled = 0;
+    loop {
+        let step = forget_step(db, cutoff)?;
+        handled += step;
+        if step < BATCH {
+            return Ok(handled);
+        }
+    }
+}
+
+/// Writes down how many messages each broadcast had while they are all still there.
+fn count_streams(db: &Connection, cutoff: i64) -> rusqlite::Result<()> {
     db.execute(
         &format!(
             "UPDATE streams SET chat_messages = (SELECT COUNT(*) FROM messages
@@ -85,83 +105,90 @@ pub fn forget_before(db: &mut Connection, cutoff: i64) -> rusqlite::Result<usize
         ),
         [cutoff],
     )?;
-    let mut handled = 0;
-    loop {
-        let transaction = db.transaction()?;
-        let rows: Vec<Old> = {
-            let mut statement = transaction.prepare(&format!(
-                "SELECT id, sent_at, platform, author_id, person_id, author_name,
-                        notice IS NULL AND deleted_at IS NULL AND hidden = 0,
-                        is_owner = 0 AND author_badges NOT LIKE '%\"bot\"%',
-                        notice IS NOT NULL OR (clip IS NOT NULL AND (deleted_at IS NOT NULL OR hidden = 1))
-                 FROM messages WHERE sent_at < ?1 AND (sent_at, id) > (?2, ?3)
-                 ORDER BY sent_at, id LIMIT {BATCH}"
-            ))?;
-            statement
-                .query_map(params![cutoff, mark.0, mark.1], |row| {
-                    Ok(Old {
-                        id: row.get(0)?,
-                        sent_at: row.get(1)?,
-                        platform: row.get(2)?,
-                        author_id: row.get(3)?,
-                        person_id: row.get(4)?,
-                        author_name: row.get(5)?,
-                        counted: row.get(6)?,
-                        person: row.get(7)?,
-                        kept_bare: row.get(8)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        let Some(last) = rows.last() else {
-            break;
-        };
-        mark = (last.sent_at, last.id.clone());
-        for row in &rows {
-            if row.counted {
-                transaction.execute(
-                    "INSERT INTO chat_tallies (day, kind, platform, author_id, person_id, author_name, n, last_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)
-                     ON CONFLICT(day, kind, platform, author_id) DO UPDATE SET n = n + 1,
-                       person_id = COALESCE(excluded.person_id, person_id),
-                       author_name = CASE WHEN excluded.last_at >= last_at THEN excluded.author_name ELSE author_name END,
-                       last_at = MAX(last_at, excluded.last_at)",
-                    params![
-                        row.sent_at.div_euclid(DAY_MS),
-                        if row.person { "people" } else { "other" },
-                        row.platform,
-                        row.author_id,
-                        row.person_id,
-                        row.author_name,
-                        row.sent_at,
-                    ],
-                )?;
-            }
-            if row.kept_bare {
-                transaction.execute(
-                    "UPDATE messages SET text = '', reply_excerpt = NULL, own_emotes = NULL WHERE id = ?1",
-                    [&row.id],
-                )?;
-            } else {
-                transaction.execute("DELETE FROM relay_copies WHERE source_id = ?1", [&row.id])?;
-                transaction.execute("DELETE FROM messages WHERE id = ?1", [&row.id])?;
-            }
+    Ok(())
+}
+
+/// Handles the next [`BATCH`] of messages after the mark; fewer mean the end.
+fn forget_step(db: &mut Connection, cutoff: i64) -> rusqlite::Result<usize> {
+    let mark: (i64, String) = db
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [MARK_SETTING],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or((i64::MIN, String::new()));
+    let transaction = db.transaction()?;
+    let rows: Vec<Old> = {
+        let mut statement = transaction.prepare(&format!(
+            "SELECT id, sent_at, platform, author_id, person_id, author_name,
+                    notice IS NULL AND deleted_at IS NULL AND hidden = 0,
+                    is_owner = 0 AND author_badges NOT LIKE '%\"bot\"%',
+                    notice IS NOT NULL OR (clip IS NOT NULL AND (deleted_at IS NOT NULL OR hidden = 1))
+             FROM messages WHERE sent_at < ?1 AND (sent_at, id) > (?2, ?3)
+             ORDER BY sent_at, id LIMIT {BATCH}"
+        ))?;
+        statement
+            .query_map(params![cutoff, mark.0, mark.1], |row| {
+                Ok(Old {
+                    id: row.get(0)?,
+                    sent_at: row.get(1)?,
+                    platform: row.get(2)?,
+                    author_id: row.get(3)?,
+                    person_id: row.get(4)?,
+                    author_name: row.get(5)?,
+                    counted: row.get(6)?,
+                    person: row.get(7)?,
+                    kept_bare: row.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let Some(last) = rows.last() else {
+        return Ok(0);
+    };
+    let mark = (last.sent_at, last.id.clone());
+    for row in &rows {
+        if row.counted {
+            transaction.execute(
+                "INSERT INTO chat_tallies (day, kind, platform, author_id, person_id, author_name, n, last_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)
+                 ON CONFLICT(day, kind, platform, author_id) DO UPDATE SET n = n + 1,
+                   person_id = COALESCE(excluded.person_id, person_id),
+                   author_name = CASE WHEN excluded.last_at >= last_at THEN excluded.author_name ELSE author_name END,
+                   last_at = MAX(last_at, excluded.last_at)",
+                params![
+                    row.sent_at.div_euclid(DAY_MS),
+                    if row.person { "people" } else { "other" },
+                    row.platform,
+                    row.author_id,
+                    row.person_id,
+                    row.author_name,
+                    row.sent_at,
+                ],
+            )?;
         }
-        transaction.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![
-                MARK_SETTING,
-                serde_json::json!([mark.0, mark.1]).to_string()
-            ],
-        )?;
-        transaction.commit()?;
-        handled += rows.len();
-        if rows.len() < BATCH {
-            break;
+        if row.kept_bare {
+            transaction.execute(
+                "UPDATE messages SET text = '', reply_excerpt = NULL, own_emotes = NULL WHERE id = ?1",
+                [&row.id],
+            )?;
+        } else {
+            transaction.execute("DELETE FROM relay_copies WHERE source_id = ?1", [&row.id])?;
+            transaction.execute("DELETE FROM messages WHERE id = ?1", [&row.id])?;
         }
     }
-    Ok(handled)
+    transaction.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![
+            MARK_SETTING,
+            serde_json::json!([mark.0, mark.1]).to_string()
+        ],
+    )?;
+    transaction.commit()?;
+    Ok(rows.len())
 }
 
 /// People's visible messages, as the statistics count them.

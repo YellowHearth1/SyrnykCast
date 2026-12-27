@@ -52,9 +52,52 @@ impl Viewer {
     }
 }
 
-/// Creates missing built-in roles.
+/// The permissions this site has already given to its built-in roles.
+const SEEDED_SETTING: &str = "seeded_permissions";
+
+/// Creates missing built-in roles. The rights of the others stay as the streamer set them; only a
+/// permission that came with a new version is added to the roles that have it from the start.
 pub fn seed_roles(db: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::OptionalExtension;
+    let seeded: Option<Vec<String>> = db
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SEEDED_SETTING],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|text| serde_json::from_str(&text).ok());
+    let name = |permission: &Permission| {
+        serde_json::to_value(permission)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    // The owner has every permission there is.
+    let all: Vec<String> = BuiltinRole::Owner.permissions().iter().map(name).collect();
     for role in BuiltinRole::ALL {
+        let own = role.permissions().iter().map(name);
+        if let Some(seeded) = seeded.as_ref().filter(|_| role != BuiltinRole::Owner) {
+            let stored: Option<String> = db
+                .query_row(
+                    "SELECT permissions FROM roles WHERE id = ?1",
+                    [role.id()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(stored) = stored {
+                let mut rights: Vec<String> = serde_json::from_str(&stored).unwrap_or_default();
+                let before = rights.len();
+                rights.extend(own.filter(|right| !seeded.contains(right)));
+                if rights.len() > before {
+                    db.execute(
+                        "UPDATE roles SET permissions = ?2 WHERE id = ?1",
+                        (role.id(), serde_json::json!(rights).to_string()),
+                    )?;
+                }
+                continue;
+            }
+        }
         let permissions = serde_json::to_string(role.permissions()).unwrap_or_else(|_| "[]".into());
         db.execute(
             "INSERT INTO roles (id, title, permissions, builtin) VALUES (?1, ?2, ?3, 1)
@@ -62,6 +105,11 @@ pub fn seed_roles(db: &Connection) -> rusqlite::Result<()> {
             (role.id(), role.title(), permissions),
         )?;
     }
+    db.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (SEEDED_SETTING, serde_json::json!(all).to_string()),
+    )?;
     Ok(())
 }
 

@@ -103,6 +103,9 @@ pub enum Refusal {
     /// The streamer has not opened the «Кінозал».
     #[error("«Кінозал» на цьому каналі зараз закритий.")]
     Closed,
+    /// The person is banned or timed out.
+    #[error("{0}")]
+    Blocked(String),
     /// No such film.
     #[error("Такого фільму не знайшлося. Спробуйте пошукати ще раз.")]
     Unknown,
@@ -689,6 +692,9 @@ pub async fn order(app: &App, viewer: &Viewer, source: &str, id: &str) -> Result
     let settings = settings(app).await?;
     if !settings.enabled {
         return Err(Refusal::Closed);
+    }
+    if let Some(reason) = crate::moderation::block_reason(app, &viewer.id).await? {
+        return Err(Refusal::Blocked(reason));
     }
     let (film, _) = lookup(app, source, id).await?;
     if film.kind == "anime" && !settings.anime {

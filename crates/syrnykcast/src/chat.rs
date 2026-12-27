@@ -499,24 +499,14 @@ async fn store_message(
 }
 
 fn check_pace(app: &App, viewer: &Viewer) -> Result<(), ChatRefusal> {
-    let now = u64::try_from(now_ms()).unwrap_or(0);
-    let site = app.site();
-    let mut limits = app
-        .chat_limits
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let flood = limits
-        .entry(format!("flood:{}", viewer.id))
-        .or_insert_with(|| SlidingWindow::new(FLOOD_LIMIT, FLOOD_WINDOW_MS, 0));
-    if !flood.try_acquire(now) {
+    let flood = SlidingWindow::new(FLOOD_LIMIT, FLOOD_WINDOW_MS, 0);
+    if !crate::commands::allowed(app, format!("flood:{}", viewer.id), flood) {
         return Err(ChatRefusal::TooFast);
     }
-    if site.slow_mode_seconds > 0 && !viewer.can(Permission::BypassSlowMode) {
-        let gap = u64::from(site.slow_mode_seconds) * 1_000;
-        let slow = limits
-            .entry(format!("slow:{}", viewer.id))
-            .or_insert_with(|| SlidingWindow::new(1, gap, gap));
-        if !slow.try_acquire(now) {
+    let gap = u64::from(app.site().slow_mode_seconds) * 1_000;
+    if gap > 0 && !viewer.can(Permission::BypassSlowMode) {
+        let slow = SlidingWindow::new(1, gap, gap);
+        if !crate::commands::allowed(app, format!("slow:{}", viewer.id), slow) {
             return Err(ChatRefusal::TooFast);
         }
     }
@@ -584,6 +574,15 @@ fn site_author(viewer: &Viewer) -> ChatAuthor {
 /// # Errors
 /// Returns the refusal to show the person.
 pub(crate) async fn check_can_post(app: &App, viewer: &Viewer) -> Result<(), ChatRefusal> {
+    check_admitted(app, viewer).await?;
+    check_pace(app, viewer)
+}
+
+/// [`check_can_post`] without the pace, for what shows in chat but is not a message.
+///
+/// # Errors
+/// Returns the refusal to show the person.
+pub(crate) async fn check_admitted(app: &App, viewer: &Viewer) -> Result<(), ChatRefusal> {
     let gate = crate::chat_admission::gate(app, viewer).await?;
     if gate != crate::chat_admission::Gate::Open {
         let mode = app.site().chat_admission.mode;
@@ -594,7 +593,7 @@ pub(crate) async fn check_can_post(app: &App, viewer: &Viewer) -> Result<(), Cha
     if let Some(reason) = moderation::block_reason(app, &viewer.id).await? {
         return Err(ChatRefusal::Blocked(reason));
     }
-    check_pace(app, viewer)
+    Ok(())
 }
 
 /// Applies the site's switches against a raid (В-772) to what the person posts. Moderators and
@@ -617,16 +616,9 @@ pub(crate) async fn check_shield(
     let member_minutes = member_minutes(app, &viewer.id).await?;
     chat_shield::check(&shield, member_minutes, post)?;
     if post == Post::Sticker && shield.stickers_per_minute > 0 {
-        let now = u64::try_from(now_ms()).unwrap_or(0);
         let limit = shield.stickers_per_minute;
-        let mut limits = app
-            .chat_limits
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let window = limits
-            .entry(format!("stickers:{limit}:{}", viewer.id))
-            .or_insert_with(|| SlidingWindow::new(limit as usize, 60_000, 0));
-        if !window.try_acquire(now) {
+        let window = SlidingWindow::new(limit as usize, 60_000, 0);
+        if !crate::commands::allowed(app, format!("stickers:{}", viewer.id), window) {
             return Err(ChatRefusal::TooManyStickers(limit));
         }
     }

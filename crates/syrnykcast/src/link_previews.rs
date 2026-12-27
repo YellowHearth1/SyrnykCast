@@ -12,7 +12,7 @@ use crate::app::{App, AppError, ServerEvent};
 use crate::images::ImageKind;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use syrnyk_bridge::now_ms;
 use syrnyk_core::links::{first_link, page_info};
@@ -168,6 +168,96 @@ pub async fn preview_for(app: &App, url: &str) -> Result<Option<Preview>, AppErr
         })
         .await?;
     Ok((!preview.is_empty()).then_some(preview))
+}
+
+/// How long a preview nothing shows is kept.
+const KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// How often the unused ones are looked for.
+const SWEEP: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+/// Messages looked through in one go.
+const SWEEP_BATCH: u32 = 5_000;
+
+/// Removes previews read more than [`KEEP_MS`] ago whose link stands in no message and in nobody's
+/// «Медіа». Their pictures go with the store's own clean-up. Returns how many were removed.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn forget_unused(app: &App, now: i64) -> Result<usize, AppError> {
+    let cutoff = now - KEEP_MS;
+    let mut unused: HashSet<String> = app
+        .db
+        .read(move |db| {
+            db.prepare(
+                "SELECT url FROM link_previews WHERE fetched_at < ?1
+                   AND NOT EXISTS (SELECT 1 FROM saved_media s WHERE s.url = link_previews.url)",
+            )?
+            .query_map([cutoff], |row| row.get(0))?
+            .collect()
+        })
+        .await?;
+    let mut after = 0_i64;
+    while !unused.is_empty() {
+        let rows: Vec<(i64, String)> = app
+            .db
+            .read(move |db| {
+                db.prepare(
+                    "SELECT rowid, CASE WHEN instr(text, '://') THEN text ELSE '' END FROM messages
+                     WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+                )?
+                .query_map(params![after, SWEEP_BATCH], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect()
+            })
+            .await?;
+        for (_, text) in rows.iter().filter(|(_, text)| !text.is_empty()) {
+            if let Some(url) = first_link(text) {
+                unused.remove(&url);
+            }
+        }
+        match rows.last() {
+            Some((last, _)) if rows.len() == SWEEP_BATCH as usize => after = *last,
+            _ => break,
+        }
+    }
+    let gone = unused.len();
+    let unused: Vec<String> = unused.into_iter().collect();
+    for part in unused.chunks(500) {
+        let part = part.to_vec();
+        app.db
+            .run(move |db| {
+                let transaction = db.transaction()?;
+                for url in &part {
+                    // Read again since, it is wanted after all.
+                    transaction.execute(
+                        "DELETE FROM link_previews WHERE url = ?1 AND fetched_at < ?2",
+                        params![url, cutoff],
+                    )?;
+                }
+                transaction.commit()
+            })
+            .await?;
+    }
+    Ok(gone)
+}
+
+/// Runs [`forget_unused`] once a day.
+pub fn spawn_cleanup(app: Arc<App>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let start = tokio::time::Instant::now() + std::time::Duration::from_secs(20 * 60);
+        let mut tick = tokio::time::interval_at(start, SWEEP);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            match forget_unused(&app, now_ms()).await {
+                Ok(0) => {}
+                Ok(gone) => tracing::info!(gone, "unused link previews were removed"),
+                Err(error) => {
+                    tracing::warn!(%error, "unused link previews could not be removed");
+                }
+            }
+        }
+    })
 }
 
 /// Downloads through the guarded client; tests that imitate sites locally skip the guard.

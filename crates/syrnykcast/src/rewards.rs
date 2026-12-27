@@ -429,8 +429,17 @@ pub async fn redeem(
     reward_id: String,
     input: &str,
 ) -> Result<Redemption, RewardError> {
-    if let Some(reason) = crate::moderation::block_reason(app, &viewer.id).await? {
-        return Err(RewardError::Blocked(reason));
+    // The redemption shows in chat with the viewer's words, so it takes the same leave as a message.
+    let has_link = !syrnyk_core::link_safety::find_links(input).is_empty();
+    let post = syrnyk_core::chat_shield::Post::Text { has_link };
+    let allowed = match crate::chat::check_admitted(app, viewer).await {
+        Ok(()) => crate::chat::check_shield(app, viewer, post).await,
+        refused => refused,
+    };
+    match allowed {
+        Ok(()) => {}
+        Err(crate::chat::ChatRefusal::Internal(error)) => return Err(error.into()),
+        Err(refusal) => return Err(RewardError::Blocked(refusal.to_string())),
     }
     let mut input = input.to_owned();
     if !viewer.filter_exempt && !viewer.can(syrnyk_core::roles::Permission::BypassWordFilter) {

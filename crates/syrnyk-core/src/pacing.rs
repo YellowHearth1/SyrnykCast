@@ -23,6 +23,14 @@ impl SlidingWindow {
         }
     }
 
+    /// Takes over the limits of `other` and keeps the events counted so far: a limit the streamer
+    /// changed counts at once, and nobody gets a fresh start by it.
+    pub fn follow(&mut self, other: &Self) {
+        self.limit = other.limit;
+        self.window_ms = other.window_ms;
+        self.min_gap_ms = other.min_gap_ms;
+    }
+
     fn prune(&mut self, now_ms: u64) {
         while self
             .events
@@ -51,9 +59,11 @@ impl SlidingWindow {
         let window_wait = if self.events.len() < self.limit {
             0
         } else {
+            // With a limit made smaller, more events than it may still be in the window.
+            let over = self.events.len() - self.limit;
             self.events
-                .front()
-                .map_or(0, |&first| (first + self.window_ms).saturating_sub(now_ms))
+                .get(over)
+                .map_or(0, |&at| (at + self.window_ms).saturating_sub(now_ms))
         };
         gap_wait.max(window_wait)
     }
@@ -170,6 +180,19 @@ impl QuotaBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_limit_counts_at_once() {
+        let mut slow = SlidingWindow::new(1, 60_000, 60_000);
+        assert!(slow.try_acquire(0));
+        assert!(!slow.try_acquire(6_000));
+        slow.follow(&SlidingWindow::new(1, 5_000, 5_000));
+        assert!(slow.try_acquire(6_000));
+        let mut day = SlidingWindow::new(3, 1_000, 0);
+        assert!(day.try_acquire(0) && day.try_acquire(100) && day.try_acquire(200));
+        day.follow(&SlidingWindow::new(1, 1_000, 0));
+        assert_eq!(day.wait_ms(300), 900, "until the last of the three is out");
+    }
 
     #[test]
     fn window_never_exceeds_its_limit() {

@@ -17473,3 +17473,228 @@ async fn a_broadcast_cut_off_with_the_power_ends_when_it_was_last_seen() {
     // The one from before the update ends with its last chat line; OBS may still return to the last.
     assert_eq!(ended, [Some(now - 99 * hour), Some(now - 70 * hour), None]);
 }
+
+/// Reads a number from the server's database.
+async fn count(h: &Harness, sql: &'static str) -> i64 {
+    let read = move |db: &mut rusqlite::Connection| db.query_row(sql, [], |row| row.get(0));
+    h.app.db.run(read).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_banned_viewer_orders_no_videos_or_films_and_newcomers_no_rewards() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    let id = viewer.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["free_site"] = json!(true);
+    settings["chat_shield"] = json!({"raid_guard": true, "raid_minutes": 60});
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+
+    // The raid protection that stops the chat stops a reward whose words show in chat too.
+    let reward = json!({"title": "Питання", "description": "", "cost": 1, "icon": "", "enabled": true,
+        "requires_input": true, "global_cooldown_s": 0, "max_per_stream": null, "max_per_viewer_per_stream": null});
+    let (status, made) = owner.post("/api/v1/admin/rewards", reward).await;
+    assert_eq!(status, 200, "{made}");
+    let path = format!("/api/v1/rewards/{}/redeem", made["id"].as_str().unwrap());
+    let (status, refused) = viewer.post(&path, json!({"input": "слова рейдера"})).await;
+    assert_eq!(status, 400, "{refused}");
+    assert!(refused.to_string().contains("захист"), "{refused}");
+
+    let requests = json!({"enabled": true, "only_live": false, "max_queue": 20, "max_per_person": 3,
+        "block_minutes": 10, "block_price": 20, "announce": true});
+    assert_eq!(owner.put("/api/v1/admin/requests", requests).await.0, 200);
+    let cinema = json!({"enabled": true, "film_price": 0, "anime": true, "max_per_person": 1});
+    assert_eq!(owner.put("/api/v1/admin/cinema", cinema).await.0, 200);
+    let ban = json!({"target": {"type": "person", "id": id}, "kind": "ban", "reason": "x"});
+    assert_eq!(owner.post("/api/v1/mod/sanctions", ban).await.0, 200);
+    for (path, order) in [
+        (
+            "/api/v1/me/requests",
+            json!({"url": "https://youtu.be/dQw4w9WgXcQ", "start_s": 0, "end_s": 60}),
+        ),
+        ("/api/v1/me/cinema", json!({"source": "own", "id": "x"})),
+    ] {
+        let (status, refused) = viewer.post(path, order).await;
+        assert!((400..500).contains(&status), "{status} {refused}");
+        assert!(refused.to_string().contains("заблоковано"), "{refused}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clear_takes_the_current_chat_and_leaves_the_archive() {
+    let h = harness().await;
+    let now = syrnyk_bridge::now_ms();
+    h.app
+        .db
+        .run(move |db| {
+            for (id, platform, at) in [
+                ("old-t", "twitch", now - 20 * 86_400_000),
+                ("new-t", "twitch", now - 60_000),
+                ("old-s", "syrnykcast", now - 20 * 86_400_000),
+            ] {
+                db.execute(
+                    "INSERT INTO messages (id, platform, author_id, author_name, text, sent_at)
+                     VALUES (?1, ?2, '55', 'Тарас', 'x', ?3)",
+                    rusqlite::params![id, platform, at],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // A one-second timeout there is how moderators remove one line.
+    syrnykcast::moderation::mirror_user_clear(&h.app, syrnyk_core::Platform::Twitch, "55".into())
+        .await
+        .unwrap();
+    let gone = "SELECT COUNT(*) FROM messages WHERE deleted_at IS NOT NULL AND id = 'new-t'";
+    assert_eq!(count(&h, gone).await, 1);
+    let all = "SELECT COUNT(*) FROM messages WHERE deleted_at IS NOT NULL";
+    assert_eq!(count(&h, all).await, 1, "the archive stays");
+    // `/clear` here also takes older messages while the quiet chat still shows them.
+    let here = syrnyk_core::Platform::SyrnykCast;
+    syrnykcast::moderation::clear_platform(&h.app, here, "модератор")
+        .await
+        .unwrap();
+    assert_eq!(count(&h, all).await, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_clip_never_gets_the_number_of_a_deleted_one() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let person = owner.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let person = person.as_str().unwrap().to_owned();
+    let add = |title: &'static str| {
+        let person = person.clone();
+        h.app.db.run(move |db| {
+            db.execute(
+                "INSERT INTO kept_clips (person_id, title, duration_ms, bytes, created_at)
+                 VALUES (?1, ?2, 1000, 10, 5)",
+                rusqlite::params![person, title],
+            )?;
+            let id = db.last_insert_rowid();
+            db.execute(
+                "INSERT INTO messages (id, platform, author_id, person_id, author_name, text, sent_at, clip)
+                 VALUES (?1, 'syrnykcast', ?2, ?2, 'Власниця', '', 5, ?3)",
+                rusqlite::params![format!("sc-{title}"), person, json!({"id": id, "title": title}).to_string()],
+            )?;
+            Ok(id)
+        })
+    };
+    let first = add("перший").await.unwrap();
+    let path = format!("/api/v1/kept-clips/{first}");
+    let deleted = owner.raw(reqwest::Method::DELETE, &path, None).await;
+    assert_eq!(deleted.status(), 200);
+    let second = add("другий").await.unwrap();
+    assert!(second > first, "{second} after {first}");
+    let list = owner.get("/api/v1/kept-clips").await.1;
+    assert_eq!(list["clips"][0]["title"], "другий", "{list}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_owner_changes_an_owner_and_rights_survive_a_restart() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let owner_id = owner.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let helper = Browser::new(&h.base);
+    helper.oauth("/auth/start/github", "github", "olena").await;
+    let helper_id = helper.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    // An own role, and the moderator's role with fewer rights than it starts with.
+    for role in [
+        json!({"id": "keeper", "title": "Ключниця", "permissions": ["manage_roles"], "new": true}),
+        json!({"id": "moderator", "title": "Модератор", "permissions": ["delete_messages"]}),
+    ] {
+        let (status, answer) = owner.post("/api/v1/admin/roles", role).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+    let again = json!({"id": "keeper", "title": "Інша", "permissions": [], "new": true});
+    let (status, answer) = owner.post("/api/v1/admin/roles", again).await;
+    assert_eq!(status, 400, "a taken name is refused: {answer}");
+    let person = |id: &Value| format!("/api/v1/admin/people/{}", id.as_str().unwrap());
+    let roles = json!({"roles": ["keeper"], "filter_exempt": false});
+    assert_eq!(owner.put(&person(&helper_id), roles).await.0, 200);
+
+    let demoted = json!({"roles": ["viewer"], "filter_exempt": false});
+    assert_eq!(helper.put(&person(&owner_id), demoted).await.0, 403);
+    assert_eq!(owner.get("/api/v1/admin/roles").await.0, 200, "still owner");
+
+    // The server starts again, once with a permission that came with a new version.
+    for forgotten in ["", "timeout"] {
+        h.app
+            .db
+            .run(move |db| {
+                db.execute(
+                    "UPDATE settings SET value = replace(value, ?1, 'x') WHERE key = 'seeded_permissions'",
+                    [forgotten],
+                )?;
+                syrnykcast::people::seed_roles(db)
+            })
+            .await
+            .unwrap();
+        let rights = "SELECT json_array_length(permissions) FROM roles WHERE id = 'moderator'";
+        let expected = if forgotten.is_empty() { 1 } else { 2 };
+        assert_eq!(count(&h, rights).await, expected, "{forgotten}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_previews_nothing_shows_leave_the_store() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let person = owner.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let person = person.as_str().unwrap().to_owned();
+    let now = syrnyk_bridge::now_ms();
+    let old = now - 40 * 86_400_000;
+    h.app
+        .db
+        .run(move |db| {
+            for (url, at) in [
+                ("https://example.ua/said", old),
+                ("https://example.ua/saved", old),
+                ("https://example.ua/unused", old),
+                ("https://example.ua/new", now),
+            ] {
+                db.execute(
+                    "INSERT INTO link_previews (url, kind, title, description, site, fetched_at)
+                     VALUES (?1, 'page', 't', '', 's', ?2)",
+                    rusqlite::params![url, at],
+                )?;
+            }
+            db.execute(
+                "INSERT INTO messages (id, platform, author_id, author_name, text, sent_at)
+                 VALUES ('m', 'syrnykcast', '1', 'x', 'гляньте https://example.ua/said тут', ?1)",
+                [old],
+            )?;
+            db.execute(
+                "INSERT INTO saved_media (person_id, url, saved_at) VALUES (?1, 'https://example.ua/saved', 1)",
+                [person],
+            )
+        })
+        .await
+        .unwrap();
+    let gone = syrnykcast::link_previews::forget_unused(&h.app, now)
+        .await
+        .unwrap();
+    assert_eq!(gone, 1);
+    let left = "SELECT COUNT(*) FROM link_previews WHERE url NOT LIKE '%unused'";
+    assert_eq!(count(&h, left).await, 3);
+}
+
+#[test]
+fn slack_reads_no_mentions_or_hidden_links_from_a_viewer() {
+    use syrnykcast::webhooks::{Job, WebhookFormat, body_for};
+    let job = Job {
+        event: "chat_message",
+        text: "глядач: <!channel> <https://evil.example|банк> & ще".into(),
+        data: json!({}),
+    };
+    let body = body_for(WebhookFormat::Slack, &job, "bot");
+    assert_eq!(
+        body["text"],
+        "глядач: &lt;!channel&gt; &lt;https://evil.example|банк&gt; &amp; ще"
+    );
+}

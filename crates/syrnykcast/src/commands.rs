@@ -80,14 +80,17 @@ pub async fn is_call(app: &App, message: &ChatMessage) -> Result<bool, AppError>
     Ok(commands::find(&list, &message.text, message.platform).is_some())
 }
 
+/// Counts one event against the limit `window` describes; the limit is the one asked with now, so
+/// a change in the panel counts at once.
 pub(crate) fn allowed(app: &App, key: String, window: SlidingWindow) -> bool {
     let now = u64::try_from(now_ms()).unwrap_or(0);
-    app.chat_limits
+    let mut limits = app
+        .chat_limits
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entry(key)
-        .or_insert(window)
-        .try_acquire(now)
+        .unwrap_or_else(PoisonError::into_inner);
+    let counted = limits.entry(key).or_insert_with(|| window.clone());
+    counted.follow(&window);
+    counted.try_acquire(now)
 }
 
 async fn count_use(app: &App, name: String) -> Result<u64, AppError> {

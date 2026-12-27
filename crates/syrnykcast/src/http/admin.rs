@@ -1882,13 +1882,24 @@ async fn update_person(
         ));
     }
     let person = id.clone();
+    let by_owner = actor.is_owner();
     let updated = app
         .db
         .run(move |db| {
             let transaction = db.transaction()?;
             let exists = transaction.query_row("SELECT 1 FROM people WHERE id = ?1", [&person], |_| Ok(())).optional()?.is_some();
             if !exists {
-                return Ok(false);
+                return Ok(Some(false));
+            }
+            // Only an owner may change an owner: otherwise whoever manages roles could take the
+            // role from the streamer.
+            let is_owner = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM person_roles WHERE person_id = ?1 AND role_id = ?2)",
+                (&person, BuiltinRole::Owner.id()),
+                |row| row.get(0),
+            )?;
+            if is_owner && !by_owner {
+                return Ok(None);
             }
             transaction.execute("UPDATE people SET filter_exempt = ?1 WHERE id = ?2", params![body.filter_exempt, person])?;
             transaction.execute("DELETE FROM person_roles WHERE person_id = ?1", [&person])?;
@@ -1899,11 +1910,13 @@ async fn update_person(
                 )?;
             }
             transaction.commit()?;
-            Ok(true)
+            Ok(Some(true))
         })
         .await?;
-    if !updated {
-        return Err(ApiError::NotFound);
+    match updated {
+        None => return Err(ApiError::Forbidden),
+        Some(false) => return Err(ApiError::NotFound),
+        Some(true) => {}
     }
     app.audit(&actor.display_name, "person_updated", &id, "")
         .await?;
@@ -1939,6 +1952,9 @@ struct RoleBody {
     #[serde(default)]
     color: String,
     permissions: Vec<Permission>,
+    /// A role that must not exist yet, so a name typed twice does not overwrite the first one.
+    #[serde(default)]
+    new: bool,
 }
 
 async fn save_role(
@@ -1967,16 +1983,31 @@ async fn save_role(
     let permissions = serde_json::to_string(&body.permissions)?;
     let builtin = BuiltinRole::ALL.iter().any(|role| role.id() == body.id);
     let row = (body.id.clone(), title, body.color, permissions, builtin);
-    app.db
+    let saved = app
+        .db
         .run(move |db| {
+            if body.new
+                && db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM roles WHERE id = ?1)",
+                    [&row.0],
+                    |found| found.get(0),
+                )?
+            {
+                return Ok(false);
+            }
             db.execute(
                 "INSERT INTO roles (id, title, color, permissions, builtin) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(id) DO UPDATE SET title = excluded.title, color = excluded.color, permissions = excluded.permissions",
                 params![row.0, row.1, row.2, row.3, row.4],
             )
-            .map(|_| ())
+            .map(|_| true)
         })
         .await?;
+    if !saved {
+        return Err(ApiError::BadRequest(
+            "Роль із таким ідентифікатором уже є. Виберіть інший.".into(),
+        ));
+    }
     app.audit(&owner.display_name, "role_saved", &body.id, "")
         .await?;
     Ok(Json(json!({ "ok": true })))

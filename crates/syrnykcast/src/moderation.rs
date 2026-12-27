@@ -690,19 +690,34 @@ pub async fn mirror_platform_unban(
     Ok(())
 }
 
+/// How far back a clear reaches when no longer broadcast runs. What was said before stays in the
+/// archive of its broadcast.
+const CLEAR_REACHES_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Marks messages of the current chat as deleted: those of the running broadcast and of the last
+/// day; with `shown` also the older ones the chat still shows when it is quiet.
 async fn mark_deleted(
     app: &App,
     platform: Platform,
     author: Option<String>,
     by: String,
+    shown: bool,
 ) -> Result<(), AppError> {
     let (name, now) = (platform.as_str(), now_ms());
+    let broadcast = crate::lifecycle::public_status(app)
+        .live_since_ms
+        .and_then(|at| i64::try_from(at).ok())
+        .unwrap_or(now);
+    let since = broadcast.min(now - CLEAR_REACHES_MS);
+    let history = i64::from(crate::chat::MAX_HISTORY);
     app.db
         .run(move |db| {
             db.execute(
                 "UPDATE messages SET deleted_at = ?1, deleted_by = ?2
-                 WHERE platform = ?3 AND deleted_at IS NULL AND (?4 IS NULL OR author_id = ?4)",
-                params![now, by, name, author],
+                 WHERE platform = ?3 AND deleted_at IS NULL AND (?4 IS NULL OR author_id = ?4)
+                   AND (sent_at >= ?5 OR (?6 AND id IN
+                     (SELECT id FROM messages ORDER BY sent_at DESC, id DESC LIMIT ?7)))",
+                params![now, by, name, author, since, shown, history],
             )
             .map(|_| ())
         })
@@ -710,9 +725,16 @@ async fn mark_deleted(
     Ok(())
 }
 
-/// Removes all messages written on one platform from this site.
+/// Removes the current chat's messages written on one platform from this site.
 pub async fn clear_platform(app: &App, platform: Platform, by: &str) -> Result<(), AppError> {
-    mark_deleted(app, platform, None, by.to_owned()).await?;
+    mark_deleted(
+        app,
+        platform,
+        None,
+        by.to_owned(),
+        platform == Platform::SyrnykCast,
+    )
+    .await?;
     app.publish(ServerEvent::PlatformCleared { platform });
     Ok(())
 }
@@ -728,6 +750,7 @@ pub async fn mirror_user_clear(
         platform,
         Some(platform_user_id.clone()),
         platform.as_str().to_owned(),
+        false,
     )
     .await?;
     app.publish(ServerEvent::UserCleared {

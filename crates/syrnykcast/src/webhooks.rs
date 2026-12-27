@@ -317,7 +317,15 @@ pub fn body_for(format: WebhookFormat, job: &Job, sender: &str) -> Value {
         WebhookFormat::Fluxer | WebhookFormat::Discord => {
             json!({ "content": text, "username": sender, "allowed_mentions": { "parse": [] } })
         }
-        WebhookFormat::Slack => json!({ "text": text, "username": sender }),
+        // Slack reads `<!channel>` and `<@…>` as mentions and `<url|words>` as a link that hides
+        // its address, unless these three characters are escaped.
+        WebhookFormat::Slack => {
+            let text = text
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            json!({ "text": text, "username": sender })
+        }
     }
 }
 

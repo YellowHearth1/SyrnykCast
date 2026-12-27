@@ -82,9 +82,14 @@ const ACCOUNT_TITLES = {
 };
 
 async function saveSettings(change) {
-  const settings = { ...data.settings };
-  change(settings);
-  if (await run(() => api('/api/v1/admin/settings', { method: 'PUT', body: settings }))) data = await api('/api/v1/admin/overview');
+  // The settings are one document: the change goes into what the server has now, not into what this
+  // page read when it opened, or a tab left open would undo what was saved elsewhere since.
+  const save = async () => {
+    const { settings } = await api('/api/v1/admin/overview');
+    change(settings);
+    return api('/api/v1/admin/settings', { method: 'PUT', body: settings });
+  };
+  if (await run(save)) data = await api('/api/v1/admin/overview');
 }
 
 /** Numbered steps written for someone who has never run a server (В-400). */
@@ -2426,7 +2431,7 @@ async function peoplePanel() {
   const roleId = input('', { placeholder: 'painter' });
   const roleTitle = input('', { placeholder: 'Художник' });
   return [card('Знайти людину', search), results, card('Нова роль', field('Ідентифікатор латиницею', roleId), field('Назва', roleTitle),
-    el('button', { type: 'button', text: 'Створити', onclick: async () => { if (await run(() => api('/api/v1/admin/roles', { method: 'POST', body: { id: roleId.value, title: roleTitle.value, permissions: [] } }))) refresh(); } }))];
+    el('button', { type: 'button', text: 'Створити', onclick: async () => { if (await run(() => api('/api/v1/admin/roles', { method: 'POST', body: { id: roleId.value, title: roleTitle.value, permissions: [], new: true } }))) refresh(); } }))];
 }
 
 async function webhooksPanel() {

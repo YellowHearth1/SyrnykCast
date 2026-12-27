@@ -354,6 +354,9 @@ pub async fn order(
     if settings.only_live && !crate::lifecycle::public_status(app).live {
         return Err(Refusal::NotLive);
     }
+    if let Some(reason) = crate::moderation::block_reason(app, &viewer.id).await? {
+        return Err(Refusal::Blocked(reason));
+    }
     let fragment = rules::fragment(start_s, end_s)?;
     let found = preview(app, link).await?;
     let subscriptions = crate::subscriptions::settings(app).await?;

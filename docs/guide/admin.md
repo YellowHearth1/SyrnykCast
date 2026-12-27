@@ -254,7 +254,9 @@ amount with «Зарахувати донат» (Credit the donation), giving «
 
 ## «Люди й ролі» (People and roles)
 
-Searching for people, roles, permission to bypass the word filter and making your own roles.
+Searching for people, roles, permission to bypass the word filter and making your own roles. Only an owner can change a
+person with the «Власник» (Owner) role. Rights of the built-in roles that you changed stay yours after the server
+restarts or updates.
 
 ## «Нагороди» (Rewards)
 

@@ -273,6 +273,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     crate::packs::spawn_cleanup(Arc::clone(app));
     crate::avatars::spawn_cleanup(Arc::clone(app));
     crate::subscriptions::spawn_later(Arc::clone(app));
+    crate::link_previews::spawn_cleanup(Arc::clone(app));
     crate::timers::spawn(Arc::clone(app));
     crate::channel_friends::spawn(Arc::clone(app));
     crate::media_requests::resume(app).await?;
@@ -313,11 +314,14 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
         let mut tick = tokio::time::interval(CLEANUP_INTERVAL);
         loop {
             tick.tick().await;
+            // Only counters with nothing left in their window go: a daily limit or a long slow
+            // mode must not start anew every few minutes.
+            let now = u64::try_from(syrnyk_bridge::now_ms()).unwrap_or(0);
             cleaner
                 .chat_limits
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clear();
+                .retain(|_, window| !window.is_idle(now));
         }
     });
     crate::linked::restart_bridge(app).await
