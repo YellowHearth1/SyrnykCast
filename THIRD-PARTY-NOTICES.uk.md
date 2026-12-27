@@ -9,6 +9,9 @@
 CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>). Зміни: копії для чату й значків сайту зменшено,
 логотип обрізано по видимому краю. Значок застосунку Android і значок сайту як застосунку (`web/assets/syrnyk-maskable-*.png`) мають поля, тарілку з таким самим контуром під логотипом і кремове тло (25.12.2026, `art/tools/app-icon.py`); сам малюнок не змінено. Примітки лежать поруч: `art/NOTICE`, `web/assets/badges/NOTICE`.
 
+Банер «Stand with Ukraine», `docs/img/stand-with-ukraine.webp` і `web/assets/blocked-support-ukraine.jpeg`, теж намалювала BuffyHunter21,
+ліцензія CC BY 4.0. Зміни: розмір зменшено, збережено у WebP і JPEG.
+
 ## str0m
 
 Відео й звук між OBS і глядачами передає бібліотека WebRTC [str0m](https://github.com/algesten/str0m)

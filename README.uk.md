@@ -1,5 +1,6 @@
 <p align="center">
-  <a href="https://standforukraine.com/"><img src="docs/img/support-ukraine.jpeg" alt="Підтримай Україну" width="520"></a>
+  <a href="https://standforukraine.com/"><img src="docs/img/stand-with-ukraine.webp" alt="Stand with Ukraine: підтримай Україну" width="520"></a><br>
+  <sub>Авторка малюнка — <a href="https://buffyhunter21.neocities.org/">BuffyHunter21</a>, ліцензія <a href="https://creativecommons.org/licenses/by/4.0/deed.uk">CC BY 4.0</a>, розмір зменшено</sub>
 </p>
 
 <p align="center">
@@ -47,7 +48,7 @@
 > **Цю програму цілком і повністю написав штучний інтелект.**
 > Увесь код і документацію на прохання власника репозиторію написав
 > [Claude](https://claude.com/product/claude-code) — велика мовна модель від
-> [Anthropic](https://www.anthropic.com). Використані моделі: **Claude Opus 5.5 (claude-opus-5-5)**.
+> [Anthropic](https://www.anthropic.com). Використані моделі: **Claude Opus 5.5 (claude-opus-5-5)**, **Claude Opus 5.6 (claude-opus-5-6)**.
 > Код ніхто незалежно не перевіряв і не досліджував на безпеку. Користуйтеся на власний ризик
 > і будьте готові до помилок.
 
@@ -184,6 +185,7 @@ target/release/syrnykcast setup
 
 Логотип-сирник і значки ролей у чаті намалювала **[BuffyHunter21](https://buffyhunter21.neocities.org/)**,
 ліцензія [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.uk); оригінали й примітка — у теці `art/`.
+Банер «Stand with Ukraine» теж намалювала вона, ліцензія та сама, розмір зменшено.
 Ліцензія Apache-2.0 коду на малюнки не поширюється.
 
 Джингли сповіщень зробив [Kenney](https://kenney.nl) (CC0), логотипи сервісів узято з
