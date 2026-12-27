@@ -144,6 +144,7 @@ pub async fn build(
         media_sessions: Mutex::new(HashMap::new()),
         directory: Mutex::new(crate::directory::DirectoryStatus::default()),
         chat_limits: Mutex::new(HashMap::new()),
+        uploaded_today: Mutex::new(HashMap::new()),
         chat_sockets: Mutex::new((0, HashMap::new())),
         ratings_cache: tokio::sync::Mutex::new(HashMap::new()),
         friend_shoutouts: Mutex::default(),
@@ -269,6 +270,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     crate::streaks::spawn(Arc::clone(app));
     crate::msg_relay::spawn(Arc::clone(app));
     crate::packs::spawn_cleanup(Arc::clone(app));
+    crate::avatars::spawn_cleanup(Arc::clone(app));
     crate::timers::spawn(Arc::clone(app));
     crate::channel_friends::spawn(Arc::clone(app));
     crate::media_requests::resume(app).await?;

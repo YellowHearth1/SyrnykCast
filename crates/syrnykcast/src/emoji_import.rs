@@ -134,11 +134,8 @@ fn store(
     let info = images::check_prepared(data, ImageKind::Emote)?;
     let hash = crate::crypto::sha256_hex(data);
     let bytes = i64::try_from(data.len()).unwrap_or(i64::MAX);
-    db.execute(
-        "INSERT OR IGNORE INTO avatars (hash, mime, data, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![hash, info.mime, data, now_ms],
-    )
-    .and_then(|_| {
+    crate::avatars::put(db, &hash, info.mime, data, now_ms)
+    .and_then(|()| {
         if !category.is_empty() {
             db.execute(
                 "INSERT OR IGNORE INTO emote_categories (name, position) VALUES (?1, (SELECT COALESCE(MAX(position), -1) + 1 FROM emote_categories))",

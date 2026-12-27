@@ -8,6 +8,7 @@ use crate::app::{App, AppError};
 use crate::crypto::random_id;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use syrnyk_bridge::now_ms;
 use syrnyk_core::chat::Sticker;
 use syrnyk_core::packs::{
@@ -120,6 +121,9 @@ pub enum PackError {
     /// Moderators banned this picture or pack (В-771).
     #[error("Модератори заборонили цю картинку чи пакунок на цьому сайті.")]
     Banned,
+    /// Uploaded and replaced more in a day than the packs may hold twice over.
+    #[error("Сьогодні ви вже завантажили забагато картинок. Спробуйте завтра.")]
+    Today,
     /// The database failed.
     #[error(transparent)]
     App(#[from] AppError),
@@ -582,6 +586,76 @@ pub struct NewItem {
     pub doubt: Option<String>,
 }
 
+/// Bytes of the picture that a new one under this name would replace.
+fn item_bytes(db: &Connection, pack_id: &str, name: &str) -> rusqlite::Result<Option<u64>> {
+    let bytes: Option<i64> = db
+        .query_row(
+            "SELECT bytes FROM pack_items WHERE pack_id = ?1 AND name = ?2",
+            [pack_id, name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(bytes.map(|bytes| u64::try_from(bytes).unwrap_or(0)))
+}
+
+/// Refuses an upload for which there is no room before the picture is compressed and stored;
+/// its size is not known yet, so [`add_item`] checks again.
+///
+/// # Errors
+/// Refuses past the limits.
+pub async fn check_room(
+    app: &App,
+    person_id: String,
+    pack_id: String,
+    name: String,
+    kind: PackKind,
+) -> Result<(), PackError> {
+    let limits = settings(app).await?.limits;
+    let (usage, replacing) = app
+        .db
+        .run(move |db| Ok((usage(db, &person_id)?, item_bytes(db, &pack_id, &name)?)))
+        .await?;
+    Ok(check_new_item(usage, limits, kind, 1, replacing)?)
+}
+
+/// A day, the time one person's uploads are counted for.
+const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+/// How many times over a person may upload in a day what their packs may hold: enough to change
+/// every picture, too little to fill the disk by uploading and deleting.
+const DAILY_TIMES: u64 = 2;
+
+/// Bytes each person uploaded into packs since their day began.
+pub type UploadedToday = std::sync::Mutex<HashMap<String, (std::time::Instant, u64)>>;
+
+/// Refuses a person who already uploaded their daily amount.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn check_today(app: &App, person_id: &str) -> Result<(), PackError> {
+    let most = settings(app).await?.limits.bytes() * DAILY_TIMES;
+    let uploaded = app
+        .uploaded_today
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match uploaded.get(person_id) {
+        Some((since, bytes)) if since.elapsed() < DAY && *bytes >= most => Err(PackError::Today),
+        _ => Ok(()),
+    }
+}
+
+/// Counts an upload that reached the picture store, also one refused or deleted afterwards.
+pub fn count_today(app: &App, person_id: &str, bytes: usize) {
+    let mut uploaded = app
+        .uploaded_today
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    uploaded.retain(|_, (since, _)| since.elapsed() < DAY);
+    let (_, total) = uploaded
+        .entry(person_id.to_owned())
+        .or_insert_with(|| (std::time::Instant::now(), 0));
+    *total = total.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+}
+
 /// Puts a picture into the person's pack, replacing one with the same name. Returns whether it is
 /// shown at once (`true`) or waits for the owner.
 ///
@@ -611,14 +685,7 @@ pub async fn add_item(
             if crate::sticker_bans::banned(&transaction, &item.hash, Some(&pack_id))? {
                 return Ok(Err(PackError::Banned));
             }
-            let replacing: Option<i64> = transaction
-                .query_row(
-                    "SELECT bytes FROM pack_items WHERE pack_id = ?1 AND name = ?2",
-                    [&pack_id, &item.name],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let replacing = replacing.map(|bytes| u64::try_from(bytes).unwrap_or(0));
+            let replacing = item_bytes(&transaction, &pack_id, &item.name)?;
             if let Err(limit) =
                 check_new_item(
                 usage(&transaction, &person_id)?,
@@ -630,8 +697,13 @@ pub async fn add_item(
             {
                 return Ok(Err(limit.into()));
             }
+            // Deleting the replaced picture lets the clean-up of the picture store know about it.
             transaction.execute(
-                "INSERT OR REPLACE INTO pack_items (pack_id, name, hash, animated, bytes, state, note, created_at)
+                "DELETE FROM pack_items WHERE pack_id = ?1 AND name = ?2",
+                [&pack_id, &item.name],
+            )?;
+            transaction.execute(
+                "INSERT INTO pack_items (pack_id, name, hash, animated, bytes, state, note, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     pack_id,

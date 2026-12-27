@@ -181,6 +181,10 @@ async fn upload(
     if !syrnyk_core::packs::valid_item_name(&name) {
         return Err(PackError::Name.into());
     }
+    packs::check_room(&app, viewer.id.clone(), id.clone(), name.clone(), kind).await?;
+    if !viewer.is_owner() {
+        packs::check_today(&app, &viewer.id).await?;
+    }
     let image_kind = match kind {
         PackKind::Stickers => ImageKind::Sticker,
         PackKind::Emoji => ImageKind::Emote,
@@ -198,11 +202,39 @@ async fn upload(
     };
     let raw_hash = crate::crypto::sha256_hex(&body);
     let (hash, info, size) = store_unchecked(&app, image_kind, &query.mode, body.to_vec()).await?;
+    packs::count_today(&app, &viewer.id, size);
+    let item = NewItem {
+        name: name.clone(),
+        hash: hash.clone(),
+        animated: info.animated,
+        bytes: u64::try_from(size).unwrap_or(u64::MAX),
+        doubt,
+    };
+    match put_into_pack(&app, &viewer, id, raw_hash, item).await {
+        Ok(shown) => Ok(Json(
+            json!({ "name": name, "hash": hash, "animated": info.animated, "bytes": size, "shown": shown }),
+        )),
+        Err(error) => {
+            // The picture is stored already, but no pack has it.
+            crate::avatars::release(&app, hash).await?;
+            Err(error)
+        }
+    }
+}
+
+/// Adds a stored picture to the person's pack; tells whether it is shown at once.
+async fn put_into_pack(
+    app: &App,
+    viewer: &crate::people::Viewer,
+    pack: String,
+    raw_hash: String,
+    item: NewItem,
+) -> ApiResult<bool> {
     // A byte-for-byte copy of somebody else's protected picture is refused (В-767), whether it
     // came as uploaded or as the site would store it.
     if crate::set_marks::foreign_protected(
-        &app,
-        vec![raw_hash, hash.clone()],
+        app,
+        vec![raw_hash, item.hash.clone()],
         viewer.id.clone(),
         viewer.is_owner(),
     )
@@ -212,17 +244,7 @@ async fn upload(
             crate::set_marks::COPY_REFUSED.to_owned(),
         ));
     }
-    let item = NewItem {
-        name: name.clone(),
-        hash: hash.clone(),
-        animated: info.animated,
-        bytes: u64::try_from(size).unwrap_or(u64::MAX),
-        doubt,
-    };
-    let shown = packs::add_item(&app, viewer.id, id, item).await?;
-    Ok(Json(
-        json!({ "name": name, "hash": hash, "animated": info.animated, "bytes": size, "shown": shown }),
-    ))
+    Ok(packs::add_item(app, viewer.id.clone(), pack, item).await?)
 }
 
 /// Sets the author's marks on one picture of their own pack (В-768, В-769).

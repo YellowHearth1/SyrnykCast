@@ -171,16 +171,7 @@ pub async fn store_font(app: &App, mut bytes: Vec<u8>) -> Result<String, AlertsE
 /// Keeps a checked file in the media table, named by its hash, and returns the hash.
 async fn store(app: &App, mime: &'static str, bytes: Vec<u8>) -> Result<String, AlertsError> {
     let hash = sha256_hex(&bytes);
-    let row = (hash.clone(), mime, bytes, syrnyk_bridge::now_ms());
-    app.db
-        .run(move |db| {
-            db.execute(
-                "INSERT OR IGNORE INTO avatars (hash, mime, data, created_at) VALUES (?1, ?2, ?3, ?4)",
-                row,
-            )
-            .map(|_| ())
-        })
-        .await?;
+    crate::avatars::store(app, hash.clone(), mime, bytes).await?;
     Ok(hash)
 }
 

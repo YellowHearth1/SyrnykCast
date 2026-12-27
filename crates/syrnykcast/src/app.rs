@@ -320,6 +320,8 @@ pub struct App {
     pub directory: Mutex<crate::directory::DirectoryStatus>,
     /// Last message time of each person, for slow mode and flood control.
     pub chat_limits: Mutex<HashMap<String, SlidingWindow>>,
+    /// What each person uploaded into their packs today (`packs::check_today`).
+    pub uploaded_today: crate::packs::UploadedToday,
     /// Open chat connections from each address, so that one address cannot keep thousands open.
     /// The first number is all of them together.
     pub chat_sockets: Mutex<crate::http::OpenSockets>,

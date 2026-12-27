@@ -344,23 +344,52 @@ fn gzipped(name: &str, data: &[u8]) -> Option<axum::body::Bytes> {
     packed
 }
 
-async fn avatar(State(app): State<Arc<App>>, Path(hash): Path<String>) -> ApiResult<Response> {
+/// Whether the request comes from somebody who may see a picture hidden from the rest: the staff
+/// who decide about it, or its author.
+async fn may_see_hidden(app: &App, headers: &HeaderMap, hash: String) -> ApiResult<bool> {
+    let Ok(viewer) = super::require_viewer(app, headers).await else {
+        return Ok(false);
+    };
+    Ok(viewer.is_owner()
+        || viewer.can(syrnyk_core::roles::Permission::DeleteMessages)
+        || crate::avatars::is_author(app, hash, viewer.id).await?)
+}
+
+async fn avatar(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(hash): Path<String>,
+) -> ApiResult<Response> {
     if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
-    let Some((mime, data)) = crate::avatars::load(&app, hash).await? else {
-        return Ok(StatusCode::NOT_FOUND.into_response());
+    // Not found now may be found later: a waiting picture is shown once the owner allows it.
+    let missing = || {
+        (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        )
+            .into_response()
     };
-    let content_type = HeaderValue::from_str(&mime).map_err(|_| super::ApiError::Internal)?;
+    let Some(stored) = crate::avatars::load(&app, hash.clone()).await? else {
+        return Ok(missing());
+    };
+    if stored.hidden && !may_see_hidden(&app, &headers, hash).await? {
+        return Ok(missing());
+    }
+    let caching = if stored.hidden {
+        "private, no-store"
+    } else {
+        "public, max-age=31536000, immutable"
+    };
+    let content_type =
+        HeaderValue::from_str(&stored.mime).map_err(|_| super::ApiError::Internal)?;
     Ok((
         [
             (header::CONTENT_TYPE, content_type),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=31536000, immutable"),
-            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static(caching)),
         ],
-        data,
+        stored.data,
     )
         .into_response())
 }

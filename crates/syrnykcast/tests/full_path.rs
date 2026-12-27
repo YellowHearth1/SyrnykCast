@@ -17024,3 +17024,156 @@ async fn kofi_payments_give_what_the_streamer_set_to_the_viewer_with_the_code() 
     );
     assert_eq!(balance().await, json!(160));
 }
+
+/// How many files the picture store holds.
+async fn stored_pictures(app: &syrnykcast::app::App) -> i64 {
+    app.db
+        .run(|db| db.query_row("SELECT COUNT(*) FROM avatars", [], |row| row.get(0)))
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_nothing_shows_leave_the_store_and_waiting_ones_stay_hidden() {
+    use syrnykcast::avatars::{UNUSED_FOR_MS, forget_unused};
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    let guest = Browser::new(&h.base);
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["free_site"] = json!(true);
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/settings", settings.clone())
+            .await
+            .0,
+        200
+    );
+    let before = stored_pictures(&h.app).await;
+    let pack = async |name: &str| {
+        let body = json!({"name": name, "kind": "stickers"});
+        let (status, made) = viewer.post("/api/v1/me/packs", body).await;
+        assert_eq!(status, 200, "{made}");
+        made["id"].as_str().unwrap().to_owned()
+    };
+    let (cats, dogs) = (pack("Котики").await, pack("Песики").await);
+    let upload = async |pack: &str, name: &str, side: u32| {
+        let answer = viewer
+            .client
+            .post(format!(
+                "{}/api/v1/me/packs/{pack}/items/{name}?mode=manual",
+                h.base
+            ))
+            .header("Origin", &h.base)
+            .header("Cookie", viewer.cookie_header())
+            .body(png_file(side, side))
+            .send()
+            .await
+            .unwrap();
+        let status = answer.status().as_u16();
+        let body: Value = answer.json().await.unwrap();
+        (status, body)
+    };
+    let remove = async |pack: &str, name: &str| {
+        let path = format!("/api/v1/me/packs/{pack}/items/{name}");
+        let answer = viewer.raw(reqwest::Method::DELETE, &path, None).await;
+        assert_eq!(answer.status(), 200);
+    };
+    let sees = async |who: &Browser, hash: &str| {
+        let path = format!("/avatars/{hash}");
+        who.raw(reqwest::Method::GET, &path, None)
+            .await
+            .status()
+            .as_u16()
+    };
+    let sweep = async |all: bool| {
+        forget_unused(&h.app, syrnyk_bridge::now_ms(), all)
+            .await
+            .unwrap()
+    };
+
+    // Uploaded and deleted, or replaced by another one: nothing of it stays.
+    for side in 1..=8 {
+        assert_eq!(upload(&cats, "pic", side).await.0, 200);
+        if side % 2 == 0 {
+            remove(&cats, "pic").await;
+        }
+    }
+    assert_eq!(stored_pictures(&h.app).await, before + 8);
+    assert_eq!(sweep(false).await, 8);
+    assert_eq!(stored_pictures(&h.app).await, before);
+
+    // The same picture in two packs stays while one of them has it.
+    let (_, kept) = upload(&cats, "kit", 20).await;
+    let kept = kept["hash"].as_str().unwrap().to_owned();
+    assert_eq!(upload(&dogs, "kit", 20).await.0, 200);
+    remove(&cats, "kit").await;
+    assert_eq!(sweep(false).await, 0);
+
+    // Without the nudity filter it waits for the owner: only the author and the staff see it.
+    assert_eq!(sees(&guest, &kept).await, 404);
+    assert_eq!(sees(&viewer, &kept).await, 200);
+    assert_eq!(sees(&owner, &kept).await, 200);
+    let decision = json!({"pack_id": dogs, "name": "kit", "show": true});
+    assert_eq!(
+        owner.post("/api/v1/admin/packs/decide", decision).await.0,
+        200
+    );
+    assert_eq!(sees(&guest, &kept).await, 200);
+
+    // A sticker the chat showed is still there after its pack is gone.
+    let sticker = json!({"name": "kit", "pack": dogs});
+    let (status, sent) = viewer.post("/api/v1/me/stickers", sticker).await;
+    assert_eq!(status, 200, "{sent}");
+    let path = format!("/api/v1/me/packs/{dogs}");
+    let gone = viewer.raw(reqwest::Method::DELETE, &path, None).await;
+    assert_eq!(gone.status(), 200);
+    assert_eq!(sweep(false).await, 0);
+    assert_eq!(sees(&guest, &kept).await, 200);
+
+    // Files uploaded for a form nobody saved go after a few days; what the settings, emoji and
+    // people use stays, however old it is.
+    let banner = "ab".repeat(32);
+    settings["channel_banner"] = json!(banner);
+    let loose = "cd".repeat(32);
+    let old = syrnyk_bridge::now_ms() - UNUSED_FOR_MS - 1;
+    let (used, unused) = (banner.clone(), loose.clone());
+    h.app
+        .db
+        .run(move |db| {
+            for hash in [&used, &unused] {
+                db.execute(
+                    "INSERT INTO avatars (hash, mime, data, created_at) VALUES (?1, 'image/png', x'00', ?2)",
+                    (hash, old),
+                )?;
+            }
+            db.execute("UPDATE avatars SET created_at = ?1", [old])
+        })
+        .await
+        .unwrap();
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    assert_eq!(sweep(true).await, 1);
+    assert_eq!(sees(&guest, &banner).await, 200);
+    assert_eq!(sees(&guest, &loose).await, 404);
+    assert_eq!(sees(&guest, &kept).await, 200);
+
+    // A full pack is refused before the picture is stored, and a day has its own limit.
+    let limits = json!({"enabled": true, "review": false, "limits": {"stickers": 1, "emoji": 1, "megabytes": 1, "library": 1, "saved": 1}});
+    let (status, saved) = owner.put("/api/v1/admin/packs", limits).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(upload(&cats, "one", 30).await.0, 200);
+    let held = stored_pictures(&h.app).await;
+    assert_eq!(upload(&cats, "two", 31).await.0, 400);
+    assert_eq!(stored_pictures(&h.app).await, held);
+    let id = viewer.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    syrnykcast::packs::count_today(&h.app, id.as_str().unwrap(), 2 * 1024 * 1024);
+    let (status, refused) = upload(&cats, "one", 32).await;
+    assert_eq!(status, 400);
+    assert!(
+        refused["error"].as_str().unwrap().contains("Сьогодні"),
+        "{refused}"
+    );
+    assert_eq!(stored_pictures(&h.app).await, held);
+}

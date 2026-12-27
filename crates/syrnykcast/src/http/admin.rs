@@ -321,6 +321,9 @@ pub(crate) async fn store_unchecked(
     mode: &str,
     body: Vec<u8>,
 ) -> ApiResult<(String, ImageInfo, usize)> {
+    if crate::disk::almost_full(&app.config.data_dir) {
+        return Err(ApiError::BadRequest(crate::disk::ALMOST_FULL.to_owned()));
+    }
     // The upload is rebuilt from its own parts first, so a refusal names the real problem
     // (SVG, not a picture, damaged) before any size check (В-713).
     let body = syrnyk_core::image_clean::clean(&body)
@@ -359,8 +362,7 @@ pub(crate) async fn store_unchecked(
     let info = inspect(&data).ok_or(ApiError::Internal)?;
     let size = data.len();
     let hash = sha256_hex(&data);
-    let row = (hash.clone(), info.mime, data, syrnyk_bridge::now_ms());
-    app.db.run(move |db| db.execute("INSERT OR IGNORE INTO avatars (hash, mime, data, created_at) VALUES (?1, ?2, ?3, ?4)", row).map(|_| ())).await?;
+    crate::avatars::store(app, hash.clone(), info.mime, data).await?;
     Ok((hash, info, size))
 }
 

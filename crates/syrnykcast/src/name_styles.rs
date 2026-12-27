@@ -80,7 +80,10 @@ pub async fn save(app: &App, person_id: String, style: NameStyle) -> Result<(), 
                 .db
                 .run(move |db| {
                     db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM avatars WHERE hash = ?1)",
+                        &format!(
+                            "SELECT EXISTS(SELECT 1 FROM avatars WHERE hash = ?1) AND NOT {}",
+                            crate::avatars::HIDDEN
+                        ),
                         [texture],
                         |row| row.get(0),
                     )

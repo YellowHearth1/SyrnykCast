@@ -18,6 +18,19 @@ pub fn total_bytes(path: &Path) -> Option<u64> {
     Some(stats.f_blocks.saturating_mul(stats.f_frsize))
 }
 
+/// Free space that uploads leave alone. On a full disk the database can write nothing, so the chat,
+/// sign-ins and donations would stop too.
+const KEPT_FREE_BYTES: u64 = 512 * 1024 * 1024;
+/// Why an upload is refused on such a disk; the text is for the person uploading.
+pub const ALMOST_FULL: &str = "На диску сервера майже немає місця, тож нові файли поки не приймаються. Скажіть про це власникові каналу.";
+
+/// Whether the disk that holds `path` has only the space left that uploads must not take. Unknown
+/// free space refuses nothing.
+#[must_use]
+pub fn almost_full(path: &Path) -> bool {
+    free_bytes(path).is_some_and(|free| free < KEPT_FREE_BYTES)
+}
+
 /// Bytes written by one speed test: big enough to pass the drive's own cache, small enough for a
 /// slow USB 2 stick (about 6 s at 5 MB/s).
 const SPEED_TEST_BYTES: usize = 32 * 1024 * 1024;
