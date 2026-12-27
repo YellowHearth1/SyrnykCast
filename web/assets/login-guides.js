@@ -115,6 +115,17 @@ export const GUIDES = [
     ],
   },
   {
+    id: 'patreon',
+    purpose: 'Вхід патронів вашої сторінки Patreon. Сайт отримує лише ім\'я, аватарку й номер акаунта, без пошти. Платіж патрона, який увійшов так, дає рівень сайту, якщо ви зіставили рівні в розділі Patreon.',
+    page: () => 'https://www.patreon.com/portal/registration/register-clients',
+    pageText: 'Відкрити портал Patreon',
+    steps: [
+      { text: 'Увійдіть на patreon.com акаунтом автора й відкрийте сторінку Clients & API Keys у порталі розробника.', page: true },
+      { text: 'Створіть клієнта: вкажіть назву й опис, а в Redirect URIs вставте адресу. Версію API виберіть 2, якщо портал питає:', values: [['Назва', 'name'], ['Redirect URIs', 'redirect']] },
+      { text: 'Скопіюйте Client ID і Client Secret у поля нижче. Інші ключі цієї сторінки, токени автора, сайту не потрібні.' },
+    ],
+  },
+  {
     id: 'youtube',
     purpose: 'Лише для бота й спільного чату. Для входу глядачів є окрема картка Google.',
     page: () => 'https://console.cloud.google.com/auth/clients',

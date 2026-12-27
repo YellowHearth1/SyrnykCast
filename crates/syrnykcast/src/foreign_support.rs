@@ -34,6 +34,9 @@ pub struct ForeignSupport {
     pub kofi_tiers: Vec<TierMatch>,
     /// Buy Me a Coffee membership levels («membership_level_name») and the site's tiers.
     pub bmc_tiers: Vec<TierMatch>,
+    /// Patreon tiers (their titles) and the site's tiers; Patreon gives them to patrons who sign
+    /// in to the site with Patreon, without a code (`patreon`).
+    pub patreon_tiers: Vec<TierMatch>,
 }
 
 /// One currency's rate.
@@ -66,7 +69,7 @@ pub enum SettingsError {
     #[error("Курс — від 0,01 до 10 000 гривень за одиницю валюти.")]
     Rate,
     /// An empty or overlong level name.
-    #[error("Назва рівня — від 1 до 100 знаків, як на Ko-fi чи Buy Me a Coffee.")]
+    #[error("Назва рівня — від 1 до 100 знаків, як на Ko-fi, Buy Me a Coffee чи Patreon.")]
     Name,
     /// No such tier on the site.
     #[error("На сайті немає такого рівня підписки.")]
@@ -83,13 +86,16 @@ pub enum Service {
     Kofi,
     /// Buy Me a Coffee.
     BuyMeACoffee,
+    /// Patreon.
+    Patreon,
 }
 
 impl Service {
-    const fn actor(self) -> &'static str {
+    pub(crate) const fn actor(self) -> &'static str {
         match self {
             Self::Kofi => "Ko-fi",
             Self::BuyMeACoffee => "Buy Me a Coffee",
+            Self::Patreon => "Patreon",
         }
     }
 }
@@ -141,10 +147,11 @@ pub async fn save_settings(
         "foreign_support_saved",
         "",
         &format!(
-            "{} {} {}",
+            "{} {} {} {}",
             choice.rates.len(),
             choice.kofi_tiers.len(),
-            choice.bmc_tiers.len()
+            choice.bmc_tiers.len(),
+            choice.patreon_tiers.len()
         ),
     )
     .await?;
@@ -155,6 +162,7 @@ fn normalize(choice: &mut ForeignSupport, tiers: usize) -> Result<(), SettingsEr
     if choice.rates.len() > MAX_ENTRIES
         || choice.kofi_tiers.len() > MAX_ENTRIES
         || choice.bmc_tiers.len() > MAX_ENTRIES
+        || choice.patreon_tiers.len() > MAX_ENTRIES
     {
         return Err(SettingsError::TooMany);
     }
@@ -167,7 +175,11 @@ fn normalize(choice: &mut ForeignSupport, tiers: usize) -> Result<(), SettingsEr
             return Err(SettingsError::Rate);
         }
     }
-    for list in [&mut choice.kofi_tiers, &mut choice.bmc_tiers] {
+    for list in [
+        &mut choice.kofi_tiers,
+        &mut choice.bmc_tiers,
+        &mut choice.patreon_tiers,
+    ] {
         for level in list.iter_mut() {
             level.name = level.name.trim().to_owned();
             let length = level.name.chars().count();
@@ -200,10 +212,11 @@ fn hryvnias(choice: &ForeignSupport, amount: &str, currency: &str) -> Option<u32
 }
 
 /// The site's tier a membership level gives, if the streamer matched it.
-fn tier_for(choice: &ForeignSupport, service: Service, level: &str) -> Option<usize> {
+pub(crate) fn tier_for(choice: &ForeignSupport, service: Service, level: &str) -> Option<usize> {
     let list = match service {
         Service::Kofi => &choice.kofi_tiers,
         Service::BuyMeACoffee => &choice.bmc_tiers,
+        Service::Patreon => &choice.patreon_tiers,
     };
     let level = level.trim().to_lowercase();
     list.iter()
@@ -278,6 +291,7 @@ mod tests {
                 tier: 1,
             }],
             bmc_tiers: Vec::new(),
+            patreon_tiers: Vec::new(),
         }
     }
 

@@ -626,6 +626,7 @@ async fn complete_identity(
     link_to: Option<String>,
 ) -> ApiResult<Response> {
     let email_hash = ban_evasion::email_hash(app, profile.email.as_deref()).await?;
+    let patreon_user = (profile.provider == "patreon").then(|| profile.subject.clone());
     let result = people::resolve_identity(
         app,
         profile.provider,
@@ -649,6 +650,10 @@ async fn complete_identity(
             return Ok(Redirect::to("/?login_error=banned").into_response());
         }
     };
+    // A Patreon charge that came before the patron first signed in gives its month now.
+    if let Some(user) = patreon_user {
+        crate::patreon::claim(app, user, person.clone()).await?;
+    }
     // The browser is remembered at every sign-in, also when an account is linked (В-703).
     let marker = read_cookie(headers, marker_cookie(app));
     let check = ban_evasion::check_browser(app, &person, marker.as_deref()).await?;

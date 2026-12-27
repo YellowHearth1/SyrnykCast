@@ -41,6 +41,8 @@ pub struct Endpoints {
     pub google_token: String,
     /// Google account details of the signed-in person.
     pub google_userinfo: String,
+    /// Patreon's site: its sign-in page and its API share the host.
+    pub patreon: String,
     /// YouTube Data API.
     pub youtube_api: String,
     /// YouTube gRPC.
@@ -112,6 +114,7 @@ impl Default for Endpoints {
             google_auth: "https://accounts.google.com/o/oauth2/v2/auth".into(),
             google_token: youtube::TOKEN_URL.into(),
             google_userinfo: "https://openidconnect.googleapis.com/v1/userinfo".into(),
+            patreon: "https://www.patreon.com".into(),
             youtube_api: youtube::DATA_API_URL.into(),
             youtube_grpc: youtube::GRPC_URL.into(),
             steam_openid: "https://steamcommunity.com/openid/login".into(),
@@ -177,6 +180,7 @@ pub const PROVIDERS: &[(&str, &str)] = &[
     ("fluxer", "Fluxer"),
     ("steam", "Steam"),
     ("google", "Google"),
+    ("patreon", "Patreon"),
     ("youtube", "YouTube (лише для бота)"),
 ];
 
@@ -185,6 +189,12 @@ pub const PROVIDERS: &[(&str, &str)] = &[
 const GOOGLE_SCOPE: &str = "openid profile email";
 /// Twitch sign-in asks only for the verified e-mail address, kept as a hash like Google's.
 const TWITCH_SIGN_IN_SCOPE: &str = "user:read:email";
+/// Patreon sign-in reads only who the person is: no e-mail address, no memberships. The tier comes
+/// from the streamer's webhook (`patreon`).
+const PATREON_SCOPE: &str = "identity";
+/// The fields of a Patreon user the profile needs; Patreon sends only fields asked for.
+const PATREON_IDENTITY: &str =
+    "/api/oauth2/v2/identity?fields%5Buser%5D=full_name,vanity,image_url";
 
 /// A sign-in failed.
 #[derive(Debug, Error)]
@@ -323,7 +333,10 @@ pub(crate) async fn token_url(
 
 /// The client for a service's token address. Addresses the owner typed go through the guard.
 pub(crate) fn token_client<'a>(app: &'a App, provider: &str) -> &'a reqwest::Client {
-    if matches!(provider, "github" | "twitch" | "youtube" | "google") {
+    if matches!(
+        provider,
+        "github" | "twitch" | "youtube" | "google" | "patreon"
+    ) {
         &app.http
     } else {
         client_for(app)
@@ -410,6 +423,11 @@ async fn routes(
             endpoints.google_auth.clone(),
             endpoints.google_token.clone(),
             youtube::SCOPE,
+        ),
+        "patreon" => plain(
+            format!("{}/oauth2/authorize", endpoints.patreon),
+            format!("{}/api/oauth2/token", endpoints.patreon),
+            PATREON_SCOPE,
         ),
         _ => return Err(LoginError::NotConfigured),
     })
@@ -692,6 +710,9 @@ pub fn profile_from_json(
     instance_host: &str,
     user: &Value,
 ) -> Option<ExternalProfile> {
+    if provider == "patreon" {
+        return patreon_profile(user);
+    }
     let (id, handle, name, avatar) = match provider {
         "github" => (
             &user["id"],
@@ -747,6 +768,37 @@ pub fn profile_from_json(
     })
 }
 
+/// Patreon's identity document: its user's number, page name, full name and picture. A patron
+/// without a page of their own has no page name, so the full name serves as the handle.
+fn patreon_profile(user: &Value) -> Option<ExternalProfile> {
+    let data = &user["data"];
+    let id = id_text(&data["id"]).filter(|id| !id.is_empty())?;
+    let attributes = &data["attributes"];
+    let full_name = attributes["full_name"].as_str().unwrap_or_default().trim();
+    let handle = attributes["vanity"]
+        .as_str()
+        .map(str::trim)
+        .filter(|vanity| !vanity.is_empty())
+        .unwrap_or(full_name);
+    let handle = if handle.is_empty() {
+        id.as_str()
+    } else {
+        handle
+    }
+    .to_owned();
+    Some(ExternalProfile {
+        provider: "patreon".to_owned(),
+        subject: id,
+        display_name: name_or(&attributes["full_name"], &handle),
+        handle,
+        avatar_url: attributes["image_url"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        email: None,
+    })
+}
+
 /// Fetches the signed-in user.
 pub async fn fetch_profile(
     app: &App,
@@ -769,6 +821,11 @@ pub async fn fetch_profile(
             &app.http,
         ),
         "google" => (endpoints.google_userinfo.clone(), String::new(), &app.http),
+        "patreon" => (
+            format!("{}{PATREON_IDENTITY}", endpoints.patreon),
+            String::new(),
+            &app.http,
+        ),
         "gitlab" => {
             let base = instance_url(app, &keys, "https://gitlab.com")?;
             (

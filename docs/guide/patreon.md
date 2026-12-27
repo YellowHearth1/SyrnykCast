@@ -13,7 +13,9 @@ home network.
 
 1. The creator's panel → **Patreon**. It shows an address like `https://stream.example.ua/api/v1/patreon/webhook`.
 2. Sign in to patreon.com as a creator and open the webhooks page in Patreon's developer portal.
-3. Add a webhook: paste the address from the SyrnykCast panel and switch on the `members:pledge:create` event.
+3. Add a webhook: paste the address from the SyrnykCast panel and switch on the `members:pledge:create` and
+   `members:update` events. The second comes each month with the charge: without it a tier of the site is given only for
+   the first charge.
 4. Copy the webhook's secret, paste it into the SyrnykCast panel, name your Patreon page's currency next to it (USD, EUR
    or another) and press **«Зберегти»** (Save).
 5. Send a test event from Patreon: a test support line should appear in the chat, and the panel shows the time of the
@@ -25,7 +27,23 @@ home network.
   site's word filter.
 - Changes and cancellations are taken, so Patreon does not send them again, but they are not shown in the chat.
 - A Patreon pledge carries no message, so a viewer cannot pass their subscription code (`SC-…`): such a pledge tops up no
-  wallet and gives no tier of the site. A tier can be given by hand in «Підписки» (Subscriptions).
+  wallet. It gives a tier of the site another way, below.
+
+## A tier of the site for a charge
+
+1. Switch on sign-in through Patreon on the **«Вхід»** (Sign-in) tab ([how to create the keys](platforms/patreon.md)).
+2. In the **Patreon** section, card **«Що дає платіж на сайті»** (What a payment gives on the site), match Patreon's
+   tiers to the site's: the tier's title as on Patreon (case does not matter), or its number. Once the first charge
+   came, the card shows the titles and numbers of the tiers Patreon sent: if Patreon sends no titles, match by number.
+3. The patron signs in to the site through Patreon with the same account they pay with.
+
+Each paid charge (`last_charge_status` «Paid») gives a month of the matched tier once, however often Patreon repeats
+the event. A patron with several tiers gets the highest tier of the site. A declined charge gives nothing. A patron who
+paid but has not signed in yet gets the month at their first sign-in, within 45 days. On a fully free site charges stay
+chat lines.
+
+What Patreon puts in the event is taken from its documentation (December 2026); the path has not been tried on the
+live Patreon yet.
 
 ## Safeguards
 

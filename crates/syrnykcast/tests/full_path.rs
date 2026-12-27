@@ -764,6 +764,22 @@ async fn github_user(headers: HeaderMap) -> impl IntoResponse {
     )
 }
 
+/// Patreon's identity document, as v2 sends it: only the fields asked for.
+async fn patreon_identity(
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    assert_eq!(query["fields[user]"], "full_name,vanity,image_url");
+    let (id, vanity, name) = match headers["authorization"].to_str().unwrap() {
+        "Bearer token-marta" => ("77", Value::Null, "Марта"),
+        _ => ("88", json!("taras"), "Тарас"),
+    };
+    Json(json!({
+        "data": {"id": id, "type": "user", "attributes": {"full_name": name, "vanity": vanity, "image_url": ""}},
+        "links": {"self": format!("https://www.patreon.com/api/oauth2/v2/user/{id}")}
+    }))
+}
+
 async fn twitch_user(headers: HeaderMap) -> Json<Value> {
     let auth = headers["authorization"].to_str().unwrap();
     let (id, login) = match auth {
@@ -997,6 +1013,8 @@ async fn harness_blocking(
     let router = Router::new()
         .route("/github/access_token", post(token))
         .route("/twitch/token", post(token))
+        .route("/patreon/api/oauth2/token", post(token))
+        .route("/patreon/api/oauth2/v2/identity", get(patreon_identity))
         .route("/twitch/device", post(twitch_device))
         .route("/donatello/me", get(donatello_me))
         .route("/youtube/oembed", get(youtube_oembed))
@@ -1096,6 +1114,7 @@ async fn harness_blocking(
         google_auth: format!("{mock_base}/google/auth"),
         google_token: format!("{mock_base}/twitch/token"),
         google_userinfo: format!("{mock_base}/google/userinfo"),
+        patreon: format!("{mock_base}/patreon"),
         game_catalog: Some(catalog.map_or_else(|| format!("{mock_base}/catalog/"), str::to_owned)),
         allow_local_instances: local_instances,
         twitch_shared_client_id: SHARED_CLIENT.to_owned(),
@@ -11819,6 +11838,155 @@ async fn patreon_pledges_show_in_chat_only_when_connected_and_signed() {
             .unwrap()
             .status(),
         404
+    );
+}
+
+/// A paid Patreon charge gives a month of the matched tier to the person who signed in with that
+/// Patreon account (owner's word of 27.12.2026), once per charge; a charge that came before the
+/// patron signed in waits for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn patreon_charges_give_a_tier_to_the_patron_who_signed_in_with_patreon() {
+    use hmac::Mac;
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "patreon").await;
+    let mut settings = owner.get("/api/v1/admin/subscriptions").await.1["settings"].clone();
+    settings["enabled"] = json!(true);
+    assert_eq!(
+        owner.put("/api/v1/admin/subscriptions", settings).await.0,
+        200
+    );
+    let secret = "patreon-webhook-secret";
+    let key = json!({"token": secret, "currency": "usd"});
+    assert_eq!(owner.put("/api/v1/admin/patreon", key).await.0, 200);
+    let tiers =
+        json!({"patreon_tiers": [{"name": " Сирник ", "tier": 1}, {"name": "556", "tier": 1}]});
+    let (status, saved) = owner.put("/api/v1/admin/foreign-support", tiers).await;
+    assert_eq!(status, 200, "{saved}");
+
+    let webhook = format!("{}/api/v1/patreon/webhook", h.base);
+    let service = reqwest::Client::new();
+    let send = |kind: &str, body: Value| {
+        let body = body.to_string();
+        let mut mac =
+            <hmac::Hmac<md5::Md5> as hmac::KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(body.as_bytes());
+        let signature = hex::encode(mac.finalize().into_bytes());
+        let request = service
+            .post(&webhook)
+            .header("Content-Type", "application/json")
+            .header("X-Patreon-Event", kind)
+            .header("X-Patreon-Signature", signature)
+            .body(body);
+        async move { request.send().await.unwrap().status() }
+    };
+    let charge = |user: &str, tier: &str, title: Option<&str>, date: &str, status: &str| {
+        let included: Vec<Value> = title
+            .map(|title| json!({"id": tier, "type": "tier", "attributes": {"title": title}}))
+            .into_iter()
+            .collect();
+        json!({
+            "data": {
+                "id": format!("member-{user}"), "type": "member",
+                "attributes": {
+                    "full_name": "Патрон", "currently_entitled_amount_cents": 500,
+                    "patron_status": "active_patron", "last_charge_status": status,
+                    "last_charge_date": date, "pledge_relationship_start": "2026-12-01T00:00:00.000+00:00"
+                },
+                "relationships": {
+                    "user": {"data": {"id": user, "type": "user"}},
+                    "currently_entitled_tiers": {"data": [{"id": tier, "type": "tier"}]}
+                }
+            },
+            "included": included
+        })
+    };
+    let december = "2026-12-27T08:00:00.000+00:00";
+
+    // Marta pays before she ever signs in: the month waits for her, and the panel learns the tier.
+    assert_eq!(
+        send(
+            "members:update",
+            charge("77", "555", Some("сирник"), december, "Paid")
+        )
+        .await,
+        200
+    );
+    let setup = owner.get("/api/v1/admin/patreon").await.1;
+    assert_eq!(
+        setup["seen_tiers"],
+        json!([{"id": "555", "title": "сирник"}]),
+        "{setup}"
+    );
+    let marta = Browser::new(&h.base);
+    assert_eq!(
+        marta.oauth("/auth/start/patreon", "patreon", "marta").await,
+        "/"
+    );
+    let mine = marta.get("/api/v1/me/subscription").await.1;
+    assert_eq!(mine["status"]["tier"], 1, "{mine}");
+    assert_eq!(mine["status"]["months"], 1, "{mine}");
+    let me = marta.get("/api/v1/me").await.1;
+    assert_eq!(me["viewer"]["display_name"], "Марта", "{me}");
+
+    // The same charge again, or signing in again, gives nothing more; the next month's charge does.
+    assert_eq!(
+        send(
+            "members:update",
+            charge("77", "555", Some("сирник"), december, "Paid")
+        )
+        .await,
+        200
+    );
+    marta.oauth("/auth/start/patreon", "patreon", "marta").await;
+    let months =
+        || async { marta.get("/api/v1/me/subscription").await.1["status"]["months"].clone() };
+    assert_eq!(months().await, 1);
+    let january = "2027-01-27T08:00:00.000+00:00";
+    assert_eq!(
+        send(
+            "members:update",
+            charge("77", "555", Some("Сирник"), january, "Declined")
+        )
+        .await,
+        200
+    );
+    assert_eq!(months().await, 1, "a declined charge gives nothing");
+    assert_eq!(
+        send(
+            "members:update",
+            charge("77", "555", Some("Сирник"), january, "Paid")
+        )
+        .await,
+        200
+    );
+    assert_eq!(months().await, 2);
+
+    // Taras signed in first; Patreon names his tier only by its number, which the streamer matched.
+    let taras = Browser::new(&h.base);
+    taras.oauth("/auth/start/patreon", "patreon", "taras").await;
+    assert_eq!(
+        send(
+            "members:pledge:create",
+            charge("88", "556", None, december, "Paid")
+        )
+        .await,
+        200
+    );
+    let his = taras.get("/api/v1/me/subscription").await.1;
+    assert_eq!(his["status"]["tier"], 1, "{his}");
+    // A tier the streamer did not match gives nothing.
+    assert_eq!(
+        send(
+            "members:update",
+            charge("88", "999", Some("Інший"), january, "Paid")
+        )
+        .await,
+        200
+    );
+    assert_eq!(
+        taras.get("/api/v1/me/subscription").await.1["status"]["months"],
+        1
     );
 }
 

@@ -44,7 +44,7 @@ English gloss.
 34. [Tomatoes thrown at the stream](tomatoes.md): for the channel's currency, on the spot of the picture a viewer aims at; everyone on the site sees it.
 35. [Chat read aloud](tts.md): chosen messages read by your computer's voice, heard only by you.
 36. [The server on an old computer](weak-computer.md): what the server takes between and during streams, and what helps when there is little to spare.
-37. [New patrons from Patreon](patreon.md): each new pledge in the chat the same second, only with the service's signature.
+37. [New patrons from Patreon](patreon.md): each new pledge in the chat the same second, only with the service's signature; a charge gives a tier of the site to a patron who signed in with Patreon.
 
 ## Sign-in and platforms
 
@@ -53,6 +53,7 @@ English gloss.
 | [Twitch](platforms/twitch.md) | viewer sign-in, bot, shared chat | yes |
 | [YouTube](platforms/youtube.md) | bot and shared chat | yes |
 | [Google](platforms/google.md) | sign-in of viewers from YouTube | yes |
+| [Patreon](platforms/patreon.md) | patrons' sign-in, a tier of the site for a charge | yes |
 | [GitHub](platforms/github.md) | viewer sign-in | yes |
 | [GitLab](platforms/gitlab.md) | viewer sign-in | yes |
 | [Codeberg](platforms/codeberg.md) | viewer sign-in | yes, can be created automatically |
