@@ -62,7 +62,7 @@ export function backupsPanel() {
       el('p', { class: 'note', text: `Копії лежать у теці ${state.folder}${state.free_bytes == null ? '' : `, вільно ${size(state.free_bytes)}`}. ${state.own_folder ? '' : 'Це той самий диск, що й дані сайту: якщо він зламається, зникнуть і копії. Час від часу завантажуйте копію собі або задайте теку на іншому диску рядком backup_dir у файлі налаштувань сервера (посібник «Резервні копії»).'}` }),
       el('p', { class: 'note', text: 'У копії є ключ, який відкриває всі збережені паролі сервісів. Тримайте завантажені копії там, куди не мають доступу інші.' }),
       restoreSteps,
-      state.copies.length ? el('ul', { class: 'stack' }, ...state.copies.map(copyRow)) : null);
+      state.copies.length ? el('ul', { class: 'plain-list stack' }, ...state.copies.map(copyRow)) : null);
   };
   api('/api/v1/admin/backups').then(show).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   return [card('Резервні копії', box)];

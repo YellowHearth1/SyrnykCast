@@ -58,7 +58,7 @@ function view(space, show) {
       ? el('p', { class: 'note', text: 'Скільки місця вільно, система не повідомила.' })
       : el('p', { class: space.level === 'ok' ? 'good' : 'err', role: 'status', text: `Вільно ${size(space.free)}${used == null ? '' : ` з ${size(space.total)}`}.` }),
     el('p', { class: 'note', text: 'Коли місця мало, панель попереджає на головній сторінці, а вебхук із подією «Нагадування безпеки» надсилає повідомлення. На останніх гігабайтах сервер сам лишає тільки найновішу резервну копію, далі перестає приймати нові файли, щоб чат і вхід працювали.' }),
-    el('ul', { class: 'stack' }, ...rows),
+    el('ul', { class: 'plain-list stack' }, ...rows),
     el('p', { class: 'note', text: `У базі картинки займають ${size(space.pictures)}. Те, що видалено, база використовує знову, але сам файл від цього не меншає.` }),
     space.database_unused >= WORTH_COMPACTING
       ? el('div', { class: 'stack-tight' }, el('p', { text: `У файлі бази ${size(space.database_unused)} зараз порожні. Їх можна повернути диску.` }), compact)

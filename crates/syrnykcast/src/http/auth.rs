@@ -60,7 +60,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
 /// Why a sign-in with a banned person's e-mail address is refused (В-703).
 const BANNED_TEXT: &str = "Вхід заборонено: ця пошта належить забаненому акаунту.";
 
-fn with_cookie(mut response: Response, value: HeaderValue) -> Response {
+pub(super) fn with_cookie(mut response: Response, value: HeaderValue) -> Response {
     response.headers_mut().append(header::SET_COOKIE, value);
     response
 }

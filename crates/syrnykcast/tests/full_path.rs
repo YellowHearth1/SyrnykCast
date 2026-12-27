@@ -17794,3 +17794,110 @@ async fn the_broadcast_can_go_to_other_services_and_their_keys_never_come_back()
     let gone: Value = gone.json().await.unwrap();
     assert_eq!(gone["others"], json!([]), "{gone}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_deletes_their_account_with_everything_in_it() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    let me = viewer.get("/api/v1/me").await.1["viewer"].clone();
+    let id = me["id"].as_str().unwrap().to_owned();
+    let mut socket = viewer.socket().await;
+    say(&mut socket, "мій рядок", None).await;
+    expect(&mut socket, |frame| {
+        frame["t"] == "message" && frame["message"]["text"] == "мій рядок"
+    })
+    .await;
+    let code = viewer.get("/api/v1/me/subscription").await.1["code"].clone();
+    assert!(code.is_string());
+    let quoted = id.clone();
+    h.app
+        .db
+        .run(move |db| {
+            db.execute(
+                "INSERT INTO messages (id, platform, author_id, author_name, text, sent_at, reply_to,
+                   reply_author, reply_excerpt)
+                 SELECT 'answer', 'syrnykcast', 'other', 'Тарас', 'так', sent_at, id, 'olena', 'мій рядок'
+                 FROM messages WHERE person_id = ?1",
+                [&quoted],
+            )?;
+            db.execute(
+                "INSERT INTO kept_clips (person_id, title, duration_ms, bytes, created_at) VALUES (?1, 'к', 1, 1, 1)",
+                [&quoted],
+            )
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(close(&owner, json!("x")).await.0, 400);
+    assert_eq!(close(&viewer, json!("не те")).await.0, 400);
+    // While a timeout runs, signing in again would give a clean account.
+    let timeout = json!({"target": {"type": "person", "id": id}, "kind": "timeout", "seconds": 600, "reason": "x"});
+    let (status, answer) = owner.post("/api/v1/mod/sanctions", timeout).await;
+    assert_eq!(status, 200, "{answer}");
+    let (status, refused) = close(&viewer, me["display_name"].clone()).await;
+    assert_eq!(status, 400, "{refused}");
+    h.app
+        .db
+        .run(|db| db.execute("UPDATE sanctions SET lifted_at = 1", []))
+        .await
+        .unwrap();
+    let (status, answer) = close(&viewer, me["display_name"].clone()).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(viewer.get("/api/v1/me").await.1["viewer"], Value::Null);
+
+    // Nothing in the database names the person any more, in any table.
+    let left: Vec<String> = h
+        .app
+        .db
+        .run(move |db| {
+            let columns: Vec<(String, String)> = db
+                .prepare(
+                    "SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p
+                     WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let mut left = Vec::new();
+            for (table, column) in columns {
+                let sql = format!(
+                    "SELECT COUNT(*) FROM {table} WHERE instr(CAST({column} AS TEXT), ?1)
+                       OR instr(CAST({column} AS TEXT), 'мій рядок')"
+                );
+                if db.query_row(&sql, [&id], |row| row.get::<_, i64>(0))? > 0 {
+                    left.push(format!("{table}.{column}"));
+                }
+            }
+            Ok(left)
+        })
+        .await
+        .unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    let answer = "SELECT COUNT(*) FROM messages WHERE id = 'answer' AND reply_author IS NULL";
+    assert_eq!(count(&h, answer).await, 1, "the other person's words stay");
+
+    // The owner removes another one, but never the owner's own.
+    let second = Browser::new(&h.base);
+    second.oauth("/auth/start/github", "github", "taras").await;
+    let second_id = second.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let account = |id: &Value| format!("/api/v1/admin/people/{}/account", id.as_str().unwrap());
+    let removed = owner
+        .json(reqwest::Method::DELETE, &account(&second_id), None)
+        .await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    let owner_id = owner.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let refused = owner
+        .json(reqwest::Method::DELETE, &account(&owner_id), None)
+        .await;
+    assert_eq!(refused.0, 400, "{}", refused.1);
+}
+
+/// Asks to delete the browser's own account, with the name typed to confirm.
+async fn close(browser: &Browser, name: Value) -> (u16, Value) {
+    let body = Some(json!({"name": name}));
+    browser
+        .json(reqwest::Method::DELETE, "/api/v1/me/account", body)
+        .await
+}

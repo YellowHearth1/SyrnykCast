@@ -148,6 +148,28 @@ async function chatLinkSection(fail) {
     el('h3', { text: t('chatLinkTitle') }), el('p', { class: 'note', text: t('chatLinkHint') }), ...rows, el('div', { class: 'row' }, ask), shown);
 }
 
+/** «Видалити обліковий запис»: folded, with what disappears and the person's name typed to confirm. */
+function deletionPart(viewer) {
+  const typed = el('input', { autocomplete: 'off', spellcheck: false });
+  const error = el('p', { class: 'err', role: 'alert', hidden: true });
+  const button = el('button', { type: 'button', class: 'danger', text: t('deleteAccountButton'), disabled: true, onclick: async () => {
+    if (!confirm(t('deleteAccountConfirm'))) return;
+    button.disabled = true;
+    try {
+      await api('/api/v1/me/account', { method: 'DELETE', body: { name: typed.value } });
+      location.assign('/');
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+      button.disabled = false;
+    }
+  } });
+  typed.addEventListener('input', () => { button.disabled = typed.value.trim() !== viewer.display_name.trim(); });
+  return el('details', {}, el('summary', { text: t('deleteAccount') }), el('div', { class: 'stack-tight' },
+    el('p', { class: 'note', text: t('deleteAccountNote') }),
+    el('label', { class: 'field' }, t('deleteAccountName').replace('{name}', viewer.display_name), typed), error, button));
+}
+
 export async function accountForm(viewer) {
   const name = el('input', { value: viewer.display_name, maxLength: 32 });
   const error = el('p', { class: 'err', hidden: true });
@@ -184,6 +206,7 @@ export async function accountForm(viewer) {
     el('div', { class: 'row' }, el('button', { type: 'button', text: t('addAccount'), onclick: openLogin }), viewer.avatar ? el('button', { type: 'button', text: t('noAvatar'), onclick: act(() => api('/api/v1/me/avatar', { method: 'POST', body: null })) }) : null),
     // Everything the site keeps about the person, as one file they can read or take elsewhere.
     el('p', { class: 'note' }, el('a', { href: '/api/v1/me/data', download: 'syrnykcast-my-data.json', text: t('myDataDownload') }), ` ${t('myDataNote')}`),
+    viewer.roles.includes('owner') ? null : deletionPart(viewer),
     el('button', { type: 'button', text: t('signOut'), onclick: act(() => api('/api/v1/logout', { method: 'POST' })) }),
     el('button', { type: 'button', text: t('close'), onclick: () => dialog.close() })));
   if (!dialog.open) dialog.showModal();

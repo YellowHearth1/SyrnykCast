@@ -2423,7 +2423,11 @@ async function peoplePanel() {
       const boxes = roles.map((role) => { const node = check(role.title, person.roles.includes(role.id)); node.roleId = role.id; return node; });
       const exempt = check('Може обходити фільтр слів', person.filter_exempt);
       return card(person.display_name, el('p', { class: 'note', text: person.identities.join(', ') || 'без зовнішніх акаунтів' }), el('div', { class: 'row' }, ...boxes), exempt,
-        el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api(`/api/v1/admin/people/${person.id}`, { method: 'PUT', body: { roles: boxes.filter((node) => node.box.checked).map((node) => node.roleId), filter_exempt: exempt.box.checked } })) }));
+        el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api(`/api/v1/admin/people/${person.id}`, { method: 'PUT', body: { roles: boxes.filter((node) => node.box.checked).map((node) => node.roleId), filter_exempt: exempt.box.checked } })) }),
+        person.roles.includes('owner') ? null : el('button', { class: 'danger', type: 'button', text: 'Видалити обліковий запис', 'aria-label': `Видалити обліковий запис: ${person.display_name}`, onclick: async () => {
+          if (!confirm(`Видалити обліковий запис «${person.display_name}» назавжди? Зникнуть повідомлення, кліпи, бали, гаманець і підписка. Якщо людину заблоковано, вона зможе ввійти знову як нова.`)) return;
+          if (await run(() => api(`/api/v1/admin/people/${person.id}/account`, { method: 'DELETE' }), 'Обліковий запис видалено.')) load();
+        } }));
     }));
   };
   search.addEventListener('input', () => { clearTimeout(search.timer); search.timer = setTimeout(load, 250); });

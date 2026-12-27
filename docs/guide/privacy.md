@@ -26,6 +26,12 @@ plain words on the `/privacy` page.
   with everything the site keeps about the person: profile, linked accounts, messages, wallet, subscriptions, orders,
   stickers, clips, sanctions. It has no passwords, sign-in sessions, notification addresses or ban-evasion marks. An
   automatic test makes sure every table about a person is either in the file or deliberately left out.
+- **A person can delete their account** themselves: "My account" → "Delete account", confirmed with their name. The
+  profile, linked accounts, messages (and what others quoted from them), clips, sticker packs, points, the wallet, the
+  subscription, complaints and sanctions on the site disappear. Film orders without the name and entries of the
+  moderators' log stay. Pictures are removed within a few days, and in the [backups](backup.md) the person stays until
+  newer ones replace them. While a ban or a timeout is in force only the owner can delete the account: the owner panel →
+  «Люди й ролі» (People and roles).
 - **The chat** is kept for as many days as you choose in «Налаштування» → «Скільки зберігати чат» (Settings → How long
   to keep the chat), one day on a new site. The server removes older messages every hour; the statistics keep only how
   many messages each person wrote that day. A site that already had a chat before this setting removes nothing until

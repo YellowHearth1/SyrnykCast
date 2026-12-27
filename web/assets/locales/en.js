@@ -444,6 +444,11 @@ export default {
   chatLinked: '{platform}, linked accounts: {count}',
   privacyLink: 'What this site knows about you, and why it keeps no IP address',
   hideFromRatings: 'Do not show me in the ratings',
+  deleteAccount: 'Delete account',
+  deleteAccountNote: 'Your profile, linked accounts, messages, clips, stickers, points, the money in your wallet and a paid subscription disappear for good. They cannot be brought back. You can download your data as a file first. The site’s backups keep the account until they are deleted.',
+  deleteAccountName: 'To confirm, type your name: {name}',
+  deleteAccountButton: 'Delete for good',
+  deleteAccountConfirm: 'Delete the account for good?',
   myDataDownload: 'Download my data',
   myDataNote: 'A JSON file with everything the site keeps about you: profile, messages, wallet, subscriptions, stickers and clips. It has no passwords or sign-in sessions.',
 

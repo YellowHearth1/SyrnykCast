@@ -305,6 +305,30 @@ pub async fn disconnect(app: &App, actor: &str) -> Result<(), AppError> {
         .await
 }
 
+/// Takes the subscribers' role from a person whose account is being deleted; nothing would remind of
+/// it afterwards. A failure is only logged: the account must go in any case.
+pub async fn release(app: &App, person_id: &str) {
+    let person = person_id.to_owned();
+    let given: Result<Option<String>, _> = app
+        .db
+        .run(move |db| {
+            rusqlite::OptionalExtension::optional(db.query_row(
+                "SELECT user_id FROM fluxer_roles WHERE person_id = ?1",
+                [person],
+                |row| row.get(0),
+            ))
+        })
+        .await;
+    let (Ok(Some(user)), Ok(Some(stored))) =
+        (given, app.load_secret::<StoredKey>(SECRET_KEY.into()).await)
+    else {
+        return;
+    };
+    if let Err(error) = role(app, &stored, &user, reqwest::Method::DELETE).await {
+        tracing::warn!(%error, "the Fluxer role of a deleted account was not taken away");
+    }
+}
+
 /// Starts keeping the roles at server start when a bot is saved; the first turn catches up with
 /// subscriptions that ended or began while the site was off.
 ///
