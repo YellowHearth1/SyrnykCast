@@ -5,7 +5,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Containerfile
-    image: syrnykcast:local
+    # Built here, or a published version when start.sh --ready wrote its name to .env.
+    image: ${SYRNYKCAST_IMAGE:-syrnykcast:local}
     # The same name as in the other container files, so `docker exec syrnykcast …` works everywhere.
     container_name: syrnykcast
     restart: unless-stopped

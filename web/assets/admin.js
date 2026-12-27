@@ -23,6 +23,7 @@ import { guardRegion } from './region-gate.js';
 import { qrSvg } from './qr-draw.js';
 import { rtmpIngestCard } from './admin-rtmp.js';
 import { panelsFor } from './admin-rights.js';
+import { versionCard } from './admin-version.js';
 import { latestCard } from './admin-latest.js';
 
 /**
@@ -865,7 +866,7 @@ function sitePanel() {
   const catalogUrl = input(s.game_catalog_url, { type: 'url', inputMode: 'url', placeholder: 'https://' });
   const catalogName = input(s.game_catalog_name, { maxLength: 60 });
   return [channelCard(), watchersCard(s), reconnectCard(s), freeSiteCard(), siteLanguageCard(), spellingCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
-    directoryCard(), pushCard(),
+    directoryCard(), pushCard(), versionCard(),
     card('Каталог ігор', field('Адреса каталогу', catalogUrl, 'Сторінки ігор і попередження беруться з цього сайту. На ваш сервер каталог не завантажується. Порожнє поле вимикає його.'), field('Назва джерела', catalogName),
       el('button', { type: 'button', text: 'Зберегти каталог', onclick: () => saveSettings((next) => Object.assign(next, { game_catalog_url: catalogUrl.value, game_catalog_name: catalogName.value })) })),
     card('Чат', field('Ім\'я бота', bot), field('Повільний режим, секунд', slow, '0 вимикає режим'), field('Найдовше повідомлення, знаків', longest, 'Від 200 до 2000, рекомендовано й типово 1000. Довшого повідомлення сайт не прийме, а глядач бачить під полем вводу, скільки знаків лишилося. Кожне повідомлення видно в чаті повністю. Важкі символи сайт прибирає за будь-якої межі: понад два діакритичні знаки на літеру й керівні символи напрямку тексту.'), longWarning, sync, censor, mod, relay.to_twitch, relay.to_youtube, relay.to_syrnykcast, relay.notices,

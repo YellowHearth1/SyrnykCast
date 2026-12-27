@@ -21,6 +21,7 @@ const USAGE: &str = "Використання:
   syrnykcast export [--config ФАЙЛ | --env] [--recordings] --out АРХІВ   зробити архів для перенесення сайту на інший комп'ютер (--recordings — разом із записами етерів)
   syrnykcast check-archive АРХІВ   перевірити архів байт у байт, нічого не змінюючи
   syrnykcast import [--config ФАЙЛ | --env] АРХІВ   перенести дані з архіву (сервер має бути зупинено)
+  syrnykcast version   показати версію програми
   syrnykcast ai-report [--lang uk|en] [--hide-domain ДОМЕН]...   прибрати секрети й адреси з опису проблеми (стандартний вхід) для ШІ; нічого не надсилає
 У контейнері --env діє й без вказівки, якщо не названо файл.";
 
@@ -433,6 +434,10 @@ fn run(args: &[String]) -> Result<(), String> {
         )),
         Some("serve") => serve(args),
         Some("setup-link") => setup_link(args),
+        Some("version" | "--version") => {
+            println!("SyrnykCast {}", syrnykcast::releases::CURRENT);
+            Ok(())
+        }
         Some("health") => health(),
         Some("check") => {
             let config = Config::load(&config_path(args)).map_err(|error| error.to_string())?;

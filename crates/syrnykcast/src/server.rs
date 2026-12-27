@@ -277,6 +277,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     crate::link_previews::spawn_cleanup(Arc::clone(app));
     crate::backups::spawn(Arc::clone(app));
     crate::space::spawn(Arc::clone(app));
+    crate::releases::spawn(Arc::clone(app));
     crate::timers::spawn(Arc::clone(app));
     crate::channel_friends::spawn(Arc::clone(app));
     crate::media_requests::resume(app).await?;

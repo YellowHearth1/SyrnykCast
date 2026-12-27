@@ -1,0 +1,18 @@
+# Changes
+
+[Українською](CHANGELOG.uk.md)
+
+What changed in each version, for people who run a site. A version's section becomes the text of its release page.
+
+## Unreleased
+
+No version has been published yet; run SyrnykCast from the `main` branch. The first version will hold everything the
+[README](README.md) describes. Added most recently:
+
+- **A short break in OBS** no longer splits the stream: the site waits and goes on with the same broadcast.
+- **Backups** every day and before an update that changes the database, with a way back from the panel.
+- **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
+- **Kick and other services** that take RTMP or RTMPS get the stream at their address.
+- **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.
+- **Your own account:** a viewer deletes it without asking anybody.
+- **A new version:** the panel says when one is out.

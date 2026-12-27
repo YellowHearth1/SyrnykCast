@@ -5,12 +5,14 @@
 use super::{ApiError, ApiResult, moving, require_owner};
 use crate::app::App;
 use crate::backups::{self, BackupError, BackupSettings};
+use crate::releases::{LookError, Status};
 use crate::space::{CompactError, Space};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -20,6 +22,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/admin/backups/{name}", get(download).delete(remove))
         .route("/api/v1/admin/backups/{name}/restore", post(restore))
         .route("/api/v1/admin/space", get(space).post(compact))
+        .route(
+            "/api/v1/admin/version",
+            get(version).put(save_version).post(look_for_version),
+        )
 }
 
 impl From<BackupError> for ApiError {
@@ -38,6 +44,41 @@ impl From<CompactError> for ApiError {
             CompactError::Internal(error) => error.into(),
             other => Self::BadRequest(other.to_string()),
         }
+    }
+}
+
+/// The version that runs and the newer one, when there is one.
+async fn version(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Status>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(crate::releases::status(&app).await?))
+}
+
+#[derive(Deserialize)]
+struct VersionBody {
+    enabled: bool,
+}
+
+async fn save_version(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<VersionBody>,
+) -> ApiResult<Json<Status>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(
+        crate::releases::set_enabled(&app, body.enabled).await?,
+    ))
+}
+
+/// Asks for the newest version now.
+async fn look_for_version(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Status>> {
+    require_owner(&app, &headers).await?;
+    match crate::releases::look(&app).await {
+        Ok(status) => Ok(Json(status)),
+        Err(LookError::Internal(error)) => Err(error.into()),
+        Err(error) => Err(ApiError::BadRequest(error.to_string())),
     }
 }
 

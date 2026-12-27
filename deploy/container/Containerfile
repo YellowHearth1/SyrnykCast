@@ -9,7 +9,9 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock clippy.toml ./
 COPY crates crates
 COPY web web
-RUN cargo build --release --locked -p syrnykcast
+COPY scripts/crate-licences.sh scripts/crate-licences.sh
+RUN cargo build --release --locked -p syrnykcast \
+ && scripts/crate-licences.sh /src/third-party-crates.txt
 # Marks what a build leaves behind, so start.sh can remove older builds of SyrnykCast and nothing else.
 LABEL org.syrnykcast.build="stage"
 
@@ -25,6 +27,9 @@ COPY --from=build /src/target/release/syrnykcast /usr/local/bin/syrnykcast
 # The nudity filter's model ships as a separate file under its own licence, AGPL-3.0
 # (third_party/nudenet/README.md); the server installs it into the data folder at start.
 COPY third_party/nudenet/320n.onnx third_party/nudenet/LICENSE third_party/nudenet/README.md /usr/share/syrnykcast/nudenet/
+# The licences of SyrnykCast and of everything built into it go with the program.
+COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /usr/share/doc/syrnykcast/
+COPY --from=build /src/third-party-crates.txt /usr/share/doc/syrnykcast/
 ENV SYRNYKCAST_IN_CONTAINER=1
 # Two malloc arenas: memory freed after a broadcast is reused instead of kept per thread.
 ENV MALLOC_ARENA_MAX=2
@@ -34,4 +39,6 @@ EXPOSE 8080/tcp 8081/tcp 8189/udp 8189/tcp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["syrnykcast", "health"]
 ENTRYPOINT ["syrnykcast"]
 CMD ["serve", "--env"]
-LABEL org.syrnykcast.build="image"
+LABEL org.syrnykcast.build="image" \
+  org.opencontainers.image.title="SyrnykCast" \
+  org.opencontainers.image.source="https://github.com/YellowHearth1/SyrnykCast"

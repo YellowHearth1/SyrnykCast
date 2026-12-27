@@ -8,6 +8,8 @@
 #   deploy/container/start.sh --domain DOMAIN      no question
 #   deploy/container/start.sh --no-open            print the address, do not open the browser
 #   deploy/container/start.sh --no-memory-check    build even when memory looks too small
+#   deploy/container/start.sh --ready VERSION      download a published version instead of building
+#   deploy/container/start.sh --from-source        build here again
 #
 # Settings live in .env next to this file; the script keeps everything else written there. When
 # it stops on an error, it prints a description for an AI assistant, cleaned of secrets (В-758).
@@ -27,6 +29,8 @@ readonly PORT_TRIES=20
 # A first start installs the nudity model and creates the database; on a slow disk that takes a while.
 readonly START_WAIT_SECONDS=180
 readonly CONTAINER=syrnykcast
+# Where published versions lie (docs/RELEASING.md).
+readonly READY_IMAGES=ghcr.io/yellowhearth1/syrnykcast
 RUN_STARTED=$(date +%s)
 readonly RUN_STARTED
 
@@ -65,7 +69,7 @@ fail() {
 site_image() {
   local image
   # The whole list is read and the first line kept: grep -m would stop reading early (SC2337).
-  image=$(docker compose config --images 2>/dev/null | grep '^syrnykcast' || true)
+  image=$(docker compose config --images 2>/dev/null | grep -E '^(syrnykcast|.*/syrnykcast):' || true)
   printf '%s' "${image%%$'\n'*}"
 }
 
@@ -73,9 +77,11 @@ site_image() {
 command_line() { printf '\n    %s\n\n' "$1"; }
 
 # The script has already changed into its own folder, so its path as typed may no longer lead to it.
-usage() { sed -n '2,13p' "$(basename "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,15p' "$(basename "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; }
 
 domain=""
+# «keep» leaves the choice of the last run, which .env remembers.
+ready_image=keep
 open_browser=1
 memory_check=1
 while (($#)); do
@@ -87,8 +93,16 @@ while (($#)); do
       ;;
     --no-open) open_browser=0; shift ;;
     --no-memory-check) memory_check=0; shift ;;
+    --ready)
+      [[ ${2:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+        || fail "Після --ready потрібен номер версії, наприклад: --ready 0.1.0" \
+          "Які версії вийшли, видно тут: https://github.com/YellowHearth1/SyrnykCast/releases"
+      ready_image=$READY_IMAGES:$2
+      shift 2
+      ;;
+    --from-source) ready_image=""; shift ;;
     -h | --help) usage; exit 0 ;;
-    *) fail "Невідомий параметр: $1" "Можна: --domain ДОМЕН, --no-open, --no-memory-check, --help." ;;
+    *) fail "Невідомий параметр: $1" "Можна: --domain ДОМЕН, --no-open, --no-memory-check, --ready ВЕРСІЯ, --from-source, --help." ;;
   esac
 done
 
@@ -349,7 +363,23 @@ keep_previous_image() {
   good "Попередню версію збережено як ${image%%:*}:before-update: до неї можна повернутися."
 }
 
+# A published version needs no compiler: no swap file, no half an hour, little room on the disk.
+start_ready() {
+  title "Завантаження й запуск"
+  say "Беру готову версію $ready_image."
+  docker compose pull "$CONTAINER" \
+    || fail "Не вдалося завантажити $ready_image." "Перевірте інтернет і номер версії: https://github.com/YellowHearth1/SyrnykCast/releases" \
+      "Або зберіть сервер на цьому комп'ютері:" "\$ deploy/container/start.sh --from-source"
+  docker compose up -d --no-build \
+    || fail "Docker не зміг запустити SyrnykCast." "Що саме сталося, написано вище. Виправте це й запустіть команду ще раз."
+}
+
 start_stack() {
+  if [[ $ready_image == keep ]]; then ready_image=$(env_value SYRNYKCAST_IMAGE); else set_env SYRNYKCAST_IMAGE "$ready_image"; fi
+  if [[ -n $ready_image ]]; then
+    start_ready
+    return
+  fi
   title "Збирання й запуск"
   check_memory
   check_space

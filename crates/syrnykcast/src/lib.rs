@@ -87,6 +87,7 @@ pub mod push_crypto;
 pub mod qr;
 pub mod quotes;
 pub mod recordings;
+pub mod releases;
 pub mod restreaming;
 pub mod rewards;
 pub mod rtmp_ingest;

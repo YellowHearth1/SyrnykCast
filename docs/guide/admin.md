@@ -214,6 +214,9 @@ waiting.
   the site longer than the set time (a day by default) can write, and stickers and links are off for everyone. The
   switches do not stop moderators or the owner. Twitch and YouTube have their own chat modes: the «Режими чату» (Chat
   modes) button in the Studio changes them.
+- **«Версія»** (Version): which version of SyrnykCast runs on the server. Once a day the server asks GitHub whether a
+  newer one is out and tells you on the panel's home page and by a webhook with the «Нагадування безпеки» (Security
+  reminder) event. It updates nothing by itself: see [updating](update.md). The same card switches the look off.
 
 ## «Заборонені слова» (Banned words)
 

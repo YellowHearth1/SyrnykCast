@@ -6,6 +6,8 @@ Before an update that changes the database the server makes a [backup](backup.md
 on another disk. A new version may add tables to the database, and an old one will know
 nothing about them.
 
+The panel's home page says when a new version is out. [CHANGELOG.md](../../CHANGELOG.md) tells what changed.
+
 ## Docker
 
 If the server was started with the `deploy/container/start.sh` script, get the new version (for example, `git pull`)

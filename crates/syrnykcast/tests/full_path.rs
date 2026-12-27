@@ -46,6 +46,8 @@ struct Mock {
     fluxer_members: Vec<String>,
     /// Fluxer users who have the subscribers' role.
     fluxer_with_role: Vec<String>,
+    /// The newest version GitHub knows of, if any.
+    latest_release: Option<&'static str>,
     /// Bodies of the invites the bot made.
     fluxer_invites: Vec<Value>,
     /// The ПриватБанк account's statement, oldest first.
@@ -154,6 +156,15 @@ async fn mono_statement(
         .collect();
     items.reverse();
     Json(Value::Array(items)).into_response()
+}
+
+/// The newest published version, or GitHub's 404 while there is none.
+async fn latest_release(State(mock): State<Shared>) -> axum::response::Response {
+    let latest = mock.lock().unwrap().latest_release;
+    latest.map_or_else(
+        || StatusCode::NOT_FOUND.into_response(),
+        |tag| Json(json!({"tag_name": tag, "body": "…"})).into_response(),
+    )
 }
 
 /// The bot token the imitated Fluxer accepts, and its community, channel and roles.
@@ -1090,6 +1101,10 @@ async fn harness_blocking(
         .route("/twitch/token", post(token))
         .route("/patreon/api/oauth2/token", post(token))
         .route("/piper-voices/voices.json", get(piper_list))
+        .route(
+            "/github-api/repos/YellowHearth1/SyrnykCast/releases/latest",
+            get(latest_release),
+        )
         .route("/piper-voices/{*path}", get(piper_file))
         .route("/patreon/api/oauth2/v2/identity", get(patreon_identity))
         .route("/twitch/device", post(twitch_device))
@@ -6450,6 +6465,37 @@ async fn viewers_can_sign_in_with_google_and_no_address_is_shown() {
     assert_eq!(me["viewer"]["display_name"], "Олена з YouTube");
     let accounts = visitor.get("/api/v1/me/accounts").await.1;
     assert!(!accounts.to_string().contains("example.ua"), "{accounts}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_learns_of_a_new_version_and_may_switch_the_look_off() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let path = "/api/v1/admin/version";
+    let start = owner.get(path).await.1;
+    assert_eq!(start["current"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        (&start["enabled"], &start["newer"]),
+        (&json!(true), &Value::Null)
+    );
+    // Nothing is published yet: that is an answer, not a failure.
+    let (status, none) = owner.post(path, json!({})).await;
+    assert_eq!((status, &none["newer"]), (200, &Value::Null));
+    assert!(none["checked_at"].is_i64());
+    h.mock.lock().unwrap().latest_release = Some("v99.1.0");
+    let found = owner.post(path, json!({})).await.1;
+    assert_eq!(found["newer"], "99.1.0");
+    assert_eq!(
+        found["page"],
+        "https://github.com/YellowHearth1/SyrnykCast/releases/tag/v99.1.0"
+    );
+    let off = owner.put(path, json!({"enabled": false})).await.1;
+    assert_eq!(
+        (&off["enabled"], &off["newer"]),
+        (&json!(false), &Value::Null)
+    );
+    let stranger = Browser::new(&h.base);
+    assert_eq!(stranger.get(path).await.0, 401);
 }
 
 #[tokio::test(flavor = "multi_thread")]

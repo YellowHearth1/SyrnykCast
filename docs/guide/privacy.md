@@ -36,6 +36,9 @@ plain words on the `/privacy` page.
   to keep the chat), one day on a new site. The server removes older messages every hour; the statistics keep only how
   many messages each person wrote that day. A site that already had a chat before this setting removes nothing until
   you choose a period.
+- **New versions.** Once a day the server asks GitHub which version of SyrnykCast is the newest. GitHub sees the server's
+  address and the program's name and version, and nothing about the site or its people. The «Версія» (Version) card in
+  «Сайт» (Site) switches this off.
 - **Logs.** The program does not write addresses. Libraries that could show them are limited even if someone turns on
   a detailed log.
 - **Protection from bots.** Limits are counted by an irreversible fingerprint of the address. The key is random, lives

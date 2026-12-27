@@ -3,6 +3,7 @@
 import { api, el, formatTime, icon } from './common.js';
 import { card } from './admin-ui.js';
 import { spaceWarning } from './admin-space.js';
+import { versionNote } from './admin-version.js';
 import { noticeText, NOTICE_ICONS } from './chat.js';
 
 const PLATFORM_NAMES = { syrnykcast: 'Цей сайт', twitch: 'Twitch', youtube: 'YouTube' };
@@ -80,6 +81,6 @@ export async function homePanel() {
       : null,
     el('a', { href: '#alerts', text: 'Налаштувати сповіщення на екрані' }));
 
-  const space = await api('/api/v1/admin/space').catch(() => null);
-  return [spaceWarning(space), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
+  const [space, version] = await Promise.all(['space', 'version'].map((name) => api(`/api/v1/admin/${name}`).catch(() => null)));
+  return [spaceWarning(space), versionNote(version), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
 }

@@ -1,0 +1,63 @@
+# Publishes a version when its tag is pushed: builds the ready image for ordinary computers and
+# for ARM, and prepares the release page as a draft. How to make one: docs/RELEASING.md.
+name: Release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/yellowhearth1/syrnykcast
+jobs:
+  image:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The tag, the program and the list of changes name the same version
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" >/dev/null
+      - name: Build
+        run: docker build -f deploy/container/Containerfile -t "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH" .
+      - name: The image starts
+        run: docker run --rm "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH" --version
+      - name: Publish the image
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH"
+  release:
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: One name for both kinds of computers
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version=${GITHUB_REF_NAME#v}
+          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
+      # A draft: sites learn of the new version only after the maintainer presses «Publish».
+      - name: Draft of the release page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "${GITHUB_REF_NAME#v}" >notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "SyrnykCast ${GITHUB_REF_NAME#v}" --notes-file notes.md
