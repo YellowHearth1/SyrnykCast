@@ -1068,7 +1068,7 @@ function channelPanel() {
   draw();
   const name = input(data.settings.site_name, { maxLength: 60 });
   const tagline = input(data.settings.tagline, { maxLength: 160 });
-  const names = card('Назва каналу', field('Назва', name, 'Її видно у верхньому рядку сайту й на вкладці браузера.'), field('Короткий опис', tagline),
+  const names = card('Назва каналу', field('Назва', name, 'Її видно у верхньому рядку сайту й на вкладці браузера.'), field('Короткий опис', tagline), spellButton(tagline),
     el('button', { class: 'primary', type: 'button', text: 'Зберегти назву', onclick: () => saveSettings((next) => Object.assign(next, { site_name: name.value, tagline: tagline.value })) }));
   return [names, channelGoalsCard(), imageCard('Аватарка каналу', 'avatar', 'Буде обрізана до квадрата 256×256.', data.settings.channel_avatar), imageCard('Банер і фон каналу', 'banner', 'Показується, коли етеру немає, і над описом. Розмір 1600×400.', data.settings.channel_banner),
     el('h2', { text: 'Панелі під трансляцією' }), box,
