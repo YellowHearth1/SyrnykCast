@@ -236,6 +236,23 @@ pub async fn start(
     Ok(id)
 }
 
+/// Removes the working folders of clips from before a restart: their numbers start from one again,
+/// and nobody can download them any more. Kept clips lie beside them and stay.
+pub(super) fn remove_leftovers(data_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(FOLDER)) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let numbered = name
+            .to_str()
+            .is_some_and(|name| name.parse::<u64>().is_ok());
+        if numbered && let Err(error) = std::fs::remove_dir_all(entry.path()) {
+            tracing::warn!(%error, folder = %entry.path().display(), "an old clip could not be removed");
+        }
+    }
+}
+
 /// Where the pictures of a clip are read from.
 enum Cut {
     /// A recording's folder: its complete parts and live window.

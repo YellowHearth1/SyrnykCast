@@ -16,6 +16,7 @@
 //! network filesystem»). A separate encoder computer (requirement В-509) keeps its data folder on
 //! its own disk; a network share serves for backups.
 
+use crate::system_files::{self, SystemFile};
 use std::path::{Component, Path, PathBuf};
 
 /// Decodes the octal escapes that `fstab` and `mountinfo` use for spaces and tabs (`\040`).
@@ -182,9 +183,9 @@ pub fn unmounted_disk(data_dir: &Path, fstab: &[PathBuf], mounted: &[PathBuf]) -
 /// # Errors
 /// Explains in plain words which disk is missing and how to mount it.
 pub fn check_data_disk(data_dir: &Path) -> Result<(), String> {
-    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let fstab = system_files::read(SystemFile::Fstab).unwrap_or_default();
     // Without mountinfo nothing can be judged, so nothing is refused.
-    let Ok(mountinfo) = std::fs::read_to_string("/proc/self/mountinfo") else {
+    let Some(mountinfo) = system_files::read(SystemFile::MountInfo) else {
         return Ok(());
     };
     let absolute = if data_dir.is_absolute() {
@@ -230,8 +231,8 @@ pub fn check_data_disk(data_dir: &Path) -> Result<(), String> {
 /// folder, a network share is fine here: kept clips are plain files (В-143).
 #[must_use]
 pub fn missing_disk(folder: &Path) -> Option<PathBuf> {
-    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
-    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    let fstab = system_files::read(SystemFile::Fstab).unwrap_or_default();
+    let mountinfo = system_files::read(SystemFile::MountInfo)?;
     unmounted_disk(
         folder,
         &fstab_mount_points(&fstab),

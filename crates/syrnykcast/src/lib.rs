@@ -105,6 +105,7 @@ pub mod storage;
 pub mod streaks;
 pub mod subscriptions;
 pub mod support_banner;
+pub mod system_files;
 pub mod timers;
 pub mod tomatoes;
 pub mod transcoding;

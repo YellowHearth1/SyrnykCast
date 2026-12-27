@@ -35,7 +35,8 @@ Recordings are off by default.
    - **«Зберігати днів»** (Keep for days): 30. The site deletes recordings older than that. 0 means keep while there is
      space.
    - **«Усі записи разом, не більше ГБ»** (All recordings together, at most GB): 100. When recordings take more, the
-     oldest are deleted.
+     oldest are deleted, in the middle of a long stream too, so that recording does not stop. The newest recording is
+     never deleted for its size, even when it alone is over the limit.
    - **«Лишати вільними на диску, ГБ»** (Keep free on the disk, GB): 50. Recording stops before free space drops below
      this, and the stream goes on.
 5. Press **«Зберегти»** (Save). Recording starts with the next stream.
@@ -174,7 +175,19 @@ Chat clips can live on another disk (В-143). In the server's settings file (`co
 `clips_dir = "/srv/stream-disk/syrnykcast-clips"` with your own folder and restart the server. New clips go there, older
 ones stay in the data folder and show as before. The free-space limit is then checked on both disks. If the disk with the
 clips is not mounted, clips are not kept in the chat (the viewer sees an explanation), and downloading a clip still works.
-The folder is set only in the file on the server's computer, not from the panel.
+The folder is set only in the file on the server's computer, not from the panel. Mount the disk before the server starts:
+the server's isolation lets it into the folder it finds at the start, so after mounting a disk later restart the server.
+
+If the server is installed as a systemd service, let the service write there too: `sudo systemctl edit syrnykcast`, add
+these lines with your own folder and restart the service.
+
+```ini
+[Unit]
+RequiresMountsFor=/srv/stream-disk
+
+[Service]
+ReadWritePaths=/srv/stream-disk/syrnykcast-clips
+```
 
 What to do if a viewer writes that clips are unavailable:
 

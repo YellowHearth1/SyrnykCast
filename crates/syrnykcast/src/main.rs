@@ -54,7 +54,13 @@ fn isolate(config: &Config) -> Result<SandboxState, String> {
             tracing::warn!(%error, "the nudity filter's model that ships with SyrnykCast was not installed")
         }
     }
-    sandbox::restrict(&config.data_dir)
+    if let Some(clips) = &config.clips_dir
+        && syrnykcast::storage::missing_disk(clips).is_none()
+        && let Err(error) = std::fs::create_dir_all(clips)
+    {
+        tracing::warn!(%error, folder = %clips.display(), "the folder for clips could not be made");
+    }
+    sandbox::restrict(&config.data_dir, config.clips_dir.as_deref())
         .map_err(|error| format!("не вдалося ввімкнути ізоляцію: {error}"))
 }
 

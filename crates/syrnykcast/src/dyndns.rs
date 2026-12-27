@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::config::{Config, DyndnsProvider};
 use crate::crypto::SecretBox;
 use crate::netguard::{GuardedClient, is_public_ip, read_capped};
+use crate::system_files::{self, SystemFile};
 use crate::tunnel::{TokenError, write_private};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -194,8 +195,7 @@ pub fn judge_local_facts(own: Option<Ipv4Addr>, router: Option<Ipv4Addr>) -> Out
 /// address services. Behind a router without NAT-PMP the services cannot tell CGNAT apart; the
 /// setup wizard's network check covers that case.
 pub async fn outside_address(guarded: &GuardedClient) -> OutsideAddress {
-    let router = match std::fs::read_to_string("/proc/net/route")
-        .ok()
+    let router = match system_files::read(SystemFile::Routes)
         .and_then(|routes| crate::wizard::parse_gateway(&routes))
     {
         Some(gateway) => crate::wizard::router_external_address(gateway).await,

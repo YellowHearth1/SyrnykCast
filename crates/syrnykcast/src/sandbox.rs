@@ -62,13 +62,19 @@ fn existing(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     paths.into_iter().filter(|path| path.exists()).collect()
 }
 
-/// Restricts this process and its future children to the listed locations.
+/// Restricts this process and its future children to the listed locations: the system's programs and
+/// libraries to read, the data folder and `clips_dir`, the folder on another disk the owner chose
+/// for clips, to write.
 ///
 /// Must be called before other threads start: Landlock applies per thread.
 ///
 /// # Errors
 /// Fails when the rules cannot be built or applied.
-pub fn restrict(data_dir: &Path) -> Result<SandboxState, landlock::RulesetError> {
+pub fn restrict(
+    data_dir: &Path,
+    clips_dir: Option<&Path>,
+) -> Result<SandboxState, landlock::RulesetError> {
+    crate::system_files::open();
     let mut read_only: Vec<PathBuf> = READ_ONLY.iter().map(PathBuf::from).collect();
     // A certificate bundle the operator chose for TLS, which may live outside /etc/ssl.
     read_only.extend(certificate_paths(|name| std::env::var_os(name)));
@@ -76,11 +82,12 @@ pub fn restrict(data_dir: &Path) -> Result<SandboxState, landlock::RulesetError>
         // Debug builds read the web files from the source tree.
         read_only.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web"));
     }
-    let read_write = vec![
+    let mut read_write = vec![
         data_dir.to_owned(),
         PathBuf::from("/dev/null"),
         PathBuf::from("/dev/urandom"),
     ];
+    read_write.extend(clips_dir.map(Path::to_owned));
     apply(read_only, read_write)
 }
 
@@ -148,7 +155,33 @@ fn apply_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system_files::{self, SystemFile};
     use std::ffi::OsString;
+
+    #[test]
+    fn the_isolated_server_reaches_the_clips_disk_and_the_mounts_but_nothing_beside() {
+        // Landlock limits only the thread that asks for it here.
+        std::thread::spawn(|| {
+            let base = std::env::temp_dir().join(format!("syrnyk-isolated-{}", std::process::id()));
+            let (data, clips) = (base.join("data"), base.join("other-disk/clips"));
+            std::fs::create_dir_all(&data).unwrap();
+            std::fs::create_dir_all(&clips).unwrap();
+            if restrict(&data, Some(&clips)).unwrap() == SandboxState::Unavailable {
+                return;
+            }
+            std::fs::write(data.join("a"), b"x").unwrap();
+            std::fs::write(clips.join("1.mp4"), b"x").unwrap();
+            assert!(std::fs::write(base.join("other-disk/else"), b"x").is_err());
+            assert!(std::fs::read("/proc/self/mountinfo").is_err());
+            for _ in 0..2 {
+                let mounts = system_files::read(SystemFile::MountInfo).unwrap();
+                assert!(mounts.contains(" / "), "{mounts}");
+            }
+            std::fs::remove_dir_all(&base).ok();
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn the_operators_certificates_stay_readable() {

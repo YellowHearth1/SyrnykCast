@@ -299,7 +299,7 @@ pub async fn gallery(app: &App, before: Option<i64>) -> Result<Vec<GalleryClip>,
     let now = now_ms();
     Ok(app
         .db
-        .run(move |db| {
+        .read(move |db| {
             let mut statement = db.prepare(
                 "SELECT k.id, k.title, p.display_name, k.duration_ms, k.created_at, k.has_frame
                  FROM kept_clips k JOIN people p ON p.id = k.person_id

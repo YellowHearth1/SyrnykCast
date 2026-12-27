@@ -14,7 +14,9 @@ use crate::app::{App, AppError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use syrnyk_media::clip_buffer::{BUFFER_SECONDS, BufferView, ClipBuffer, DEFAULT_SECONDS};
 use syrnyk_media::live_window::{LiveWindow, read_window};
 use syrnyk_media::record::{
@@ -482,12 +484,13 @@ pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
     }
     let dir = folder(app);
     let (finished_tx, mut finished) = tokio::sync::mpsc::unbounded_channel();
+    let writing = Arc::new(AtomicU64::new(0));
     let (recorder, link) = Recorder::start(
         &app.config.media.ffmpeg,
         &dir,
         chosen.part_seconds,
         chosen.quality.clone(),
-        disk_guard(&dir, &chosen),
+        disk_guard(&dir, &chosen, Arc::clone(&writing)),
         finished_tx,
     )?;
     app.media.set_recorder(Some(link));
@@ -497,9 +500,30 @@ pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
         .unwrap_or_else(PoisonError::into_inner) = Some(recorder);
     let app = Arc::clone(app);
     tokio::spawn(async move {
-        while let Some(done) = finished.recv().await {
-            if let Err(error) = add_finished(&app, &done).await {
-                tracing::warn!(%error, folder = %done.folder.display(), "a recording was not listed");
+        let budget = u64::from(chosen.max_gb) * GB;
+        let mut tick = tokio::time::interval(MAKE_ROOM_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                done = finished.recv() => {
+                    let Some(done) = done else { return };
+                    writing.store(0, Ordering::Relaxed);
+                    if let Err(error) = add_finished(&app, &done).await {
+                        tracing::warn!(%error, folder = %done.folder.display(), "a recording was not listed");
+                    }
+                }
+                _ = tick.tick() => {
+                    let written = writing.load(Ordering::Relaxed);
+                    if written == 0 {
+                        continue;
+                    }
+                    // A long broadcast makes its room as it grows, instead of stopping when the
+                    // recordings together reach their space.
+                    let ahead = written.saturating_add(MAKE_ROOM_AHEAD.min(budget / 10));
+                    if let Err(error) = cleanup_for(&app, ahead).await {
+                        tracing::warn!(%error, "old recordings could not make room for the new one");
+                    }
+                }
             }
         }
     });
@@ -511,24 +535,34 @@ pub const FREE_SPACE_LOW: &str = "free_space";
 /// The recordings reached the space the owner gave them.
 pub const SPACE_USED_UP: &str = "space_used";
 
-/// The check the recorder asks before it starts and every ten seconds. The space of the other
-/// recordings is measured once per recorder; the current file is added as it grows.
-fn disk_guard(dir: &Path, chosen: &RecordingSettings) -> DiskGuard {
+/// How often a running recording makes room for itself by removing the oldest ones.
+const MAKE_ROOM_EVERY: Duration = Duration::from_secs(15);
+/// The room made ahead of a running recording, or a tenth of the chosen space when that is less.
+const MAKE_ROOM_AHEAD: u64 = 512 * 1024 * 1024;
+/// How long the measured space of the other recordings holds.
+const MEASURED_FOR: Duration = Duration::from_secs(60);
+
+/// The check the recorder asks before it starts and every ten seconds; it also notes in `writing`
+/// how much the running recording takes. The space of the other recordings is measured every
+/// minute, and again before the recording is stopped for it.
+fn disk_guard(dir: &Path, chosen: &RecordingSettings, writing: Arc<AtomicU64>) -> DiskGuard {
     let dir = dir.to_owned();
     let floor = u64::from(chosen.min_free_gb) * GB;
     let budget = u64::from(chosen.max_gb) * GB;
-    let before = Mutex::new(None::<u64>);
+    let measured = Mutex::new(None::<(Instant, u64)>);
     Arc::new(move |current| {
-        let others = *before
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert_with(|| recordings_bytes(&dir));
-        room_left(
-            crate::disk::free_bytes(&dir),
-            floor,
-            others + current,
-            budget,
-        )
+        writing.store(current, Ordering::Relaxed);
+        let mut measured = measured.lock().unwrap_or_else(PoisonError::into_inner);
+        let free = crate::disk::free_bytes(&dir);
+        if let Some((at, others)) = *measured
+            && at.elapsed() < MEASURED_FOR
+            && let Ok(()) = room_left(free, floor, others + current, budget)
+        {
+            return Ok(());
+        }
+        let others = recordings_bytes(&dir);
+        *measured = Some((Instant::now(), others));
+        room_left(free, floor, others + current, budget)
     })
 }
 
@@ -717,17 +751,29 @@ async fn remove_folder(path: &Path) {
 }
 
 /// Which recordings to remove: those older than the chosen days, then the oldest until all fit
-/// in the space. `recordings` are newest first; marked ones are never chosen.
+/// in the space together with `writing` bytes of the recording that runs. `recordings` are newest
+/// first; marked ones are never chosen, and the newest one is never removed for space: a single
+/// long broadcast would otherwise be deleted the moment it ends.
 #[must_use]
-pub fn plan_removal(recordings: &[Recording], now_ms: i64, chosen: &RecordingSettings) -> Vec<i64> {
+pub fn plan_removal(
+    recordings: &[Recording],
+    writing: u64,
+    now_ms: i64,
+    chosen: &RecordingSettings,
+) -> Vec<i64> {
     let oldest_allowed =
         (chosen.keep_days > 0).then(|| now_ms.saturating_sub(i64::from(chosen.keep_days) * DAY_MS));
     let budget = i64::try_from(u64::from(chosen.max_gb) * GB).unwrap_or(i64::MAX);
-    let mut used: i64 = recordings.iter().map(|r| r.bytes.max(0)).sum();
+    let writing = i64::try_from(writing).unwrap_or(i64::MAX);
+    let mut used = recordings
+        .iter()
+        .fold(writing, |sum, r| sum.saturating_add(r.bytes.max(0)));
+    // While one is being written, that one is the newest.
+    let newest = recordings.first().filter(|_| writing == 0).map(|r| r.id);
     let mut removed = Vec::new();
     for recording in recordings.iter().rev().filter(|r| !r.keep) {
         let too_old = oldest_allowed.is_some_and(|limit| recording.started_at < limit);
-        if too_old || used > budget {
+        if too_old || (used > budget && newest != Some(recording.id)) {
             removed.push(recording.id);
             used -= recording.bytes.max(0);
         }
@@ -740,18 +786,24 @@ pub fn plan_removal(recordings: &[Recording], now_ms: i64, chosen: &RecordingSet
 /// # Errors
 /// Fails when the database fails.
 pub async fn cleanup(app: &App) -> Result<(), AppError> {
+    cleanup_for(app, 0).await
+}
+
+/// [`cleanup`] that also leaves room for `writing` bytes of the recording that runs.
+async fn cleanup_for(app: &App, writing: u64) -> Result<(), AppError> {
     let chosen = settings(app).await?;
     let recordings = list(app).await?;
     let now = syrnyk_bridge::now_ms();
-    for id in plan_removal(&recordings, now, &chosen) {
+    for id in plan_removal(&recordings, writing, now, &chosen) {
         remove(app, id).await?;
     }
     Ok(())
 }
 
 /// After a start: a recording cut short by a crash or a power cut keeps its complete parts, gets
-/// its final name and joins the list; folders that vanished leave it. Then old recordings are
-/// removed.
+/// its final name and joins the list; folders that vanished leave it, unless the whole recordings
+/// folder cannot be read now, like a disk that is not mounted. Then old recordings are removed.
+/// Clips that waited for their download are gone from the list, so their files go too.
 ///
 /// # Errors
 /// Fails when the database fails.
@@ -759,9 +811,20 @@ pub async fn resume(app: &Arc<App>) -> Result<(), AppError> {
     let dir = folder(app);
     let listed: std::collections::HashSet<String> =
         list(app).await?.into_iter().map(|r| r.file).collect();
-    let found = tokio::task::spawn_blocking(move || recover(&dir))
-        .await
-        .unwrap_or_default();
+    let app_clips = app.config.data_dir.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        clips::remove_leftovers(&app_clips);
+        recover(&dir)
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(found) = found else {
+        if !listed.is_empty() {
+            tracing::warn!("the recordings folder could not be read; the list stays as it was");
+        }
+        return Ok(());
+    };
     let on_disk: std::collections::HashSet<String> =
         found.iter().map(|(name, ..)| name.clone()).collect();
     for (file, duration, bytes) in found {
@@ -786,11 +849,9 @@ pub async fn resume(app: &Arc<App>) -> Result<(), AppError> {
 }
 
 /// Finishes folders left half-written and returns every recording on the disk: folder name,
-/// length in milliseconds and size.
-fn recover(dir: &Path) -> Vec<(String, i64, i64)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
+/// length in milliseconds and size. `None` when the folder cannot be read.
+fn recover(dir: &Path) -> Option<Vec<(String, i64, i64)>> {
+    let entries = std::fs::read_dir(dir).ok()?;
     let mut found = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let mut path = entry.path();
@@ -825,7 +886,7 @@ fn recover(dir: &Path) -> Vec<(String, i64, i64)> {
         let bytes = i64::try_from(folder_bytes(&path)).unwrap_or(i64::MAX);
         found.push((name, duration, bytes));
     }
-    found
+    Some(found)
 }
 
 /// Space one hour of recording takes at `kbps`, in bytes.
@@ -1027,6 +1088,28 @@ mod tests {
     }
 
     #[test]
+    fn the_guard_sees_room_that_was_made_during_the_recording() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-guard-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("1000")).unwrap();
+        let old = std::fs::File::create(dir.join("1000/0.mp4")).unwrap();
+        old.set_len(GB).unwrap();
+        let chosen = RecordingSettings {
+            max_gb: 2,
+            min_free_gb: 0,
+            ..RecordingSettings::default()
+        };
+        let writing = Arc::new(AtomicU64::new(0));
+        let guard = disk_guard(&dir, &chosen, Arc::clone(&writing));
+        assert_eq!(guard(1000), Ok(()));
+        assert_eq!(writing.load(Ordering::Relaxed), 1000);
+        assert_eq!(guard(GB), Err(SPACE_USED_UP.to_owned()));
+        std::fs::remove_dir_all(dir.join("1000")).unwrap();
+        assert_eq!(guard(GB), Ok(()), "the old recording is gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(recover(&dir).is_none(), "an unreadable folder is no list");
+    }
+
+    #[test]
     fn old_recordings_go_first_and_kept_ones_stay() {
         let chosen = RecordingSettings {
             keep_days: 30,
@@ -1040,7 +1123,7 @@ mod tests {
             recording(2, 40, 10, true),
             recording(1, 60, 10, false),
         ];
-        assert_eq!(plan_removal(&all, 1_000 * DAY_MS, &chosen), vec![1]);
+        assert_eq!(plan_removal(&all, 0, 1_000 * DAY_MS, &chosen), vec![1]);
     }
 
     #[test]
@@ -1057,9 +1140,18 @@ mod tests {
             recording(1, 4, 10, false),
         ];
         // 40 GB in 25: the two oldest unmarked ones go, the marked one stays.
-        assert_eq!(plan_removal(&all, 1_000 * DAY_MS, &chosen), vec![1, 2]);
+        assert_eq!(plan_removal(&all, 0, 1_000 * DAY_MS, &chosen), vec![1, 2]);
+        // A recording that runs needs its room too.
+        let running = 9_000_000_000;
+        assert_eq!(
+            plan_removal(&all, running, 1_000 * DAY_MS, &chosen),
+            vec![1, 2, 4]
+        );
+        // The newest one stays even when it alone is bigger than the space.
+        let long = [recording(2, 0, 40, false), recording(1, 4, 10, false)];
+        assert_eq!(plan_removal(&long, 0, 1_000 * DAY_MS, &chosen), vec![1]);
         let fits = [recording(1, 4, 10, false)];
-        assert!(plan_removal(&fits, 1_000 * DAY_MS, &chosen).is_empty());
+        assert!(plan_removal(&fits, 0, 1_000 * DAY_MS, &chosen).is_empty());
     }
 
     #[test]
