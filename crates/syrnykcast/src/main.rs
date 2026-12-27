@@ -18,7 +18,7 @@ const USAGE: &str = "Використання:
   syrnykcast import-emoji [--config ФАЙЛ | --env] [--replace] [--category НАЗВА] ТЕКА   додати емоджі з теки
   syrnykcast sandbox-check --config ФАЙЛ ШЛЯХ   перевірити, чи бачить ізольований сервер цей файл
   syrnykcast network-apply --plan ФАЙЛ [--firewall-only]   застосувати мережевий план (потрібен root)
-  syrnykcast export [--config ФАЙЛ | --env] --out АРХІВ   зробити архів для перенесення сайту на інший комп'ютер
+  syrnykcast export [--config ФАЙЛ | --env] [--recordings] --out АРХІВ   зробити архів для перенесення сайту на інший комп'ютер (--recordings — разом із записами етерів)
   syrnykcast check-archive АРХІВ   перевірити архів байт у байт, нічого не змінюючи
   syrnykcast import [--config ФАЙЛ | --env] АРХІВ   перенести дані з архіву (сервер має бути зупинено)
   syrnykcast ai-report [--lang uk|en] [--hide-domain ДОМЕН]...   прибрати секрети й адреси з опису проблеми (стандартний вхід) для ШІ; нічого не надсилає
@@ -175,6 +175,10 @@ fn serve(args: &[String]) -> Result<(), String> {
             );
         }
         Ok(None) => {}
+        // Starting now would open an empty site while the real data lies aside.
+        Err(error @ syrnykcast::moving::MoveError::HalfDone { .. }) => {
+            return Err(error.to_string());
+        }
         Err(error) => {
             tracing::error!(%error, "the uploaded archive could not be applied; the old data stays")
         }
@@ -211,7 +215,17 @@ fn export(args: &[String]) -> Result<(), String> {
     let copy = config.data_dir.join("export-snapshot.db");
     let result = syrnykcast::moving::snapshot(&config.data_dir.join("syrnykcast.db"), &copy)
         .and_then(|()| {
-            syrnykcast::moving::write_archive(&config.data_dir, &copy, &config.origin(), &out)
+            let contents = syrnykcast::moving::Contents {
+                clips_dir: config.clips_dir.clone(),
+                recordings: args.iter().any(|arg| arg == "--recordings"),
+            };
+            syrnykcast::moving::write_archive(
+                &config.data_dir,
+                &copy,
+                &config.origin(),
+                &contents,
+                &out,
+            )
         });
     let _ = std::fs::remove_file(&copy);
     let manifest = result.map_err(|error| error.to_string())?;

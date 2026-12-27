@@ -61,7 +61,7 @@ function movingManual(state) {
       ['Що переноситься', state.carried.join(', ')],
       ['База', 'знімок через VACUUM INTO, тож архів можна робити, поки сайт працює'],
       ['Перевірка', 'MANIFEST.json першим у архіві: розмір і SHA-256 кожного файлу'],
-      ['Що лишається', 'код першого налаштування, тимчасові завантаження й службові файли бази: вони належать одному комп\'ютеру'],
+      ['Що лишається', 'записи етерів, якщо їх не позначено, програма Piper (вона своя для кожного процесора), код першого налаштування, тимчасові завантаження й службові файли бази: вони належать одному комп\'ютеру'],
     ],
     files: [dir, path('secret.key'), path(state.pending_file)].filter(Boolean),
     commands: ['tar -tvf syrnykcast-move.tar', 'tar -xOf syrnykcast-move.tar MANIFEST.json', 'syrnykcast check-archive syrnykcast-move.tar'],
@@ -98,6 +98,11 @@ function uploadAiReport(error, file) {
 
 export async function movingPanel() {
   const state = await api('/api/v1/admin/move');
+  const download = el('a', { class: 'button primary', href: '/api/v1/admin/move/export', download: '', text: 'Завантажити архів' });
+  const recordings = el('input', { type: 'checkbox', onchange: () => { download.href = `/api/v1/admin/move/export${recordings.checked ? '?recordings=true' : ''}`; } });
+  const withRecordings = state.recordings_bytes
+    ? el('label', { class: 'check' }, recordings, el('span', { text: `Разом із записами етерів (${megabytes(state.recordings_bytes)}). На диску сервера на час створення має бути стільки ж вільного місця.` }))
+    : null;
   const status = el('p', { class: 'note', role: 'status' });
   const aiBox = el('div');
   const file = el('input', { type: 'file', accept: '.tar,application/x-tar', 'aria-label': 'Архів переїзду' });
@@ -134,7 +139,7 @@ export async function movingPanel() {
     : null;
   return [
     card('Як перенести сайт',
-      el('p', { text: 'Так переїжджають з комп\'ютера на VPS, з VPS на домашній сервер, з Docker на звичайну програму й навпаки. Переноситься все: люди, чат, налаштування, вигляд, емоджі, наліпки, нагороди, бали, гаманці, підписки й зашифровані ключі сервісів.' }),
+      el('p', { text: 'Так переїжджають з комп\'ютера на VPS, з VPS на домашній сервер, з Docker на звичайну програму й навпаки. Переносяться люди, чат, налаштування, вигляд, емоджі, наліпки, нагороди, бали, гаманці, підписки, показані кліпи, голоси Piper, сертифікат RTMPS і зашифровані ключі сервісів, а записи етерів — якщо позначити.' }),
       el('ol', { class: 'plain-steps' },
         el('li', { text: 'Тут, на старому сайті, натисніть «Завантажити архів». Файл перевіряється одразу після запису.' }),
         el('li', { text: 'Встановіть SyrnykCast на новому комп\'ютері й пройдіть перше налаштування (див. посібник «Встановлення»).' }),
@@ -145,9 +150,10 @@ export async function movingPanel() {
     card('Архів цього сайту',
       el('p', { text: `Сайт ${state.site}. Архів — звичайний tar-файл з описом MANIFEST.json, де для кожного файлу записано розмір і контрольну суму SHA-256.` }),
       el('p', { class: 'err', text: 'В архіві ключ шифрування й усі дані сайту. Зберігайте його так само обережно, як пароль, і нікому не пересилайте.' }),
-      el('a', { class: 'button primary', href: '/api/v1/admin/move/export', download: '', text: 'Завантажити архів' }),
+      withRecordings, download,
       el('p', { class: 'note', text: 'Або на комп\'ютері сервера (сайт може працювати):' }),
       commandRow('syrnykcast export --config /etc/syrnykcast/config.toml --out syrnykcast-move.tar'),
+      state.recordings_bytes ? el('p', { class: 'note', text: 'Щоб узяти й записи, додайте до команди --recordings; архів можна класти на інший диск.' }) : null,
       commandRow('docker exec syrnykcast syrnykcast export --env --out /data/syrnykcast-move.tar'),
       movingManual(state)),
     card('Перенести сюди з іншого комп\'ютера', el('div', { class: 'row' }, file, send), status, aiBox,

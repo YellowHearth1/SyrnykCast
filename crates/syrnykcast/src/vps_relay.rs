@@ -34,7 +34,7 @@ pub const ROUTE_TABLE: u32 = 51820;
 /// Keeps the tunnel open through the home router's NAT while nothing is streamed.
 const KEEPALIVE_SECONDS: u16 = 25;
 /// File in the data directory with the sealed private keys of both sides.
-const KEYS_FILE: &str = "vps-relay.sealed";
+pub(crate) const KEYS_FILE: &str = "vps-relay.sealed";
 /// Label the keys are sealed under.
 const KEYS_LABEL: &str = "vps_relay_keys";
 /// Folder in the data directory with the generated files.

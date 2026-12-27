@@ -4,14 +4,17 @@
 
 use super::{ApiError, ApiResult, Peer, client_ip, limit, require_owner};
 use crate::app::App;
-use crate::moving::{self, CARRIED, DATABASE, MoveError, PENDING};
+use crate::moving::{
+    self, CARRIED, CARRIED_FOLDERS, Contents, DATABASE, KEPT_ASIDE, MoveError, PENDING,
+};
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -46,18 +49,18 @@ impl From<MoveError> for ApiError {
 async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     require_owner(&app, &headers).await?;
     let data_dir = app.config.data_dir.clone();
-    let (pending, kept) = tokio::task::spawn_blocking(move || {
+    let (pending, kept, recordings) = tokio::task::spawn_blocking(move || {
         let pending = moving::verify(&data_dir.join(PENDING)).ok();
         let kept: Vec<String> = std::fs::read_dir(&data_dir)
             .map(|entries| {
                 entries
                     .filter_map(Result::ok)
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| name.starts_with("before-import-"))
+                    .filter(|name| name.starts_with(KEPT_ASIDE))
                     .collect()
             })
             .unwrap_or_default();
-        (pending, kept)
+        (pending, kept, moving::recordings_size(&data_dir))
     })
     .await
     .map_err(|_| ApiError::Internal)?;
@@ -68,7 +71,9 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Js
         })),
         "kept": kept,
         // What an archive carries, for the «Вручну» panel (В-757): the database and these files.
-        "carried": std::iter::once(DATABASE).chain(CARRIED.iter().copied()).collect::<Vec<_>>(),
+        "carried": std::iter::once(DATABASE).chain(CARRIED.iter().copied())
+            .chain(CARRIED_FOLDERS.iter().copied()).collect::<Vec<_>>(),
+        "recordings_bytes": recordings,
         "pending_file": PENDING,
         "site": app.config.origin(),
         "disk": {
@@ -108,19 +113,35 @@ async fn disk_speed(
     })))
 }
 
+#[derive(Deserialize)]
+struct ExportQuery {
+    /// The recordings of broadcasts too.
+    #[serde(default)]
+    recordings: bool,
+}
+
 /// Builds the archive and sends it as a download; the file on the server is gone as soon as the
 /// download has it open.
-async fn export(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Response> {
+async fn export(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(chosen): Query<ExportQuery>,
+) -> ApiResult<Response> {
     let owner = require_owner(&app, &headers).await?;
     let data_dir = app.config.data_dir.clone();
     let id = crate::crypto::random_id()?;
     let copy = data_dir.join(format!("export-{id}.db"));
     let out = data_dir.join(format!("export-{id}.tar"));
     let site = app.config.origin();
+    let contents = Contents {
+        clips_dir: app.config.clips_dir.clone(),
+        recordings: chosen.recordings,
+    };
     let (copy_path, out_path) = (copy.clone(), out.clone());
     let built = tokio::task::spawn_blocking(move || {
-        let result = moving::snapshot(&data_dir.join("syrnykcast.db"), &copy_path)
-            .and_then(|()| moving::write_archive(&data_dir, &copy_path, &site, &out_path));
+        let result = moving::snapshot(&data_dir.join("syrnykcast.db"), &copy_path).and_then(|()| {
+            moving::write_archive(&data_dir, &copy_path, &site, &contents, &out_path)
+        });
         let _ = std::fs::remove_file(&copy_path);
         result
     })

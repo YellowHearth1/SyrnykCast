@@ -3,8 +3,10 @@
 [Українською](moving.uk.md)
 
 This is how you move from a home computer to a VPS, from a VPS to a home server, from Docker to a plain program and back.
-Everything moves: people, chat, settings and look, emoji, stickers and packs, rewards and points, wallets and
-subscriptions, votes, the stream key and the encrypted service keys (Twitch, YouTube, Donatello and so on).
+What moves: people, chat, settings and look, emoji, stickers and packs, rewards and points, wallets and subscriptions,
+votes, the stream key, the encrypted service keys (Twitch, YouTube, Donatello and so on), the tokens of the tunnel,
+dynamic DNS and the VPS relay, clips shown on the site, the RTMPS certificate and the Piper voices. **Recordings of
+streams** take a lot of space, so they go along only when you ask for it.
 
 The archive is an ordinary tar file. Its first file, `MANIFEST.json`, lists everything inside, with the size and the
 SHA-256 checksum of each file. So both when making it and when moving, the program checks **every byte**: if a file was
@@ -20,7 +22,8 @@ Suits any installation method, Docker included, when both sites already run.
 
 1. On the **old** site: the owner panel → **Сайт і безпека → Перенесення сайту** (Site and security → Moving the site) →
    **«Завантажити архів»** (Download the archive). The browser saves the file `syrnykcast-move-YYYY-MM-DD.tar`. The old
-   site can keep running.
+   site can keep running. If you need the recordings too, first tick **«Разом із записами етерів»** (With the recordings
+   of streams): the server's disk must have as much free space again.
 2. Install SyrnykCast on the **new** computer and go through the first setup ([install.md](install.md);
    [first-run.md](first-run.md)). Any password and name will do here: the data from the archive replaces them.
 3. On the **new** site: the same section → **«Перенести сюди з іншого комп'ютера»** (Move here from another computer) →
@@ -50,6 +53,12 @@ The archive can be made while the site runs: the program takes a consistent snap
 
 ```bash
 syrnykcast export --config /etc/syrnykcast/config.toml --out syrnykcast-move.tar
+```
+
+With the recordings of streams, straight onto another disk, so they do not take the space twice:
+
+```bash
+syrnykcast export --config /etc/syrnykcast/config.toml --recordings --out /mnt/backup/syrnykcast-move.tar
 ```
 
 Check the archive without changing anything (for example, after copying it to the new computer):
@@ -126,9 +135,15 @@ reminds you itself if the address changed:
   → Broadcast) and press the encoder check: the site picks what works on this hardware.
 - **Disk space.** Before moving, the program checks whether there is enough space. If not, it changes nothing and says
   how much to free.
+- **Recordings on their own disk.** If the `recordings` folder is a mounted disk or volume, it stays in place: the new
+  recordings go into it, and the previous ones into a `before-import-…` folder on the same disk.
 
 ## What does not move
 
+- **Recordings of streams**, if you did not tick them. They can also be copied on their own: the `recordings` folder in
+  the data folder.
+- **The Piper program**: each kind of processor has its own. The voices move; put the program on the new computer the
+  same way as on the old one ([tts.md](tts.md)).
 - **The settings file** (`config.toml` or the Docker variables): it holds the site address, the ports and the data
   folder. These belong to a particular computer, so the new one has its own.
 - **The first setup code** and temporary files: only one computer needs them.
@@ -150,5 +165,7 @@ contents of the `before-import-…` folder back into the data folder (in place o
 - *«На диску замало місця»* (Not enough disk space): free some space; the program says how much is needed.
 - *«Сервер SyrnykCast на цьому комп'ютері ще працює»* (The SyrnykCast server on this computer is still running): stop it
   before the `import` command, or use the panel: then the data moves in at the next start.
+- *«Не вдалося поставити нові дані на місце поточних»* (The new data could not take the place of the current data):
+  the program put everything back as it was. Check the disk space and the permissions of the data folder.
 - *After the restart the data is old.* Look at the server log: if the archive could not be applied, it explains why,
   and the `import-pending.tar` archive stays in the data folder for another try.

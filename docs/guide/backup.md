@@ -4,7 +4,8 @@
 
 > The simplest backup is the moving archive: the owner panel → «Перенесення сайту» (Moving the site) → «Завантажити
 > архів» (Download the archive), or the `syrnykcast export` command. It can be made without stopping the site, and it is
-> checked byte for byte. See [moving.md](moving.md).
+> checked byte for byte. Recordings of streams go along if you tick them in the panel or add `--recordings` to the
+> command. See [moving.md](moving.md).
 
 Everything important lives in one data folder:
 
@@ -12,6 +13,9 @@ Everything important lives in one data folder:
 |---|---|
 | `syrnykcast.db` | people, chat, settings, emoji, rewards, encrypted keys |
 | `secret.key` | the key the secrets in the database are encrypted with |
+| `clips/kept` | clips shown on the site (unless you chose another disk for them) |
+| `recordings` | recordings of streams |
+| `rtmps`, `piper` | the RTMPS certificate and the Piper voices |
 | `syrnykcast.db-wal`, `syrnykcast.db-shm` | the database's service files, may appear while it runs |
 
 **Keep `syrnykcast.db` and `secret.key` together.** Without `secret.key` the program cannot read the saved tokens and

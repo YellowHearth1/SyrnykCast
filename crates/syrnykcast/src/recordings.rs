@@ -552,15 +552,25 @@ fn is_recording_name(name: &str) -> bool {
 
 /// Bytes of the finished recordings.
 fn recordings_bytes(dir: &Path) -> u64 {
-    std::fs::read_dir(dir)
+    finished_folders(dir)
+        .iter()
+        .map(|folder| folder_bytes(folder))
+        .sum()
+}
+
+/// The folders of the finished recordings, oldest first; none when `dir` cannot be read.
+pub(crate) fn finished_folders(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .filter_map(Result::ok)
                 .filter(|entry| is_recording_name(&entry.file_name().to_string_lossy()))
-                .map(|entry| folder_bytes(&entry.path()))
-                .sum()
+                .map(|entry| entry.path())
+                .collect()
         })
-        .unwrap_or(0)
+        .unwrap_or_default();
+    found.sort();
+    found
 }
 
 /// Lists a recording that ended, under the title of the broadcast it belongs to, and removes

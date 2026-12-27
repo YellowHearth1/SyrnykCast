@@ -12,6 +12,7 @@ use crate::db::DbError;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -24,13 +25,34 @@ const LAYOUT: u32 = 1;
 const MANIFEST: &str = "MANIFEST.json";
 /// The database file in the data folder.
 pub const DATABASE: &str = "syrnykcast.db";
-/// Files of the data folder an archive carries, besides the database. The setup code, temporary
-/// uploads and the database's own side files stay behind: they belong to one computer.
-pub const CARRIED: &[&str] = &["secret.key", "ip-history.json", "models/nudenet-320n.onnx"];
+/// Files of the data folder an archive carries, besides the database: the key, the tokens and keys
+/// sealed with it, and the nudity filter's model. The setup code, temporary uploads and the
+/// database's own side files stay behind: they belong to one computer.
+pub const CARRIED: &[&str] = &[
+    "secret.key",
+    "ip-history.json",
+    crate::tunnel::TOKEN_FILE,
+    crate::dyndns::TOKEN_FILE,
+    crate::vps_relay::KEYS_FILE,
+    "models/nudenet-320n.onnx",
+];
+/// Where the archive and the data folder keep the clips shown on the site.
+const KEPT_CLIPS: &str = "clips/kept";
+/// Finished recordings, one folder each.
+const RECORDINGS: &str = "recordings";
+/// Voices for reading the chat. The program beside them is built for one kind of processor, so it
+/// stays behind.
+const VOICES: &str = "piper";
+/// Folders of the data folder an archive carries, for the panel.
+pub const CARRIED_FOLDERS: &[&str] = &[KEPT_CLIPS, crate::rtmp_ingest::CERTIFICATE_FOLDER, VOICES];
+/// Start of the names of folders with the data an import replaced.
+pub const KEPT_ASIDE: &str = "before-import-";
 /// A pending import uploaded through the panel, applied on the next start.
 pub const PENDING: &str = "import-pending.tar";
 /// Where an unfinished import unpacks before it takes the place of the data.
 const UNPACKING: &str = "import-unpacking";
+/// The longest manifest read: some hundred thousand files.
+const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 /// Room the disk must keep beyond the archive, so an import never fills it to the brim.
 const SPARE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -103,6 +125,22 @@ pub enum MoveError {
         /// Megabytes free.
         free: u64,
     },
+    /// The disk refused the last step; everything is as it was.
+    #[error(
+        "Не вдалося поставити нові дані на місце поточних, тож усе повернуто, як було. Перевірте, чи вистачає місця на диску й чи може програма писати в теку даних."
+    )]
+    Undone,
+    /// The old data could not be put back after a failed import.
+    #[error(
+        "Перенесення зупинилося на півдорозі: {error}. Попередні дані лежать у теці {}. Перемістіть її вміст назад у теку даних або звільніть місце й запустіть програму ще раз.",
+        kept.display()
+    )]
+    HalfDone {
+        /// What stopped it.
+        error: io::Error,
+        /// Where the old data is.
+        kept: PathBuf,
+    },
     /// The site still runs.
     #[error(
         "Сервер SyrnykCast на цьому комп'ютері ще працює. Зупиніть його, щоб перенести дані, або завантажте архів у панелі автора — тоді дані перенесуться під час наступного запуску."
@@ -160,6 +198,113 @@ pub fn snapshot(database: &Path, target: &Path) -> Result<(), MoveError> {
     Ok(())
 }
 
+/// What goes into an archive besides the files that always do.
+#[derive(Debug, Clone, Default)]
+pub struct Contents {
+    /// Where kept clips lie when it is not the data folder (`clips_dir`).
+    pub clips_dir: Option<PathBuf>,
+    /// The recordings of broadcasts too. They may take hundreds of gigabytes.
+    pub recordings: bool,
+}
+
+/// Regular files right in `folder` that `wanted` accepts, by name.
+fn files_in(folder: &Path, wanted: impl Fn(&str) -> bool) -> io::Result<Vec<(String, PathBuf)>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // A certificate may be a link to the file that is renewed elsewhere.
+        if wanted(&name) && entry.path().is_file() {
+            found.push((name, entry.path()));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The files an archive carries besides the database, with their names inside it.
+fn carried_files(data_dir: &Path, contents: &Contents) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut found: Vec<(String, PathBuf)> = CARRIED
+        .iter()
+        .map(|name| ((*name).to_owned(), data_dir.join(name)))
+        .filter(|(_, path)| path.is_file())
+        .collect();
+    let mut add = |place: &str, files: Vec<(String, PathBuf)>| {
+        for (name, path) in files {
+            let name = format!("{place}/{name}");
+            if !found.iter().any(|(known, _)| *known == name) {
+                found.push((name, path));
+            }
+        }
+    };
+    let certificates = crate::rtmp_ingest::CERTIFICATE_FOLDER;
+    add(
+        certificates,
+        files_in(&data_dir.join(certificates), |_| true)?,
+    );
+    add(
+        VOICES,
+        files_in(&data_dir.join(VOICES), |name| {
+            name.ends_with(".onnx") || name.ends_with(".onnx.json")
+        })?,
+    );
+    // The chosen folder first, then the data folder, as the site itself looks for a clip.
+    let clip = |name: &str| name.ends_with(".mp4") || name.ends_with(".jpg");
+    for folder in [contents.clips_dir.clone(), Some(data_dir.join(KEPT_CLIPS))]
+        .into_iter()
+        .flatten()
+    {
+        add(KEPT_CLIPS, files_in(&folder, clip)?);
+    }
+    if contents.recordings {
+        for folder in crate::recordings::finished_folders(&data_dir.join(RECORDINGS)) {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            add(
+                &format!("{RECORDINGS}/{name}"),
+                files_in(&folder, |_| true)?,
+            );
+        }
+    }
+    Ok(found)
+}
+
+/// Bytes the recordings add to an archive.
+#[must_use]
+pub fn recordings_size(data_dir: &Path) -> u64 {
+    crate::recordings::finished_folders(&data_dir.join(RECORDINGS))
+        .iter()
+        .filter_map(|folder| files_in(folder, |_| true).ok())
+        .flatten()
+        .filter_map(|(_, path)| fs::metadata(path).ok())
+        .map(|facts| facts.len())
+        .sum()
+}
+
+/// Refuses an archive the disk under `out` has no room for.
+fn check_room(out: &Path, sources: &[(String, PathBuf)]) -> Result<(), MoveError> {
+    let folder = out
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut need = SPARE_BYTES;
+    for (_, path) in sources {
+        // Every file starts on a new block of the archive after its header.
+        need += fs::metadata(path)?.len() + 1024;
+    }
+    match crate::disk::free_bytes(folder) {
+        Some(free) if free < need => Err(MoveError::Space {
+            need: need.div_ceil(1024 * 1024),
+            free: free / (1024 * 1024),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// Writes an archive of the data folder to `out`, from a database snapshot already made at
 /// `database_copy`. Writes to a side file first and renames it, so a half-written archive never
 /// carries the final name, and then reads it back to prove it.
@@ -170,18 +315,15 @@ pub fn write_archive(
     data_dir: &Path,
     database_copy: &Path,
     site: &str,
+    contents: &Contents,
     out: &Path,
 ) -> Result<Manifest, MoveError> {
     let schema = Connection::open(database_copy)?
         .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
         .map(|version| usize::try_from(version).unwrap_or(0))?;
     let mut sources: Vec<(String, PathBuf)> = vec![(DATABASE.to_owned(), database_copy.to_owned())];
-    for name in CARRIED {
-        let path = data_dir.join(name);
-        if path.is_file() {
-            sources.push(((*name).to_owned(), path));
-        }
-    }
+    sources.extend(carried_files(data_dir, contents)?);
+    check_room(out, &sources)?;
     let mut files = Vec::new();
     for (name, path) in &sources {
         let (size, sha256) = sha256_of(path)?;
@@ -251,13 +393,18 @@ fn read_archive(archive: &Path, unpack_to: Option<&Path>) -> Result<Manifest, Mo
         ));
     }
     let mut text = Vec::new();
-    first.by_ref().take(1024 * 1024).read_to_end(&mut text)?;
+    first.by_ref().take(MANIFEST_LIMIT).read_to_end(&mut text)?;
     let manifest: Manifest = serde_json::from_slice(&text)
         .map_err(|_| MoveError::NotAnArchive("опис MANIFEST.json не читається".into()))?;
     if manifest.format != FORMAT || manifest.layout != LAYOUT {
         return Err(MoveError::NotAnArchive("невідомий формат".into()));
     }
-    let mut seen = Vec::new();
+    let listed: HashMap<&str, &ManifestFile> = manifest
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    let mut seen = HashSet::new();
     for entry in entries {
         let mut entry = entry?;
         let path = entry.path()?.into_owned();
@@ -267,10 +414,8 @@ fn read_archive(archive: &Path, unpack_to: Option<&Path>) -> Result<Manifest, Mo
             .filter(|inner| safe_path(inner))
             .map(|inner| inner.to_string_lossy().replace('\\', "/"))
             .ok_or_else(|| MoveError::NotAnArchive(format!("зайвий файл «{}»", path.display())))?;
-        let listed = manifest
-            .files
-            .iter()
-            .find(|file| file.path == name)
+        let listed = listed
+            .get(name.as_str())
             .ok_or_else(|| MoveError::NotAnArchive(format!("файлу «{name}» немає в описі")))?;
         if seen.contains(&name) {
             return Err(MoveError::NotAnArchive(format!("файл «{name}» двічі")));
@@ -306,7 +451,7 @@ fn read_archive(archive: &Path, unpack_to: Option<&Path>) -> Result<Manifest, Mo
         if size != listed.size || hex::encode(hasher.finalize()) != listed.sha256 {
             return Err(MoveError::Damaged(name));
         }
-        seen.push(name);
+        seen.insert(name);
     }
     if let Some(missing) = manifest
         .files
@@ -315,7 +460,7 @@ fn read_archive(archive: &Path, unpack_to: Option<&Path>) -> Result<Manifest, Mo
     {
         return Err(MoveError::Damaged(missing.path.clone()));
     }
-    if !seen.iter().any(|name| name == DATABASE) {
+    if !seen.contains(DATABASE) {
         return Err(MoveError::NotAnArchive("у ньому немає бази".into()));
     }
     Ok(manifest)
@@ -354,8 +499,8 @@ pub struct Imported {
 /// unpacked aside, checked again, and only then put in place.
 ///
 /// # Errors
-/// Fails for a damaged, foreign or newer archive, a full disk, or a disk error; nothing changes
-/// unless the very last renames fail.
+/// Fails for a damaged, foreign or newer archive, a full disk, or a disk error; nothing changes;
+/// when putting them in place fails, everything is put back.
 pub fn import(data_dir: &Path, archive: &Path) -> Result<Imported, MoveError> {
     let manifest = verify(archive)?;
     let known = crate::db::schema_version();
@@ -385,28 +530,135 @@ pub fn import(data_dir: &Path, archive: &Path) -> Result<Imported, MoveError> {
         return Err(error);
     }
     // Everything checked: the old data steps aside, the new takes its place.
-    let stamp = syrnyk_bridge::now_ms();
-    let kept_folder = data_dir.join(format!("before-import-{stamp}"));
-    let mut kept = None;
-    for entry in fs::read_dir(data_dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name == UNPACKING || name == PENDING || name.starts_with("before-import-") {
-            continue;
-        }
-        if kept.is_none() {
-            fs::create_dir_all(&kept_folder)?;
-            kept = Some(kept_folder.clone());
-        }
-        fs::rename(entry.path(), kept_folder.join(entry.file_name()))?;
-    }
-    for entry in fs::read_dir(&unpacking)? {
-        let entry = entry?;
-        fs::rename(entry.path(), data_dir.join(entry.file_name()))?;
+    let kept_folder = data_dir.join(format!("{KEPT_ASIDE}{}", syrnyk_bridge::now_ms()));
+    let mut steps = Steps::default();
+    let swapped = step_aside(data_dir, &kept_folder, &mut steps)
+        .and_then(|()| put_in_place(&unpacking, data_dir, &mut steps));
+    if let Err(error) = swapped {
+        // Whatever stopped it, the site goes on with the data it had.
+        steps.undo().map_err(|_| MoveError::HalfDone {
+            error,
+            kept: kept_folder.clone(),
+        })?;
+        fs::remove_dir_all(&unpacking)?;
+        return Err(MoveError::Undone);
     }
     fs::remove_dir_all(&unpacking)?;
-    Ok(Imported { manifest, kept })
+    Ok(Imported {
+        manifest,
+        kept: kept_folder.exists().then_some(kept_folder),
+    })
+}
+
+/// What an import has moved so far, so that a failure halfway can be taken back.
+#[derive(Default)]
+struct Steps(Vec<Step>);
+
+enum Step {
+    /// Moved from the first place to the second.
+    Moved(PathBuf, PathBuf),
+    /// A copy that was not there before.
+    Copied(PathBuf),
+    /// A folder that was not there before.
+    Made(PathBuf),
+}
+
+impl Steps {
+    fn rename(&mut self, from: PathBuf, to: PathBuf) -> io::Result<()> {
+        fs::rename(&from, &to)?;
+        self.0.push(Step::Moved(from, to));
+        Ok(())
+    }
+
+    fn make_folder(&mut self, folder: &Path) -> io::Result<()> {
+        if !folder.exists() {
+            fs::create_dir(folder)?;
+            self.0.push(Step::Made(folder.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Puts everything back, the latest step first.
+    fn undo(self) -> io::Result<()> {
+        for step in self.0.into_iter().rev() {
+            match step {
+                Step::Moved(from, to) => fs::rename(to, from)?,
+                // The copy may have failed before the file appeared.
+                Step::Copied(to) => match fs::remove_file(to) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                },
+                Step::Made(folder) => fs::remove_dir(folder)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether a folder cannot be renamed because another disk or a volume is mounted on it.
+fn is_mounted(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ResourceBusy | io::ErrorKind::CrossesDevices
+    )
+}
+
+/// Moves everything in `folder` into `kept` inside it. A folder with a disk of its own mounted on
+/// it (recordings are often put on a bigger disk) stays, and its contents step aside inside it.
+fn step_aside(folder: &Path, kept: &Path, steps: &mut Steps) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if text == UNPACKING
+            || text == PENDING
+            || text == "lost+found"
+            || text.starts_with(KEPT_ASIDE)
+        {
+            continue;
+        }
+        steps.make_folder(kept)?;
+        match steps.rename(entry.path(), kept.join(&name)) {
+            Err(error) if is_mounted(&error) && entry.path().is_dir() => {
+                let inside = entry.path().join(kept.file_name().unwrap_or_default());
+                step_aside(&entry.path(), &inside, steps)?;
+            }
+            moved => moved?,
+        }
+    }
+    Ok(())
+}
+
+/// Moves the contents of `from` into `to`, into the folders that are there already too.
+fn put_in_place(from: &Path, to: &Path, steps: &mut Steps) -> io::Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            // Only a mounted disk is still there, and a folder on it is on another disk.
+            if target.is_dir() {
+                put_in_place(&entry.path(), &target, steps)?;
+                continue;
+            }
+            match steps.rename(entry.path(), target.clone()) {
+                Err(error) if is_mounted(&error) => {
+                    steps.make_folder(&target)?;
+                    put_in_place(&entry.path(), &target, steps)?;
+                }
+                moved => moved?,
+            }
+            continue;
+        }
+        match steps.rename(entry.path(), target.clone()) {
+            Err(error) if is_mounted(&error) => {
+                steps.0.push(Step::Copied(target.clone()));
+                fs::copy(entry.path(), &target)?;
+                File::open(&target)?.sync_all()?;
+            }
+            moved => moved?,
+        }
+    }
+    Ok(())
 }
 
 /// Applies an archive uploaded through the panel, before the server opens its database.
@@ -456,7 +708,12 @@ mod tests {
     fn export(data: &Path, out: &Path) -> Manifest {
         let copy = data.join("export-copy.db");
         snapshot(&data.join(DATABASE), &copy).unwrap();
-        let manifest = write_archive(data, &copy, "https://stream.example.ua", out).unwrap();
+        let everything = Contents {
+            recordings: true,
+            ..Contents::default()
+        };
+        let manifest =
+            write_archive(data, &copy, "https://stream.example.ua", &everything, out).unwrap();
         fs::remove_file(copy).unwrap();
         manifest
     }
@@ -559,5 +816,145 @@ mod tests {
             import(&new, &archive),
             Err(MoveError::Newer { archive: 9999, .. })
         ));
+    }
+
+    #[test]
+    fn clips_certificates_and_voices_move_and_recordings_when_asked() {
+        let old = old_site();
+        let elsewhere = folder("clips-disk");
+        let put = |path: PathBuf, data: &[u8]| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, data).unwrap();
+        };
+        put(old.join("clips/kept/1.mp4"), b"old clip");
+        put(elsewhere.join("2.mp4"), b"clip");
+        put(elsewhere.join("2.jpg"), b"frame");
+        // The unfinished clip of a viewer, the program for one processor and a recording that
+        // is still written stay behind.
+        put(old.join("clips/7/clip.mp4"), b"working");
+        put(old.join("piper/piper"), b"program");
+        put(old.join("piper/uk.onnx"), b"voice");
+        put(old.join("piper/uk.onnx.json"), b"{}");
+        put(old.join("rtmps/fullchain.pem"), b"certificate");
+        put(old.join("recordings/1700000000000/part-00000.mp4"), b"part");
+        put(
+            old.join("recordings/1700000009999.writing/part-00000.mp4"),
+            b"now",
+        );
+        let copy = old.join("copy.db");
+        snapshot(&old.join(DATABASE), &copy).unwrap();
+        let archive = old.join("move.tar");
+        let write = |recordings| {
+            let contents = Contents {
+                clips_dir: Some(elsewhere.clone()),
+                recordings,
+            };
+            let made = write_archive(&old, &copy, "x", &contents, &archive).unwrap();
+            let mut names: Vec<String> = made.files.into_iter().map(|file| file.path).collect();
+            names.sort();
+            names
+        };
+        let without = [
+            "clips/kept/1.mp4",
+            "clips/kept/2.jpg",
+            "clips/kept/2.mp4",
+            "models/nudenet-320n.onnx",
+            "piper/uk.onnx",
+            "piper/uk.onnx.json",
+            "rtmps/fullchain.pem",
+            "secret.key",
+            "syrnykcast.db",
+        ];
+        assert_eq!(write(false), without);
+        assert_eq!(recordings_size(&old), 4);
+        let with = write(true);
+        assert_eq!(with.len(), without.len() + 1);
+        assert!(with.contains(&"recordings/1700000000000/part-00000.mp4".to_owned()));
+        let new = folder("new");
+        import(&new, &archive).unwrap();
+        for (name, data) in [
+            ("clips/kept/2.mp4", &b"clip"[..]),
+            ("recordings/1700000000000/part-00000.mp4", b"part"),
+            ("rtmps/fullchain.pem", b"certificate"),
+        ] {
+            assert_eq!(fs::read(new.join(name)).unwrap(), data, "{name}");
+        }
+        for path in [old, elsewhere, new] {
+            fs::remove_dir_all(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_import_that_fails_halfway_puts_everything_back() {
+        let data = folder("undo");
+        fs::write(data.join("one"), b"1").unwrap();
+        fs::create_dir(data.join("two")).unwrap();
+        fs::write(data.join("two/file"), b"2").unwrap();
+        let unpacked = data.join(UNPACKING);
+        fs::create_dir(&unpacked).unwrap();
+        fs::write(unpacked.join("one"), b"new").unwrap();
+        let kept = data.join(format!("{KEPT_ASIDE}1"));
+        let mut steps = Steps::default();
+        step_aside(&data, &kept, &mut steps).unwrap();
+        put_in_place(&unpacked, &data, &mut steps).unwrap();
+        assert_eq!(fs::read(data.join("one")).unwrap(), b"new");
+        assert_eq!(fs::read(kept.join("two/file")).unwrap(), b"2");
+        // A copy that failed before its file appeared.
+        steps.0.push(Step::Copied(data.join("never")));
+        steps.undo().unwrap();
+        assert_eq!(fs::read(data.join("one")).unwrap(), b"1");
+        assert_eq!(fs::read(data.join("two/file")).unwrap(), b"2");
+        assert!(!kept.exists());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    /// Recordings are often on a disk of their own, whose folder cannot be renamed.
+    #[test]
+    fn a_folder_with_its_own_disk_is_filled_in_place() {
+        let old = old_site();
+        fs::create_dir_all(old.join("recordings/1700000000000")).unwrap();
+        fs::write(old.join("recordings/1700000000000/part-00000.mp4"), b"new").unwrap();
+        let archive = old.join("move.tar");
+        export(&old, &archive);
+        let new = folder("mounted");
+        let disk = new.join("recordings");
+        fs::create_dir(&disk).unwrap();
+        let mounted = std::process::Command::new("mount")
+            .args(["-t", "tmpfs", "none"])
+            .arg(&disk)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !mounted {
+            eprintln!("no permission to mount a disk here; skipped");
+            return;
+        }
+        fs::create_dir(disk.join("1600000000000")).unwrap();
+        fs::write(disk.join("1600000000000/part-00000.mp4"), b"old").unwrap();
+        fs::write(new.join("secret.key"), [1_u8; 32]).unwrap();
+        let result = import(&new, &archive);
+        let read = |path: PathBuf| fs::read(path).unwrap_or_default();
+        let arrived = read(disk.join("1700000000000/part-00000.mp4"));
+        let kept = result.as_ref().ok().and_then(|done| done.kept.clone());
+        let name = kept
+            .as_ref()
+            .and_then(|kept| kept.file_name())
+            .unwrap_or_default();
+        let aside = read(disk.join(name).join("1600000000000/part-00000.mp4"));
+        let unmounted = std::process::Command::new("umount").arg(&disk).status();
+        assert!(unmounted.unwrap().success());
+        result.unwrap();
+        assert_eq!(
+            (arrived.as_slice(), aside.as_slice()),
+            (&b"new"[..], &b"old"[..])
+        );
+        assert_eq!(fs::read(new.join("secret.key")).unwrap(), [7_u8; 32]);
+        assert_eq!(
+            fs::read(kept.unwrap().join("secret.key")).unwrap(),
+            [1_u8; 32]
+        );
+        for path in [old, new] {
+            fs::remove_dir_all(path).unwrap();
+        }
     }
 }
