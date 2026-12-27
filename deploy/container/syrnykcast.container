@@ -12,6 +12,9 @@ Environment=SYRNYKCAST_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12
 PublishPort=127.0.0.1:8080:8080/tcp
 PublishPort=8189:8189/udp
 PublishPort=8189:8189/tcp
+# OBS over RTMP or RTMPS, only when you open them in the panel («Старий спосіб: RTMP і RTMPS»).
+# PublishPort=1935:1935/tcp
+# PublishPort=1936:1936/tcp
 PublishPort=127.0.0.1:8081:8081/tcp
 Volume=syrnykcast-data:/data
 ReadOnly=true

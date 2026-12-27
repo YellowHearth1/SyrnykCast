@@ -47,7 +47,7 @@ off at once.
 OBS 30 and later can send WHIP. If your OBS is older, you use another streaming program, or OBS is already set up for RTMP and you would rather not touch it, the site can take the broadcast over RTMP too. It is off by default, because it opens one more port.
 
 1. On the **«Трансляція»** (Broadcast) tab, in the **«Старий спосіб: RTMP»** (The old way: RTMP) card, tick **«Приймати етер по RTMP»** (Take the broadcast over RTMP) and press **«Зберегти»** (Save). The port is **1935** by default.
-2. Open this TCP port in the server's firewall, for example `sudo ufw allow 1935/tcp`, and forward it on the router just like the site's port.
+2. Open this TCP port in the server's firewall, for example `sudo ufw allow 1935/tcp`, and forward it on the router just like the site's port. If the server runs in a container, publish the port too: in `compose.yaml` (or `syrnykcast.container`) remove the `#` before the line with `1935` and start the container again.
 3. In OBS open **Settings → Stream**, **Service: Custom**. The **Server** is the address from the card, for example `rtmp://stream.example.ua:1935/live`. The **Stream Key** is the same as for WHIP.
 4. In **Settings → Output** choose the **H.264** encoder and **AAC** sound, and **B-frames: 0**: browsers show B-frames badly over WebRTC, and the card says so if the last broadcast had them.
 

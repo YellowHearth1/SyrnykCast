@@ -29,7 +29,7 @@ const CHOICE = [
 
 export function rtmpIngestCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
-  const show = ({ settings, status, tls_status: tlsStatus, certificate_folder: folder }) => {
+  const show = ({ settings, status, tls_status: tlsStatus, certificate_folder: folder, container }) => {
     const enabled = check('Приймати етер по RTMP', settings.enabled);
     const port = input(settings.port, { type: 'number', min: 1024, max: 65535 });
     const tls = check('Приймати етер по RTMPS (шифровано)', settings.tls);
@@ -39,6 +39,7 @@ export function rtmpIngestCard() {
     box.replaceChildren(
       el('p', { class: 'note', text: 'Для OBS, налаштованого по-старому, старіших версій OBS і програм без WHIP. Глядачі отримують звук і картинку так само, як через WHIP. Якщо ваш OBS уміє WHIP, краще лишити обидва вимкненими. Можна відкрити одне з двох або обидва.' }),
       el('ul', {}, ...CHOICE.map((text) => el('li', { text }))),
+      container ? el('p', { class: 'note warn', text: 'Сервер працює в контейнері: порт, який ви тут відкриєте, треба ще опублікувати у файлі контейнера. Рядки для 1935 і 1936 там уже є, лише приберіть знак # на їхньому початку й запустіть контейнер знову.' }) : null,
       enabled,
       field('Порт TCP для RTMP', port, 'Звичний для RTMP — 1935. Його треба відкрити у фаєрволі й переадресувати на роутері, як порт сайту.'),
       state(status),

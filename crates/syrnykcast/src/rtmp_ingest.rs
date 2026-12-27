@@ -16,7 +16,7 @@ use crate::app::{App, AppError};
 use crate::crypto::{secrets_equal, sha256_hex};
 use crate::server::STREAM_KEY;
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -294,8 +294,13 @@ pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
             set(status, Phase::Failed, &error);
             continue;
         }
-        let address = SocketAddr::from(([0, 0, 0, 0], port));
-        let listener = match TcpListener::bind(address).await {
+        // One socket takes IPv6 and IPv4 alike; a system without IPv6 gets IPv4 alone.
+        let everywhere = SocketAddr::from((Ipv6Addr::UNSPECIFIED, port));
+        let listener = match TcpListener::bind(everywhere).await {
+            Ok(listener) => Ok(listener),
+            Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).await,
+        };
+        let listener = match listener {
             Ok(listener) => listener,
             Err(error) => {
                 tracing::warn!(%error, port, "the RTMP port did not open");
@@ -321,6 +326,9 @@ enum Door {
     Tls,
 }
 
+/// The pause after a connection that could not be taken.
+const ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Takes the broadcaster. Connections that have not shown the key yet get a few places and a
 /// short time, so nobody without the key can hold the door shut; a connection with the right key
 /// replaces the broadcast that runs, as WHIP does, so OBS reconnecting after a dropped network
@@ -336,8 +344,15 @@ async fn listen(
     let mut running = tokio::task::JoinSet::new();
     loop {
         while running.try_join_next().is_some() {}
-        let Ok((socket, peer)) = listener.accept().await else {
-            continue;
+        let (socket, peer) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                // Out of file descriptors, `accept` fails at once and again: without a pause the
+                // loop would take a whole processor core.
+                tracing::warn!(%error, "a broadcaster's connection could not be taken");
+                tokio::time::sleep(ACCEPT_PAUSE).await;
+                continue;
+            }
         };
         let Ok(place) = Arc::clone(&waiting).try_acquire_owned() else {
             drop(socket);
@@ -346,7 +361,7 @@ async fn listen(
         let app = Arc::clone(&app);
         let latest = Arc::clone(&latest);
         running.spawn(async move {
-            let ip = peer.ip();
+            let ip = peer.ip().to_canonical();
             // Counted before any work, a TLS handshake included.
             if !app.limiter.allow("whip", ip, TRIES, TRY_WINDOW_MS) {
                 return;

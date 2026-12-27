@@ -21,6 +21,7 @@ async fn show(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json
         "status": app.rtmp_ingest.status(),
         "tls_status": app.rtmp_ingest.tls_status(),
         "certificate_folder": app.config.data_dir.join(rtmp_ingest::CERTIFICATE_FOLDER),
+        "container": super::local::in_container(),
     })))
 }
 
@@ -38,5 +39,6 @@ async fn save(
         "status": app.rtmp_ingest.status(),
         "tls_status": app.rtmp_ingest.tls_status(),
         "certificate_folder": app.config.data_dir.join(rtmp_ingest::CERTIFICATE_FOLDER),
+        "container": super::local::in_container(),
     })))
 }

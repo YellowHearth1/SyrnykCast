@@ -103,12 +103,20 @@ pub fn parse_default_gateway(route_table: &str) -> Option<IpAddr> {
     })
 }
 
+/// The server runs in a container, where a port also has to be published to be reached.
+#[must_use]
+pub fn in_container() -> bool {
+    std::env::var_os("SYRNYKCAST_IN_CONTAINER").is_some()
+}
+
 /// The address connections from the host arrive from, when running in a container.
 ///
 /// Must be called before the filesystem is restricted.
 #[must_use]
 pub fn container_gateway() -> Option<IpAddr> {
-    std::env::var_os("SYRNYKCAST_IN_CONTAINER")?;
+    if !in_container() {
+        return None;
+    }
     parse_default_gateway(&std::fs::read_to_string("/proc/net/route").ok()?)
 }
 
