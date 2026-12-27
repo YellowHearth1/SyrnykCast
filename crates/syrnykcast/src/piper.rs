@@ -33,6 +33,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_WAV_BYTES: u64 = 16 * 1024 * 1024;
 /// Most voices listed.
 const MAX_VOICES: usize = 50;
+/// Requests waiting for their turn; more are refused rather than held, so a flood of requests
+/// cannot pile up behind one slow reading.
+const MAX_WAITING: usize = 8;
 
 /// One voice the reading page may choose.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,10 +63,13 @@ pub enum PiperError {
     /// The program failed or took too long.
     #[error("Голос сервера не зміг прочитати повідомлення.")]
     Failed,
+    /// Too many readings wait already.
+    #[error("Голос сервера зараз зайнятий, спробуйте трохи згодом.")]
+    Busy,
 }
 
 type Recent = VecDeque<(String, String)>;
-type Cache = VecDeque<((String, String), std::sync::Arc<Vec<u8>>)>;
+type Cache = VecDeque<((String, String), axum::body::Bytes)>;
 
 fn recent() -> &'static Mutex<Recent> {
     static RECENT_TEXTS: OnceLock<Mutex<Recent>> = OnceLock::new();
@@ -73,6 +79,29 @@ fn recent() -> &'static Mutex<Recent> {
 fn cache() -> &'static Mutex<Cache> {
     static READINGS: OnceLock<Mutex<Cache>> = OnceLock::new();
     READINGS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// One request waiting for, or holding, the turn; counted so that at most [`MAX_WAITING`] do.
+struct Waiting;
+
+static WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl Waiting {
+    fn enter() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        let before = WAITING.fetch_add(1, Ordering::AcqRel);
+        if before >= MAX_WAITING {
+            WAITING.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 fn one_at_a_time() -> &'static tokio::sync::Semaphore {
@@ -198,11 +227,7 @@ pub fn voices(data_dir: &Path) -> Vec<Voice> {
 ///
 /// # Errors
 /// [`PiperError`] says why nothing was spoken.
-pub async fn speak(
-    app: &App,
-    id: &str,
-    voice: &str,
-) -> Result<std::sync::Arc<Vec<u8>>, PiperError> {
+pub async fn speak(app: &App, id: &str, voice: &str) -> Result<axum::body::Bytes, PiperError> {
     let words = words_of(id).ok_or(PiperError::Unknown)?;
     let data_dir = app.config.data_dir.clone();
     let chosen = voices(&data_dir)
@@ -222,6 +247,7 @@ pub async fn speak(
         return Ok(wav);
     }
     let program = program(&data_dir).ok_or(PiperError::Missing)?;
+    let _waiting = Waiting::enter().ok_or(PiperError::Busy)?;
     let _turn = one_at_a_time()
         .acquire()
         .await
@@ -286,7 +312,7 @@ pub async fn speak(
     if !wav.starts_with(b"RIFF") {
         return Err(PiperError::Failed);
     }
-    let wav = std::sync::Arc::new(wav);
+    let wav = axum::body::Bytes::from(wav);
     if let Ok(mut cache) = cache().lock() {
         cache.push_back((key, wav.clone()));
         while cache.len() > CACHED {
@@ -294,4 +320,39 @@ pub async fn speak(
         }
     }
     Ok(wav)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_few_readings_wait_at_once() {
+        let held: Vec<Waiting> = (0..MAX_WAITING)
+            .map(|_| Waiting::enter().unwrap())
+            .collect();
+        assert!(Waiting::enter().is_none());
+        drop(held);
+        assert!(Waiting::enter().is_some());
+    }
+
+    #[test]
+    fn a_voice_name_cannot_leave_the_folder() {
+        let folder = std::env::temp_dir().join(format!(
+            "syrnyk-piper-names-{}",
+            crate::crypto::random_id().unwrap()
+        ));
+        std::fs::create_dir_all(folder.join("piper")).unwrap();
+        for name in ["good", "bad name", "évil"] {
+            std::fs::write(folder.join("piper").join(format!("{name}.onnx")), b"x").unwrap();
+            std::fs::write(
+                folder.join("piper").join(format!("{name}.onnx.json")),
+                br#"{"language": {"code": "uk_UA"}}"#,
+            )
+            .unwrap();
+        }
+        let found: Vec<String> = voices(&folder).into_iter().map(|voice| voice.id).collect();
+        assert_eq!(found, ["good"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

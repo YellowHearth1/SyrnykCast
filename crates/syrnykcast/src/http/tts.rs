@@ -65,6 +65,7 @@ async fn speech(
         .await
         .map_err(|error| match error {
             crate::piper::PiperError::Unknown => ApiError::NotFound,
+            crate::piper::PiperError::Busy => ApiError::TooMany,
             other => ApiError::BadRequest(other.to_string()),
         })?;
     Ok((
@@ -72,7 +73,7 @@ async fn speech(
             (header::CONTENT_TYPE, "audio/wav"),
             (header::CACHE_CONTROL, "private, max-age=600"),
         ],
-        wav.as_ref().clone(),
+        axum::body::Body::from(wav),
     )
         .into_response())
 }
