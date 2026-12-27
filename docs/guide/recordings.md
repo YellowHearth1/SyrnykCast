@@ -27,7 +27,7 @@ Recordings are off by default.
 ## How to turn it on
 
 1. Open the owner panel: **«Етер» → «Трансляція»** (Stream → Broadcast), the **«Записи етерів»** (Stream recordings)
-   card (under the «Етер на Twitch і YouTube» card).
+   card (under the «Етер на Twitch, YouTube й інші сервіси» card).
 2. Look at the **«Година запису ≈ … ГБ»** (An hour of recording ≈ … GB) line: the space one hour takes at the chosen
    quality. Next to it you see how much is free on the disk and how many hours of recording the space is enough for.
 3. Tick **«Записувати кожен етер»** (Record every stream).

@@ -21,6 +21,16 @@ const REFUSED_HOSTS: &[&str] = &["t.me", "telegram.me", "telegram.org", "vk.com"
 /// Country domains the project never links to.
 const REFUSED_SUFFIXES: &[&str] = &[".ru", ".su", ".xn--p1ai"];
 
+/// Whether the project keeps away from this host, by its name or its country domain.
+#[must_use]
+pub fn is_refused_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    REFUSED_HOSTS
+        .iter()
+        .any(|refused| host == *refused || host.ends_with(&format!(".{refused}")))
+        || REFUSED_SUFFIXES.iter().any(|suffix| host.ends_with(suffix))
+}
+
 /// Where the information came from. Each source has its own look on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -17,7 +17,7 @@ use crate::flv;
 use crate::h264::picture_size;
 use crate::mpegts::TsWriter;
 use crate::relay::QualityChoice;
-use crate::rtmp::{Endpoint, Publisher, RtmpError, Stage};
+use crate::rtmp::{AddressRule, Endpoint, Publisher, RtmpError, Stage};
 use crate::timeline::{Clock, Timing, clock_jumped, seconds};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -69,6 +69,8 @@ pub struct Target {
     pub quality: QualityChoice,
     /// AAC bitrate, one of [`AUDIO_KBPS`].
     pub audio_kbps: u32,
+    /// Which addresses the host may lead to; checked after its name is looked up.
+    pub allowed: AddressRule,
 }
 
 impl std::fmt::Debug for Target {
@@ -97,6 +99,8 @@ pub enum Problem {
     BadUrl,
     /// The host name was not found: no internet or no DNS.
     NoAddress,
+    /// The host leads into a private network, which the streamer did not allow for it.
+    PrivateAddress,
     /// The platform's server could not be reached.
     NoConnection,
     /// The secure connection failed, usually a wrong system clock or certificates.
@@ -526,6 +530,7 @@ impl Worker {
             endpoint,
             key: self.target.key.clone(),
             tls: Arc::clone(&self.tls),
+            allowed: self.target.allowed,
             stdout: Mutex::new(Some(stdout)),
             child: Arc::clone(&child),
             failed: Arc::clone(&failed),
@@ -623,6 +628,7 @@ struct Sending {
     endpoint: Endpoint,
     key: String,
     tls: Arc<ClientConfig>,
+    allowed: AddressRule,
     /// Taken once inside the runtime, where it can be turned into an asynchronous pipe.
     stdout: Mutex<Option<std::process::ChildStdout>>,
     child: Arc<Mutex<Child>>,
@@ -677,15 +683,21 @@ async fn send(sending: Sending) {
             return;
         }
     };
-    let mut publisher =
-        match Publisher::connect(&sending.endpoint, &sending.key, Arc::clone(&sending.tls)).await {
-            Ok(publisher) => publisher,
-            Err(error) => {
-                let (problem, words) = explain(&error);
-                sending.fail(problem, words);
-                return;
-            }
-        };
+    let mut publisher = match Publisher::connect(
+        &sending.endpoint,
+        &sending.key,
+        Arc::clone(&sending.tls),
+        sending.allowed,
+    )
+    .await
+    {
+        Ok(publisher) => publisher,
+        Err(error) => {
+            let (problem, words) = explain(&error);
+            sending.fail(problem, words);
+            return;
+        }
+    };
     let since_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
@@ -797,6 +809,7 @@ pub fn explain(error: &RtmpError) -> (Problem, String) {
     let problem = match error {
         RtmpError::BadUrl => Problem::BadUrl,
         RtmpError::Resolve(_) => Problem::NoAddress,
+        RtmpError::Forbidden => Problem::PrivateAddress,
         RtmpError::Connect(_) => Problem::NoConnection,
         RtmpError::Tls(_) => Problem::Tls,
         RtmpError::Handshake => Problem::NotRtmp,
@@ -1011,6 +1024,7 @@ mod tests {
             key: "abcd-efgh-ijkl".into(),
             quality: QualityChoice::High,
             audio_kbps: 160,
+            allowed: |_| true,
         };
         assert!(!format!("{target:?}").contains("abcd"));
         assert!(!ffmpeg_args(160).iter().any(|arg| arg.contains("abcd")));
@@ -1088,6 +1102,7 @@ mod tests {
             key: "test_key".into(),
             quality: QualityChoice::High,
             audio_kbps: 128,
+            allowed: |_| true,
         };
         let (restreamer, link) = Restreamer::start(
             "ffmpeg",
@@ -1254,6 +1269,7 @@ mod tests {
             key: "frozen_key".into(),
             quality: QualityChoice::High,
             audio_kbps: 128,
+            allowed: |_| true,
         };
         let (restreamer, link) = Restreamer::start(
             "ffmpeg",

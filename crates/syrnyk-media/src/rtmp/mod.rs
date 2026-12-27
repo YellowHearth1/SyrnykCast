@@ -59,6 +59,9 @@ const USER_PING_RESPONSE: u16 = 7;
 /// The window of unacknowledged bytes this side announces; the platforms send little.
 const WINDOW: u32 = 2_500_000;
 
+/// Decides whether the server may connect to an address a host name led to.
+pub type AddressRule = fn(std::net::IpAddr) -> bool;
+
 /// Where to publish: the address part of an RTMP link, without the stream key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
@@ -146,6 +149,9 @@ pub enum RtmpError {
     /// The host name was not found.
     #[error("the address {0} was not found")]
     Resolve(String),
+    /// The name leads only to addresses the streamer did not allow, such as a private network.
+    #[error("the address is not on the public internet")]
+    Forbidden,
     /// No TCP connection: refused, unreachable or no answer.
     #[error("no connection: {0}")]
     Connect(String),
@@ -255,8 +261,9 @@ impl Publisher {
         endpoint: &Endpoint,
         key: &str,
         tls: Arc<ClientConfig>,
+        allowed: AddressRule,
     ) -> Result<Self, RtmpError> {
-        let io = open(endpoint, tls).await?;
+        let io = open(endpoint, tls, allowed).await?;
         let mut session = Session {
             io,
             reader: ChunkReader::default(),
@@ -503,7 +510,11 @@ impl Drop for Publisher {
     }
 }
 
-async fn open(endpoint: &Endpoint, tls: Arc<ClientConfig>) -> Result<Box<dyn Io>, RtmpError> {
+async fn open(
+    endpoint: &Endpoint,
+    tls: Arc<ClientConfig>,
+    allowed: AddressRule,
+) -> Result<Box<dyn Io>, RtmpError> {
     let address = (endpoint.host.as_str(), endpoint.port);
     let addresses: Vec<_> =
         match tokio::time::timeout(STEP_TIMEOUT, tokio::net::lookup_host(address)).await {
@@ -513,9 +524,16 @@ async fn open(endpoint: &Endpoint, tls: Arc<ClientConfig>) -> Result<Box<dyn Io>
     if addresses.is_empty() {
         return Err(RtmpError::Resolve(endpoint.host.clone()));
     }
+    let found: Vec<_> = addresses
+        .into_iter()
+        .filter(|address| allowed(address.ip()))
+        .collect();
+    if found.is_empty() {
+        return Err(RtmpError::Forbidden);
+    }
     let mut last = RtmpError::Connect("no address".into());
     let mut tcp = None;
-    for address in addresses {
+    for address in found {
         match tokio::time::timeout(STEP_TIMEOUT, TcpStream::connect(address)).await {
             Ok(Ok(stream)) => {
                 tcp = Some(stream);

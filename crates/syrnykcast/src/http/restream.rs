@@ -1,10 +1,10 @@
-//! Routes of «Forwarding to Twitch and YouTube» (requirement В-483): the owner's choice, the
+//! Routes of «Forwarding to Twitch, YouTube and other services» (requirement В-483): the owner's choice, the
 //! stream keys and what the forwarders are doing. Keys only go in; the panel sees their ends.
 
 use super::{ApiError, ApiResult, Peer, client_ip, limit, require_owner};
 use crate::app::App;
-use crate::restreaming::{self, Destination, Forwarding, is_plausible_key};
-use axum::extract::State;
+use crate::restreaming::{self, Destination, Forwarding, Other, is_plausible_key};
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -18,6 +18,11 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/admin/restream/key", put(set_key))
         .route("/api/v1/admin/restream/fetch-key", post(fetch_key))
         .route("/api/v1/admin/restream/bandwidth-test", put(bandwidth_test))
+        .route("/api/v1/admin/restream/others", post(save_other))
+        .route(
+            "/api/v1/admin/restream/others/{id}",
+            axum::routing::delete(remove_other),
+        )
 }
 
 async fn overview(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -135,4 +140,48 @@ async fn fetch_key(
         }
         Err(refused) => Err(ApiError::BadRequest(refused.0)),
     }
+}
+
+#[derive(Deserialize)]
+struct OtherBody {
+    #[serde(flatten)]
+    other: Other,
+    /// A new key; empty keeps the stored one.
+    #[serde(default)]
+    key: String,
+}
+
+/// Adds another service or changes one.
+async fn save_other(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<OtherBody>,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    let name = body.other.name.clone();
+    restreaming::save_other(&app, body.other, &body.key)
+        .await?
+        .map_err(|refused| ApiError::BadRequest(refused.to_string()))?;
+    app.audit(&owner.display_name, "restream_other_saved", &name, "")
+        .await?;
+    Ok(Json(serde_json::to_value(restreaming::view(&app).await?)?))
+}
+
+async fn remove_other(
+    State(app): State<Arc<App>>,
+    Path(id): Path<u32>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let owner = require_owner(&app, &headers).await?;
+    if !restreaming::remove_other(&app, id).await? {
+        return Err(ApiError::NotFound);
+    }
+    app.audit(
+        &owner.display_name,
+        "restream_other_removed",
+        &id.to_string(),
+        "",
+    )
+    .await?;
+    Ok(Json(serde_json::to_value(restreaming::view(&app).await?)?))
 }

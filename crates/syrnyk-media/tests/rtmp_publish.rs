@@ -153,7 +153,9 @@ fn check_received(dir: &Path) {
 
 async fn publish_all(endpoint: &Endpoint, key: &str, tls: Arc<ClientConfig>) {
     let tags = sample_tags();
-    let mut publisher = Publisher::connect(endpoint, key, tls).await.unwrap();
+    let mut publisher = Publisher::connect(endpoint, key, tls, |_| true)
+        .await
+        .unwrap();
     for tag in &tags {
         publisher.send(tag).await.unwrap();
     }
@@ -219,7 +221,8 @@ async fn rtmps_checks_the_certificate_and_then_carries_the_broadcast() {
     let (front, certificate) = tls_front(port).await;
     let endpoint = Endpoint::parse(&format!("rtmps://localhost:{front}/live")).unwrap();
     // The system does not trust this certificate, so the connection must not go ahead.
-    let refused = Publisher::connect(&endpoint, "key_over_tls", system_tls().unwrap()).await;
+    let refused =
+        Publisher::connect(&endpoint, "key_over_tls", system_tls().unwrap(), |_| true).await;
     assert!(
         matches!(refused, Err(RtmpError::Tls(_))),
         "{:?}",
@@ -374,7 +377,7 @@ async fn fake_platform(on_publish: OnPublish) -> u16 {
 async fn a_refused_key_comes_back_with_the_servers_words() {
     let port = fake_platform(OnPublish::Refuse).await;
     let endpoint = Endpoint::parse(&format!("rtmp://127.0.0.1:{port}/app")).unwrap();
-    let result = Publisher::connect(&endpoint, "wrong", system_tls().unwrap()).await;
+    let result = Publisher::connect(&endpoint, "wrong", system_tls().unwrap(), |_| true).await;
     match result {
         Err(RtmpError::Refused {
             stage,
@@ -393,7 +396,7 @@ async fn a_refused_key_comes_back_with_the_servers_words() {
 async fn a_connection_closed_at_the_key_is_told_apart() {
     let port = fake_platform(OnPublish::Drop).await;
     let endpoint = Endpoint::parse(&format!("rtmp://127.0.0.1:{port}/app")).unwrap();
-    let result = Publisher::connect(&endpoint, "wrong", system_tls().unwrap()).await;
+    let result = Publisher::connect(&endpoint, "wrong", system_tls().unwrap(), |_| true).await;
     assert_eq!(result.err(), Some(RtmpError::Closed(Stage::Publish)));
 }
 
@@ -401,7 +404,7 @@ async fn a_connection_closed_at_the_key_is_told_apart() {
 async fn no_server_and_no_address_are_told_apart() {
     let port = free_port();
     let endpoint = Endpoint::parse(&format!("rtmp://127.0.0.1:{port}/app")).unwrap();
-    let result = Publisher::connect(&endpoint, "key", system_tls().unwrap()).await;
+    let result = Publisher::connect(&endpoint, "key", system_tls().unwrap(), |_| true).await;
     assert!(
         matches!(result, Err(RtmpError::Connect(_))),
         "{:?}",
@@ -416,6 +419,18 @@ async fn no_server_and_no_address_are_told_apart() {
         }
     });
     let endpoint = Endpoint::parse(&format!("rtmp://127.0.0.1:{port}/app")).unwrap();
-    let result = Publisher::connect(&endpoint, "key", system_tls().unwrap()).await;
+    let result = Publisher::connect(&endpoint, "key", system_tls().unwrap(), |_| true).await;
     assert_eq!(result.err(), Some(RtmpError::Handshake));
+}
+
+#[tokio::test]
+async fn an_address_the_rule_refuses_is_never_connected_to() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let endpoint = Endpoint::parse(&format!("rtmp://localhost:{port}/live")).unwrap();
+    let public_only = |ip: std::net::IpAddr| !ip.is_loopback();
+    let result = Publisher::connect(&endpoint, "key", system_tls().unwrap(), public_only).await;
+    assert!(matches!(result, Err(RtmpError::Forbidden)));
+    let nobody = tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept());
+    assert!(nobody.await.is_err(), "no connection was made");
 }

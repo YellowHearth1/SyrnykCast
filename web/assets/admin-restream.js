@@ -23,6 +23,7 @@ const PROBLEMS = {
   not_h264: 'OBS надсилає відео не в H.264, а Twitch і YouTube через RTMP приймають H.264. В OBS виберіть кодувальник H.264 або увімкніть якості сервера й надсилайте платформі одну з них.',
   bad_url: 'Невідома адреса сервера платформи. Виберіть сервер зі списку й збережіть.',
   no_address: 'Сервер не знайшов адресу платформи: на комп\'ютері з SyrnykCast немає інтернету або не працює DNS.',
+  private_address: 'Адреса веде в приватну мережу. Якщо це ваш власний сервер у локальній мережі, поставте позначку «Сервіс у моїй локальній мережі».',
   no_connection: 'Сервер платформи не відповідає. Перевірте інтернет на комп\'ютері з SyrnykCast і чи брандмауер дозволяє вихідні з\'єднання на порт 443.',
   tls: 'Не вдалося встановити захищене з\'єднання з платформою. Найчастіше на комп\'ютері з SyrnykCast неправильний час або застарілі сертифікати системи (пакет ca-certificates).',
   not_rtmp: 'За цією адресою відповідає не сервер етерів. Виберіть сервер зі списку.',
@@ -46,7 +47,7 @@ function chosenLayer(layers, height) {
 /** What the forwarder does now, with warnings about what the platform will not like: `{style, text}` lines. */
 function stateLines(view, item) {
   const { state } = item;
-  const name = NAMES[item.destination];
+  const name = NAMES[item.destination] || item.name;
   const lines = [];
   if (!item.route.enabled) {
     lines.push({ style: 'note', text: `Пересилання на ${name} вимкнено.` });
@@ -90,7 +91,7 @@ function aiPart(name, current) {
       const { view, item } = current();
       const lines = stateLines(view, item);
       return {
-        place: `Панель автора → Трансляція → Етер на Twitch і YouTube → ${name}`,
+        place: `Панель автора → Трансляція → Етер на Twitch, YouTube й інші сервіси → ${name}`,
         doing: `Сервер SyrnykCast пересилає етер, який отримує з OBS, на ${name} (RTMPS; звук перетворює FFmpeg з Opus на AAC).`,
         expected: `Етер іде на ${name} без попереджень.`,
         happened: lines.filter((line) => line.style === 'err').map((line) => line.text).join(' '),
@@ -200,15 +201,55 @@ function destinationPart(view, item, refresh) {
   };
 }
 
+/** Another service that takes RTMP: its address and key, the quality and the sound. `item` is null for a new one. */
+function otherPart(view, item, refresh) {
+  const now = item || { id: 0, name: '', url: '', enabled: true, height: 0, audio_kbps: 160, local: false, key_hint: null };
+  const enabled = check('Пересилати етер сюди', now.enabled);
+  const name = input(now.name, { maxLength: 40, placeholder: 'Kick' });
+  const url = input(now.url, { spellcheck: false, autocomplete: 'off', placeholder: 'rtmps://сервер/app' });
+  const key = input('', { type: 'password', autocomplete: 'off', placeholder: now.key_hint ? `Збережено, закінчується на ${now.key_hint.slice(1)}` : 'Вставте ключ етеру' });
+  const height = el('select', {}, el('option', { value: '0', text: 'Оригінал з OBS', selected: !now.height }),
+    ...view.heights.map((value) => el('option', { value: String(value), text: `${value}p`, selected: now.height === value })));
+  const audio = el('select', {}, ...AUDIO.map((kbps) => el('option', { value: String(kbps), text: `${kbps} кбіт/с`, selected: now.audio_kbps === kbps })));
+  const local = check('Сервіс у моїй локальній мережі', now.local);
+  const lines = (nextView, next) => stateView(nextView, { ...next, route: next, destination: 'other' });
+  const status = el('div', { class: 'stack-tight' }, ...(item ? lines(view, item) : []));
+  const save = el('button', { type: 'button', class: 'primary', text: item ? 'Зберегти сервіс' : 'Додати сервіс', onclick: async () => {
+    const result = await run(() => api('/api/v1/admin/restream/others', { method: 'POST', body: {
+      id: now.id, name: name.value, url: url.value, key: key.value, enabled: enabled.box.checked,
+      height: Number(height.value), audio_kbps: Number(audio.value), local: local.box.checked,
+    } }), 'Збережено. Якщо етер уже йде, сервіс почне отримувати його з наступного ключового кадру.');
+    if (result) refresh(result);
+  } });
+  const remove = item ? el('button', { type: 'button', class: 'danger', text: 'Видалити', 'aria-label': `Видалити ${item.name}`, onclick: async () => {
+    if (!confirm(`Видалити «${item.name}» разом із ключем? Пересилання туди зупиниться.`)) return;
+    const result = await run(() => api(`/api/v1/admin/restream/others/${item.id}`, { method: 'DELETE' }), 'Сервіс видалено.');
+    if (result) refresh(result);
+  } }) : null;
+  const fields = el('div', { class: 'stack' }, enabled, field('Назва', name),
+    field('Адреса сервера', url, 'Її показує сам сервіс поруч із ключем: «Stream URL» або «Server». Kick: Налаштування каналу → «Stream URL and Key». Краще rtmps://: тоді ключ іде зашифровано.'),
+    field('Ключ етеру', key), field('Якість', height), field('Звук', audio), local, el('div', { class: 'row' }, save, remove));
+  return {
+    id: now.id,
+    refresh: (nextView, next) => status.replaceChildren(...lines(nextView, next)),
+    node: item
+      ? el('fieldset', { class: 'alert-section stack' }, el('legend', { text: item.name }), status, el('details', {}, el('summary', { text: 'Змінити' }), fields))
+      : el('details', {}, el('summary', { text: 'Додати інший сервіс (Kick, власний сервер…)' }), fields),
+  };
+}
+
 /** The card in «Трансляція». */
 export function restreamCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
   let parts = [];
+  let others = [];
   let timer = null;
   const show = (view) => {
     const refresh = (next) => show(next);
     parts = view.destinations.map((item) => destinationPart(view, item, refresh));
-    const upload = view.destinations.filter((item) => item.route.enabled && item.key_hint).length;
+    others = view.others.map((item) => otherPart(view, item, refresh));
+    const upload = view.destinations.filter((item) => item.route.enabled && item.key_hint).length
+      + view.others.filter((item) => item.enabled && item.key_hint).length;
     const strongest = view.layers[0];
     // `replaceChildren` would write an empty part as the word «null», so empty parts are left out.
     box.replaceChildren(...[
@@ -221,6 +262,10 @@ export function restreamCard() {
         const result = await run(() => api('/api/v1/admin/restream', { method: 'PUT', body: { twitch, youtube } }), 'Збережено. Якщо етер уже йде, платформи почнуть отримувати його з наступного ключового кадру.');
         if (result) show(result);
       } }),
+      el('h3', { text: 'Інші сервіси' }),
+      el('p', { class: 'note', text: 'Будь-який сервіс, який дає адресу RTMP або RTMPS і ключ етеру: Kick, другий власний сервер та інші, до п\'яти одразу. Вони отримують той самий етер, а їхній чат сюди не йде.' }),
+      ...others.map((part) => part.node),
+      view.others.length < 5 ? otherPart(view, null, refresh).node : null,
     ].filter(Boolean));
   };
   const poll = async () => {
@@ -235,6 +280,7 @@ export function restreamCard() {
         const part = parts[index];
         if (part) part.refresh(view, item);
       });
+      for (const item of view.others) others.find((part) => part.id === item.id)?.refresh(view, item);
     } catch {
       // The next round tries again; the panel shows its own error when the server is gone.
     }
@@ -243,5 +289,5 @@ export function restreamCard() {
     show(view);
     timer = setInterval(poll, 4000);
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
-  return card('Етер на Twitch і YouTube', box);
+  return card('Етер на Twitch, YouTube й інші сервіси', box);
 }

@@ -41,7 +41,7 @@ In the creator's panel (in Ukrainian for now), section **Етер → Транс
 1. «Хто робить якості для глядачів» (Who makes qualities for viewers) → **Сервер SyrnykCast** (the SyrnykCast
    server), encoder «Самостійно (спершу відеокарта)» (automatically, video card first). The «Перевірити комп'ютер»
    (Check the computer) button shows which encoders work on the encoder computer and how fast.
-2. «Етер на Twitch і YouTube» (Streaming to Twitch and YouTube) → stream keys and ticks for the platforms you need
+2. «Етер на Twitch, YouTube й інші сервіси» (Streaming to Twitch and YouTube) → stream keys and ticks for the platforms you need
    ([step by step](restream.md)). For Twitch choose a server quality of 1080p or 720p if the original is
    above 6 Mbit/s.
 

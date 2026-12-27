@@ -27,7 +27,7 @@ Where it is already (first slice, 14.12.2026):
   site: Caddy, domain, ports, data folder), «Cloudflare Tunnel», «Динамічний DNS» (Dynamic DNS) and «Тунель до VPS»
   (Tunnel to the VPS: the WireGuard interface, the folder with the scripts, the check commands
   `ip address show wg-syrnyk` and `sudo wg show wg-syrnyk`).
-- **Owner panel → Broadcast → «Етер на Twitch і YouTube»** (Stream to Twitch and YouTube, 18.12.2026): for each
+- **Owner panel → Broadcast → «Етер на Twitch, YouTube й інші сервіси»** (Stream to Twitch and YouTube, 18.12.2026): for each
   platform, the ingest server, quality, sound, the end of the stream key, the FFmpeg check (`ffmpeg -version`) and how to
   send the stream to the platform with OBS alone or the obs-multi-rtmp plugin, if forwarding through the server does not
   suit you.

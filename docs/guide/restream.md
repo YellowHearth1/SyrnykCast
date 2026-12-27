@@ -26,7 +26,7 @@ encrypted and shows only its last four characters.
 
 **The simplest way is to take the key from the connected account.**
 
-1. Open the owner panel: «Етер» → «Трансляція» (Stream → Broadcast), the «Етер на Twitch і YouTube» (Stream to Twitch
+1. Open the owner panel: «Етер» → «Трансляція» (Stream → Broadcast), the «Етер на Twitch, YouTube й інші сервіси» (Stream to Twitch
    and YouTube) card.
 2. Press «Взяти ключ з Twitch» (Take the key from Twitch) or «Взяти ключ з YouTube» (Take the key from YouTube).
 
@@ -73,6 +73,23 @@ tells the platforms at once that the stream has ended.
 Settings changes take effect at once. If the stream is already running, the platform starts receiving it anew from the
 next keyframe, so there is a short break.
 
+## Other services: Kick, your own server and more
+
+Any service that gives an RTMP or RTMPS address and a stream key is added in the same card: «Інші сервіси» (Other
+services) → «Додати інший сервіс» (Add another service). You can have up to five at once.
+
+1. **«Назва» (Name)** — whatever suits you.
+2. **«Адреса сервера» (Server address)** — the service shows it next to the key, usually as "Stream URL" or "Server", for
+   example `rtmps://ingest.example.ua/app`. Kick shows it in the channel settings, "Stream URL and Key".
+3. **«Ключ етеру» (Stream key)** — from the same place. The site keeps it encrypted and shows only its end.
+4. Quality and sound are chosen as for Twitch.
+
+The server connects only to addresses on the internet. If the service runs in your local network, tick «Сервіс у моїй
+локальній мережі» (The service is in my local network). The chat of such services doesn't come to the site: only the
+broadcast is forwarded.
+
+An `rtmp://` address without the letter s sends the key as plain text. When a service gives both, take `rtmps://`.
+
 ## If something is wrong
 
 The card says what happened in plain words. Most often:
@@ -97,6 +114,6 @@ you.
 ## How it works
 
 The server gives the stream key to no other program: SyrnykCast itself keeps the connection to Twitch and YouTube
-(the RTMPS protocol, that is RTMP with encryption). FFmpeg gets only the picture and the sound, without the key. The server
-connects only to the ingest servers from the platforms' list, so the settings cannot point it at another address. The
-sound and the picture go with the same timestamps as in OBS, so they don't drift apart.
+(the RTMPS protocol, that is RTMP with encryption). FFmpeg gets only the picture and the sound, without the key. For Twitch
+and YouTube the server connects only to their own ingest servers, and for other services only to the address the owner
+typed. The sound and the picture go with the same timestamps as in OBS, so they don't drift apart.
