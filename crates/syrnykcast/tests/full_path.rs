@@ -17698,3 +17698,99 @@ fn slack_reads_no_mentions_or_hidden_links_from_a_viewer() {
         "глядач: &lt;!channel&gt; &lt;https://evil.example|банк&gt; &amp; ще"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_makes_downloads_and_restores_a_backup() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let path = "/api/v1/admin/backups";
+    assert_eq!(Browser::new(&h.base).get(path).await.0, 401);
+    let (status, made) = owner.post(path, json!({})).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["last"]["error"], "", "{made}");
+    let name = made["copies"][0]["name"].as_str().unwrap().to_owned();
+    let too_many = json!({"enabled": true, "every_days": 1, "keep": 31, "recordings": false});
+    assert_eq!(owner.put(path, too_many).await.0, 400);
+    let chosen = json!({"enabled": false, "every_days": 7, "keep": 2, "recordings": false});
+    let (status, saved) = owner.put(path, chosen.clone()).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["settings"], chosen);
+
+    let one = format!("{path}/{name}");
+    assert_eq!(Browser::new(&h.base).get(&one).await.0, 401);
+    let file = owner.raw(reqwest::Method::GET, &one, None).await;
+    assert_eq!(file.status(), 200);
+    let bytes = file.bytes().await.unwrap();
+    assert_eq!(
+        Some(bytes.len() as u64),
+        made["copies"][0]["bytes"].as_u64()
+    );
+    let missing = format!("{path}/syrnykcast-1.tar");
+    assert_eq!(owner.get(&missing).await.0, 404);
+
+    let (status, answer) = owner.post(&format!("{one}/restore"), json!({})).await;
+    assert_eq!(status, 200, "{answer}");
+    let pending = owner.get("/api/v1/admin/move").await.1["pending"].clone();
+    assert_eq!(pending["site"], h.app.config.origin(), "{pending}");
+    let left = owner.raw(reqwest::Method::DELETE, &one, None).await;
+    let left: Value = left.json().await.unwrap();
+    assert_eq!(left["copies"], json!([]), "{left}");
+
+    // «Місце на диску»: what takes it, and the database made smaller.
+    let (status, space) = owner.get("/api/v1/admin/space").await;
+    assert_eq!(status, 200, "{space}");
+    let kinds: Vec<&str> = space["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|part| part["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"database"), "{space}");
+    let (status, compacted) = owner.post("/api/v1/admin/space", json!({})).await;
+    assert_eq!(status, 200, "{compacted}");
+    assert_eq!(compacted["space"]["database_unused"], 0, "{compacted}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_broadcast_can_go_to_other_services_and_their_keys_never_come_back() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let path = "/api/v1/admin/restream/others";
+    let service = |id: u32, url: &str, key: &str| {
+        json!({"id": id, "name": "Kick", "url": url, "key": key, "enabled": true,
+            "height": 0, "audio_kbps": 160, "local": false})
+    };
+    let address = "rtmps://ingest.example.ua/app";
+    assert_eq!(
+        Browser::new(&h.base)
+            .post(path, service(0, address, "key"))
+            .await
+            .0,
+        401
+    );
+    let (status, refused) = owner.post(path, service(0, address, "")).await;
+    assert_eq!(status, 400, "no key: {refused}");
+    let (status, refused) = owner
+        .post(path, service(0, "https://example.ua", "key"))
+        .await;
+    assert_eq!(status, 400, "not RTMP: {refused}");
+    let (status, view) = owner
+        .post(path, service(0, address, "sk_secret_WXYZ"))
+        .await;
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(view["others"][0]["key_hint"], "…WXYZ", "{view}");
+    assert!(!view.to_string().contains("sk_secret"), "{view}");
+    let id = u32::try_from(view["others"][0]["id"].as_u64().unwrap()).unwrap();
+    // A change without a key keeps the stored one.
+    let (status, view) = owner
+        .post(path, service(id, "rtmp://ingest.example.ua/live", ""))
+        .await;
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(view["others"][0]["url"], "rtmp://ingest.example.ua/live");
+    assert_eq!(view["others"][0]["key_hint"], "…WXYZ");
+    let gone = owner
+        .raw(reqwest::Method::DELETE, &format!("{path}/{id}"), None)
+        .await;
+    let gone: Value = gone.json().await.unwrap();
+    assert_eq!(gone["others"], json!([]), "{gone}");
+}

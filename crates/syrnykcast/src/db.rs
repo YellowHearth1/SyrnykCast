@@ -121,6 +121,20 @@ pub struct Db {
     reader: Arc<Mutex<Connection>>,
 }
 
+/// How many migrations the database at `path` has had, without changing it; `None` when there is no
+/// database yet or it cannot be read.
+#[must_use]
+pub fn stored_version(path: &Path) -> Option<usize> {
+    if !path.is_file() {
+        return None;
+    }
+    let version: i64 = Connection::open(path)
+        .ok()?
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .ok()?;
+    usize::try_from(version).ok()
+}
+
 impl Db {
     /// Opens the database and applies pending migrations.
     ///

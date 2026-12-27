@@ -6,6 +6,7 @@ mod ai_report;
 mod alerts;
 pub(crate) mod auth;
 mod auto_replies;
+mod backups;
 mod badges;
 mod ban_evasion;
 mod channel_friends;
@@ -692,6 +693,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())
+        .merge(backups::routes())
         .merge(stickers::routes(&app))
         .merge(country_allowlist::routes())
         .merge(network::routes())

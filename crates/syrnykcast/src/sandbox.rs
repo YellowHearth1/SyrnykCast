@@ -63,17 +63,14 @@ fn existing(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 }
 
 /// Restricts this process and its future children to the listed locations: the system's programs and
-/// libraries to read, the data folder and `clips_dir`, the folder on another disk the owner chose
-/// for clips, to write.
+/// libraries to read, the data folder and `others`, the folders on other disks the owner chose for
+/// clips and backups, to write.
 ///
 /// Must be called before other threads start: Landlock applies per thread.
 ///
 /// # Errors
 /// Fails when the rules cannot be built or applied.
-pub fn restrict(
-    data_dir: &Path,
-    clips_dir: Option<&Path>,
-) -> Result<SandboxState, landlock::RulesetError> {
+pub fn restrict(data_dir: &Path, others: &[&Path]) -> Result<SandboxState, landlock::RulesetError> {
     crate::system_files::open();
     let mut read_only: Vec<PathBuf> = READ_ONLY.iter().map(PathBuf::from).collect();
     // A certificate bundle the operator chose for TLS, which may live outside /etc/ssl.
@@ -87,7 +84,7 @@ pub fn restrict(
         PathBuf::from("/dev/null"),
         PathBuf::from("/dev/urandom"),
     ];
-    read_write.extend(clips_dir.map(Path::to_owned));
+    read_write.extend(others.iter().map(|folder| folder.to_path_buf()));
     apply(read_only, read_write)
 }
 
@@ -166,7 +163,7 @@ mod tests {
             let (data, clips) = (base.join("data"), base.join("other-disk/clips"));
             std::fs::create_dir_all(&data).unwrap();
             std::fs::create_dir_all(&clips).unwrap();
-            if restrict(&data, Some(&clips)).unwrap() == SandboxState::Unavailable {
+            if restrict(&data, &[&clips]).unwrap() == SandboxState::Unavailable {
                 return;
             }
             std::fs::write(data.join("a"), b"x").unwrap();

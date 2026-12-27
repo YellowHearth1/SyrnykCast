@@ -2,7 +2,8 @@
 
 [Українською](update.uk.md)
 
-Before updating, make a [backup](backup.md). A new version may add tables to the database, and an old one will know
+Before an update that changes the database the server makes a [backup](backup.md) by itself; still, keep one of your own
+on another disk. A new version may add tables to the database, and an old one will know
 nothing about them.
 
 ## Docker

@@ -138,6 +138,7 @@ export async function movingPanel() {
       el('p', { text: `У теці даних лежать попередні дані: ${state.kept.join(', ')}. Коли переконаєтеся, що все працює, видаліть цю теку, щоб звільнити місце.` }))
     : null;
   return [
+    pending,
     card('Як перенести сайт',
       el('p', { text: 'Так переїжджають з комп\'ютера на VPS, з VPS на домашній сервер, з Docker на звичайну програму й навпаки. Переносяться люди, чат, налаштування, вигляд, емоджі, наліпки, нагороди, бали, гаманці, підписки, показані кліпи, голоси Piper, сертифікат RTMPS і зашифровані ключі сервісів, а записи етерів — якщо позначити.' }),
       el('ol', { class: 'plain-steps' },
@@ -161,6 +162,6 @@ export async function movingPanel() {
       commandRow('syrnykcast import --config /etc/syrnykcast/config.toml syrnykcast-move.tar'),
       el('p', { class: 'note', text: 'Перевірити архів, нічого не змінюючи:' }),
       commandRow('syrnykcast check-archive syrnykcast-move.tar')),
-    pending, kept, state.disk ? diskCard(state.disk) : null,
+    kept, state.disk ? diskCard(state.disk) : null,
   ].filter(Boolean);
 }

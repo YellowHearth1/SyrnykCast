@@ -54,13 +54,19 @@ fn isolate(config: &Config) -> Result<SandboxState, String> {
             tracing::warn!(%error, "the nudity filter's model that ships with SyrnykCast was not installed")
         }
     }
-    if let Some(clips) = &config.clips_dir
-        && syrnykcast::storage::missing_disk(clips).is_none()
-        && let Err(error) = std::fs::create_dir_all(clips)
-    {
-        tracing::warn!(%error, folder = %clips.display(), "the folder for clips could not be made");
+    let others: Vec<&std::path::Path> = [&config.clips_dir, &config.backup_dir]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::as_path)
+        .collect();
+    for folder in &others {
+        if syrnykcast::storage::missing_disk(folder).is_none()
+            && let Err(error) = std::fs::create_dir_all(folder)
+        {
+            tracing::warn!(%error, folder = %folder.display(), "the folder could not be made");
+        }
     }
-    sandbox::restrict(&config.data_dir, config.clips_dir.as_deref())
+    sandbox::restrict(&config.data_dir, &others)
         .map_err(|error| format!("не вдалося ввімкнути ізоляцію: {error}"))
 }
 
@@ -200,6 +206,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             tracing::warn!("this kernel has no Landlock: filesystem isolation is off")
         }
     }
+    syrnykcast::backups::before_update(&config);
     runtime()?
         .block_on(server::serve(config, helper))
         .map_err(|error| error.to_string())

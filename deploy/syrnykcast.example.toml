@@ -8,6 +8,8 @@ data_dir = "/var/lib/syrnykcast"
 # Clips kept on the site go here when they should live on another disk (В-143);
 # by default they stay in data_dir/clips/kept.
 # clips_dir = "/srv/stream-disk/syrnykcast-clips"
+# Backups the site makes by itself go here, best on another disk; by default data_dir/backups.
+# backup_dir = "/srv/backup-disk/syrnykcast"
 trusted_proxy = true
 
 [media]

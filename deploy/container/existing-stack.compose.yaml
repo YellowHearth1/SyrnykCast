@@ -26,6 +26,8 @@ services:
       - "127.0.0.1:${SYRNYKCAST_LOCAL_PORT:-8081}:8081/tcp"
     volumes:
       - syrnykcast_data:/data
+      # Backups on another disk: name its folder here and set SYRNYKCAST_BACKUP_DIR: /backups above.
+      # - /srv/backup-disk/syrnykcast:/backups
     networks:
       - internal
     read_only: true
@@ -35,6 +37,11 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 256
     mem_limit: 2g
+    # Docker keeps a container's log without a limit otherwise.
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
 
 volumes:
   syrnykcast_data:

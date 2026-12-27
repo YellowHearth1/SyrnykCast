@@ -168,6 +168,14 @@ async fn export(
         &manifest.total_bytes().to_string(),
     )
     .await?;
+    download(
+        file,
+        &format!("syrnykcast-move-{}.tar", day_of(syrnyk_bridge::now_ms())),
+    )
+}
+
+/// Sends an archive as a file to save.
+pub(super) fn download(file: tokio::fs::File, name: &str) -> ApiResult<Response> {
     // `fuse` lets the server poll the finished stream again without a panic (found in a browser).
     let body = Body::from_stream(
         futures_util::stream::unfold(file, |mut file| async move {
@@ -183,7 +191,6 @@ async fn export(
         })
         .fuse(),
     );
-    let day = chrono_day();
     let mut response = Response::new(body);
     let headers = response.headers_mut();
     headers.insert(
@@ -192,18 +199,16 @@ async fn export(
     );
     headers.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!(
-            "attachment; filename=\"syrnykcast-move-{day}.tar\""
-        ))
-        .map_err(|_| ApiError::Internal)?,
+        HeaderValue::from_str(&format!("attachment; filename=\"{name}\""))
+            .map_err(|_| ApiError::Internal)?,
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
-/// Today as `2026-11-20`, for the file name.
-fn chrono_day() -> String {
-    let days = syrnyk_bridge::now_ms().div_euclid(86_400_000);
+/// The day of a moment as `2026-11-20`, for a file name.
+pub(super) fn day_of(at: i64) -> String {
+    let days = at.div_euclid(86_400_000);
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

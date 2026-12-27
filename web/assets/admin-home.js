@@ -2,6 +2,7 @@
 // and the newest channel events. Everything comes from /api/v1/admin/summary, counted on this server.
 import { api, el, formatTime, icon } from './common.js';
 import { card } from './admin-ui.js';
+import { spaceWarning } from './admin-space.js';
 import { noticeText, NOTICE_ICONS } from './chat.js';
 
 const PLATFORM_NAMES = { syrnykcast: 'Цей сайт', twitch: 'Twitch', youtube: 'YouTube' };
@@ -79,5 +80,6 @@ export async function homePanel() {
       : null,
     el('a', { href: '#alerts', text: 'Налаштувати сповіщення на екрані' }));
 
-  return [tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events];
+  const space = await api('/api/v1/admin/space').catch(() => null);
+  return [spaceWarning(space), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
 }

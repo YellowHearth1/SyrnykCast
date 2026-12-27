@@ -168,6 +168,10 @@ pub struct Config {
     /// `<data_dir>/clips/kept`. Set here, on the server's own computer, never from the panel.
     #[serde(default)]
     pub clips_dir: Option<PathBuf>,
+    /// Folder for the backups the site makes by itself, best on another disk; by default
+    /// `<data_dir>/backups`. Set here, on the server's own computer, never from the panel.
+    #[serde(default)]
+    pub backup_dir: Option<PathBuf>,
     /// Trust `X-Forwarded-For` from the reverse proxy.
     #[serde(default = "default_trusted_proxy")]
     pub trusted_proxy: bool,
@@ -294,6 +298,12 @@ impl Config {
             .map(|network| network.to_owned().into())
             .collect();
         let mut table = toml::Table::new();
+        if let Some(folder) = values
+            .get("SYRNYKCAST_BACKUP_DIR")
+            .filter(|value| !value.is_empty())
+        {
+            table.insert("backup_dir".into(), folder.clone().into());
+        }
         table.insert("base_url".into(), base_url.clone().into());
         table.insert("bind".into(), get("SYRNYKCAST_BIND", "0.0.0.0:8080").into());
         table.insert(
