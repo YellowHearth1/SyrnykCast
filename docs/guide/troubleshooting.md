@@ -71,6 +71,11 @@ Open `/check` from a phone without Wi-Fi.
   tries the page shows the stream the backup way, through the site's own address, a few seconds later, with a line
   about it over the video. The backup way takes the newest pieces of the clip buffer, so it works while the buffer is
   not switched off in «Записи» (Recordings), 90 seconds by default.
+- **The video stopped for everybody after an update, while the chat works:** since 27 December 2026 the server hands a
+  viewer's packets to the system in batches (UDP GSO) where the system says it can. A network card that cannot split
+  them is noticed and gets them one by one, but if the picture still does not come, start the server with the
+  environment variable `SYRNYK_MEDIA_NO_GSO=1` (for systemd: `Environment=SYRNYK_MEDIA_NO_GSO=1` in the service, then
+  restart it), and tell us which network card the computer has.
 
 If the address on the router's page differs from the one an outside service shows, the provider probably uses CGNAT. Ask
 for a separate public address or rent a VPS.
