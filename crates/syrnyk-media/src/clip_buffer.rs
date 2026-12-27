@@ -246,6 +246,15 @@ pub struct BufferedClip {
     pub offset: f64,
 }
 
+/// The newest keyframe of the broadcast, as a fragmented MP4 that begins with it.
+#[derive(Debug)]
+pub struct KeyPicture {
+    /// The init piece and the piece the keyframe opens.
+    pub chunks: [Arc<[u8]>; 2],
+    /// When the broadcast's buffer began, which tells one broadcast from another.
+    pub broadcast: u64,
+}
+
 /// The last minutes of the broadcast in memory.
 pub struct ClipBuffer {
     stop: Arc<AtomicBool>,
@@ -310,6 +319,17 @@ impl ClipBuffer {
     #[must_use]
     pub fn problem(&self) -> Option<String> {
         self.ring().problem.clone()
+    }
+
+    /// The newest keyframe; `None` before the first complete piece.
+    #[must_use]
+    pub fn newest_picture(&self) -> Option<KeyPicture> {
+        let ring = self.ring();
+        let piece = ring.pieces.back()?;
+        Some(KeyPicture {
+            chunks: [ring.init.clone()?, Arc::clone(&piece.data)],
+            broadcast: ring.started_ms,
+        })
     }
 
     /// The init piece a media source takes first.

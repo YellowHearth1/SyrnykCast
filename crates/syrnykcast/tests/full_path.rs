@@ -6499,6 +6499,32 @@ async fn the_owner_learns_of_a_new_version_and_may_switch_the_look_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_shared_link_shows_the_channel_and_search_engines_skip_the_panel() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["site_name"] = json!("Кава й код");
+    settings["tagline"] = json!("Пишемо ігри");
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    let visitor = Browser::new(&h.base);
+    let page = |path: &'static str| {
+        let visitor = &visitor;
+        async move { visitor.raw(reqwest::Method::GET, path, None).await }
+    };
+    let html = page("/").await.text().await.unwrap();
+    assert!(html.contains("<meta property=\"og:title\" content=\"Кава й код\">"));
+    assert!(html.contains("<meta property=\"og:description\" content=\"Пишемо ігри\">"));
+    let studio = page("/studio").await.text().await.unwrap();
+    assert!(!studio.contains("og:title") && !studio.contains("{{"));
+    // Between broadcasts the picture is the channel's own.
+    let frame = page("/frame.jpg").await;
+    assert_eq!(frame.status(), 307);
+    assert_eq!(frame.headers()["location"], "/assets/syrnyk-512.png");
+    let robots = page("/robots.txt").await.text().await.unwrap();
+    assert!(robots.contains("Disallow: /admin\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn own_roles_open_only_their_part_of_the_panel_and_can_be_deleted() {
     let h = harness().await;
     let owner = owner(&h).await;

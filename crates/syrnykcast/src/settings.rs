@@ -202,6 +202,8 @@ pub struct SiteSettings {
     pub next_stream_note: String,
     /// Minutes a broadcast waits for OBS after its connection broke; 0 ends it at once.
     pub reconnect_minutes: u8,
+    /// During a broadcast anyone may see one picture of it, at most once a minute (`/frame.jpg`).
+    pub live_frame: bool,
     /// Seconds between messages of one person; zero disables slow mode.
     pub slow_mode_seconds: u32,
     /// Chat rules people agree to before their first message. Empty means no agreement is asked.
@@ -287,6 +289,7 @@ impl Default for SiteSettings {
             chat_goals: false,
             next_stream_note: String::new(),
             reconnect_minutes: DEFAULT_RECONNECT_MINUTES,
+            live_frame: true,
             slow_mode_seconds: 0,
             chat_rules: String::new(),
             chat_admission: ChatAdmission::default(),

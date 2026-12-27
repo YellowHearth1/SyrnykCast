@@ -588,6 +588,13 @@ async function rtmpDoor(session) {
     await until('live over RTMP', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live);
     // A viewer usually arrives some seconds into the broadcast, when the clip buffer holds a few pieces.
     await until('eight seconds in the clip buffer', async () => ((await (await fetch(`${base}/api/v1/rewind`)).json()).buffer?.pieces?.length || 0) >= 8, 30000);
+    // A link shared now shows a picture of the broadcast.
+    const frame = await until('a picture of the broadcast', async () => {
+      const answer = await fetch(`${base}/frame.jpg`, { redirect: 'manual' });
+      return answer.status === 200 && answer.headers.get('content-type') === 'image/jpeg' ? Buffer.from(await answer.arrayBuffer()) : null;
+    }, 20000);
+    writeFileSync(join(results, 'live-frame.jpg'), frame);
+    check(/og:image" content="[^"]+\/frame\.jpg\?\d+"/.test(await (await fetch(base)).text()), 'the picture in the link card');
     errors = errors.concat(await visit(session, '/', '#share', 'backup-way'));
     // WebKitGTK here has no WebRTC: the picture comes the backup way, the clip buffer's pieces.
     // Its media source plays H.264 with Opus only with gstreamer1.0-libav and -plugins-bad.

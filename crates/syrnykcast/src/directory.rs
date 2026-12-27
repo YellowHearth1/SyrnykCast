@@ -125,7 +125,12 @@ fn listing(app: &App, site: String, joined: i64) -> Listing {
         .as_ref()
         .or(settings.channel_avatar.as_ref());
     Listing {
-        image: picture.map(|hash| format!("{site}/avatars/{hash}")),
+        // While the broadcast runs the list shows a picture of it.
+        image: if crate::live_frame::allowed(app) {
+            Some(format!("{site}/frame.jpg"))
+        } else {
+            picture.map(|hash| format!("{site}/avatars/{hash}"))
+        },
         name: settings.site_name.clone(),
         title: if status.live {
             settings.stream_title.clone()

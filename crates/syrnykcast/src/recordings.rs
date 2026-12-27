@@ -257,6 +257,16 @@ fn buffer_view(app: &App) -> Option<BufferView> {
         .and_then(ClipBuffer::view)
 }
 
+/// The newest keyframe of the broadcast; `None` when the clip buffer is off or still empty.
+pub(crate) fn newest_picture(app: &App) -> Option<syrnyk_media::clip_buffer::KeyPicture> {
+    app.recordings
+        .buffer
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(ClipBuffer::newest_picture)
+}
+
 /// Whether the buffer holds the same broadcast as the recording: the distance between their
 /// first pictures by media time agrees with the distance by the wall clock. Then the buffer's
 /// times plus the returned shift are the recording's times.

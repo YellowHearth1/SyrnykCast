@@ -49,6 +49,7 @@ mod restream;
 mod rewards;
 mod rtmp_ingest;
 mod security;
+mod share;
 mod stats;
 mod stickers;
 mod subscriptions;

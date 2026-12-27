@@ -322,6 +322,8 @@ pub struct App {
     pub chat_limits: Mutex<HashMap<String, SlidingWindow>>,
     /// Held while a backup is made, so two never run at once.
     pub backup_turn: tokio::sync::Mutex<()>,
+    /// The last picture of the broadcast (`/frame.jpg`).
+    pub live_frame: crate::live_frame::FrameCache,
     /// The broadcast on now, also while OBS is reconnecting.
     pub broadcast: crate::lifecycle::BroadcastState,
     /// What each person uploaded into their packs today (`packs::check_today`).

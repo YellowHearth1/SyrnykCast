@@ -214,6 +214,11 @@ waiting.
   the site longer than the set time (a day by default) can write, and stickers and links are off for everyone. The
   switches do not stop moderators or the owner. Twitch and YouTube have their own chat modes: the «Режими чату» (Chat
   modes) button in the Studio changes them.
+- **«Картка посилання на сайт»** (The card of a link to the site): when somebody sends a link to your site in Fluxer,
+  Discord or Telegram, a card with the channel's name, short description and banner appears under it. During a stream it
+  shows the stream's title, the game and a frame of the stream no older than a minute (the `/frame.jpg` address). Apps
+  show the same frame in the shared SyrnykCast list. You can switch the frame off; there is none either when the stream is
+  only for people who signed in or when «Режим фільму» (Film mode) is on.
 - **«Версія»** (Version): which version of SyrnykCast runs on the server. Once a day the server asks GitHub whether a
   newer one is out and tells you on the panel's home page and by a webhook with the «Нагадування безпеки» (Security
   reminder) event. It updates nothing by itself: see [updating](update.md). The same card switches the look off.

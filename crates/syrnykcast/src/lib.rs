@@ -54,6 +54,7 @@ pub mod lifecycle;
 pub mod link_previews;
 pub mod link_safety;
 pub mod linked;
+pub mod live_frame;
 pub mod media_requests;
 pub mod memorial;
 pub mod menu_usage;

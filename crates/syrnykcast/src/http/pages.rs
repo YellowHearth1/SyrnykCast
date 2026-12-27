@@ -69,6 +69,8 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/look", get(channel_look))
         .route("/manifest.webmanifest", get(manifest))
         .route("/sw.js", get(service_worker))
+        .route("/robots.txt", get(super::share::robots))
+        .route("/frame.jpg", get(super::share::frame))
         .route("/feed.rss", get(rss))
         .route("/feed.atom", get(atom))
         .route("/api/v1/status", get(status))
@@ -205,6 +207,7 @@ fn render_page(app: &App, name: &str, footer_note: &str) -> Response {
     };
     let site = app.site();
     let html = template
+        .replace("{{SHARE_TAGS}}", &super::share::page_tags(app, name))
         .replace("{{SITE_NAME}}", &escape(site.site_name.as_str()))
         .replace("{{TAGLINE}}", &escape(site.tagline.as_str()))
         .replace("{{BOT_NAME}}", &escape(site.bot_name.as_str()))
