@@ -40,6 +40,10 @@ Ko-fi pays in dollars and other currencies, never in hryvnias, so you decide wha
 - The viewer writes their subscription code (`SC-…`) from the «Підписка» (Subscription) page into the payment's message.
   A membership payment of a matched level gives that tier for a month; any other payment tops up the wallet at the rate
   and counts towards a fundraising goal, like a Donatello donation. Without a code the payment only shows in the chat.
+- The code is needed only in the first membership payment: the site recognises the next ones by the payer's e-mail. The
+  e-mail itself is not kept, only its hash made with the server's secret.
+- A month of another tier doesn't change what was paid before: the higher tier runs first and the lower one follows it.
+  The viewer sees this in the subscription window.
 - The same payment sent again by the service gives nothing twice. On a completely free site payments stay plain
   donations.
 

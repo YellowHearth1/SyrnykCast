@@ -15,6 +15,9 @@ plain words on the `/privacy` page.
   hash, next to the sign-in account. The marker itself and the e-mail itself are not in the database; everything is
   erased together with the account. Without sign-in the site gives no marker cookie. Why this exists and how the
   moderators' queue works is in [a banned person does not come back](ban-evasion.md).
+- **The payer of a membership.** The subscription code stands only in the first membership payment on Ko-fi or Buy Me a
+  Coffee. To recognise the next ones the site keeps the payer's e-mail as a hash made with the server's secret (table
+  `foreign_payers`); the e-mail itself is not in the database, and the hash is erased together with the account.
 - **What a person uses most** (В-638). For each account the site counts which bot commands, rewards for points, emoji
   and stickers the person picks: how many times and when last, up to a hundred in each menu (the `menu_usage` table).
   Only the person themselves sees the list, in the menu; it is erased together with the account. Nothing is counted

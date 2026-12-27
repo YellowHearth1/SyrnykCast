@@ -31,6 +31,7 @@ pub const TABLES: &[(&str, &str, &[&str])] = &[
     ("wallets", "person_id", &[]),
     ("wallet_entries", "person_id", &[]),
     ("subscriptions", "person_id", &[]),
+    ("subscription_later", "person_id", &[]),
     ("fluxer_roles", "person_id", &[]),
     ("request_time", "person_id", &[]),
     ("media_requests", "person_id", &[]),
@@ -60,6 +61,8 @@ pub const LEFT_OUT: &[&str] = &[
     "msg_mailboxes",
     "person_markers",
     "ban_evasion_notices",
+    // Only a keyed hash of the payer's address.
+    "foreign_payers",
 ];
 
 /// Everything the site keeps about `person_id`, table by table.

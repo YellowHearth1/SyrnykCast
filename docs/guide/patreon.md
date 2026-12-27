@@ -37,9 +37,10 @@ home network.
    came, the card shows the titles and numbers of the tiers Patreon sent: if Patreon sends no titles, match by number.
 3. The patron signs in to the site through Patreon with the same account they pay with.
 
-Each paid charge (`last_charge_status` «Paid») gives a month of the matched tier once, however often Patreon repeats
-the event. A patron with several tiers gets the highest tier of the site. A declined charge gives nothing. A patron who
-paid but has not signed in yet gets the month at their first sign-in, within 45 days. On a fully free site charges stay
+Each paid charge (`last_charge_status` «Paid») gives a month of the matched tier (12 months for a
+yearly membership) once, however often Patreon repeats the event. A patron with several tiers gets the highest tier of the site. A declined charge gives nothing. A patron who
+paid but has not signed in yet gets it at their first sign-in, within 45 days for each paid
+month. A month of another tier doesn't change what was paid before: the lower tier follows the higher one. On a fully free site charges stay
 chat lines.
 
 What Patreon puts in the event is taken from its documentation (December 2026); the path has not been tried on the
