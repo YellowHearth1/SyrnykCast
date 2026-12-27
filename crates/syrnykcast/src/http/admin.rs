@@ -1122,10 +1122,20 @@ struct SpellingBody {
 /// Checks one public text of the channel; only the owner may ask, so the chat never goes there.
 async fn check_spelling(
     State(app): State<Arc<App>>,
+    peer: Peer,
     headers: HeaderMap,
     Json(body): Json<SpellingBody>,
 ) -> ApiResult<Json<Value>> {
     require_owner(&app, &headers).await?;
+    // A public LanguageTool server takes about 20 checks a minute; a page pressing faster would
+    // only get the site's address refused there.
+    limit(
+        &app,
+        "spelling_check",
+        client_ip(&app, &headers, peer.0),
+        20,
+        MINUTE_MS,
+    )?;
     let mistakes = crate::spelling::check(&app, &body.text, &body.language)
         .await
         .map_err(spelling_error)?;
