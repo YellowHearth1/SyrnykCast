@@ -190,6 +190,9 @@ struct Attributes {
     last_charge_date: Option<String>,
     #[serde(default)]
     last_charge_status: Option<String>,
+    /// Months between charges: 1, or 12 for a membership paid for a year.
+    #[serde(default)]
+    pledge_cadence: Option<u32>,
 }
 
 /// The panel's view; `origin` is the site's own address.
@@ -383,7 +386,8 @@ async fn remember_tiers(app: &App, tiers: &[SeenTier]) -> Result<(), AppError> {
     Ok(())
 }
 
-/// A paid charge gives the patron a month of the matched tier, or waits for them to sign in.
+/// A paid charge gives the patron the months it covers in the matched tier, or waits for them to
+/// sign in.
 async fn give_tier(app: &App, document: &Document) -> Result<(), AppError> {
     let member = &document.data;
     let attributes = &member.attributes;
@@ -416,52 +420,51 @@ async fn give_tier(app: &App, document: &Document) -> Result<(), AppError> {
         return Ok(());
     }
     let payment = format!("pt-tier-{}-{charged}", shorten(&member.id, 40));
+    let months = attributes
+        .pledge_cadence
+        .unwrap_or(1)
+        .clamp(1, syrnyk_core::subscriptions::MAX_MONTHS);
     let stored_tier = i64::try_from(tier).unwrap_or(1);
     let now = now_ms();
+    let waiting = payment.clone();
     let person: Option<String> = app
         .db
         .run(move |db| {
-            let transaction = db.transaction()?;
-            let person: Option<String> =
-                rusqlite::OptionalExtension::optional(transaction.query_row(
-                    "SELECT person_id FROM identities WHERE provider = 'patreon' AND subject = ?1",
-                    [&user],
-                    |row| row.get(0),
-                ))?;
-            let outcome = match person {
-                Some(person) => {
-                    let fresh = transaction.execute(
-                        "INSERT OR IGNORE INTO foreign_payments (id, at) VALUES (?1, ?2)",
-                        params![payment, now],
-                    )? == 1;
-                    fresh.then_some(person)
-                }
-                None => {
-                    transaction.execute(
-                        "DELETE FROM patreon_waiting WHERE at < ?1",
-                        [now - WAIT_DAYS * DAY_MS],
-                    )?;
-                    transaction.execute(
-                        "INSERT OR REPLACE INTO patreon_waiting (user_id, payment, tier, at)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![user, payment, stored_tier, now],
-                    )?;
-                    None
-                }
-            };
-            transaction.commit()?;
-            Ok(outcome)
+            let person: Option<String> = rusqlite::OptionalExtension::optional(db.query_row(
+                "SELECT person_id FROM identities WHERE provider = 'patreon' AND subject = ?1",
+                [&user],
+                |row| row.get(0),
+            ))?;
+            if person.is_none() {
+                db.execute(
+                    "DELETE FROM patreon_waiting WHERE at < ?1 - months * ?2",
+                    [now, WAIT_DAYS * DAY_MS],
+                )?;
+                db.execute(
+                    "INSERT OR REPLACE INTO patreon_waiting (user_id, payment, tier, at, months)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![user, waiting, stored_tier, now, months],
+                )?;
+            }
+            Ok(person)
         })
         .await?;
     if let Some(person) = person {
-        grant_month(app, person, tier).await?;
+        grant(app, payment, person, tier, months).await?;
     }
     Ok(())
 }
 
-async fn grant_month(app: &App, person: String, tier: usize) -> Result<(), AppError> {
+async fn grant(
+    app: &App,
+    payment: String,
+    person: String,
+    tier: usize,
+    months: u32,
+) -> Result<(), AppError> {
+    let service = Service::Patreon.actor();
     if let Err(error) =
-        crate::subscriptions::grant(app, Service::Patreon.actor(), person, tier, 1).await?
+        crate::subscriptions::grant_paid(app, service, payment, person, tier, months).await?
     {
         tracing::warn!(%error, "a Patreon charge could not give its tier");
     }
@@ -477,32 +480,32 @@ pub async fn claim(app: &App, user_id: String, person: String) -> Result<(), App
         return Ok(());
     }
     let now = now_ms();
-    let tier: Option<i64> = app
+    let user = user_id.clone();
+    let waiting: Option<(String, i64, u32)> = app
         .db
         .run(move |db| {
-            let transaction = db.transaction()?;
-            let waiting: Option<(String, i64)> =
-                rusqlite::OptionalExtension::optional(transaction.query_row(
-                    "SELECT payment, tier FROM patreon_waiting WHERE user_id = ?1 AND at >= ?2",
-                    params![user_id, now - WAIT_DAYS * DAY_MS],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                ))?;
-            transaction.execute("DELETE FROM patreon_waiting WHERE user_id = ?1", [&user_id])?;
-            let tier = match waiting {
-                Some((payment, tier)) => (transaction.execute(
-                    "INSERT OR IGNORE INTO foreign_payments (id, at) VALUES (?1, ?2)",
-                    params![payment, now],
-                )? == 1)
-                    .then_some(tier),
-                None => None,
-            };
-            transaction.commit()?;
-            Ok(tier)
+            rusqlite::OptionalExtension::optional(db.query_row(
+                "SELECT payment, tier, months FROM patreon_waiting
+                 WHERE user_id = ?1 AND at >= ?2 - months * ?3",
+                params![user, now, WAIT_DAYS * DAY_MS],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            ))
         })
         .await?;
-    if let Some(tier) = tier.and_then(|tier| usize::try_from(tier).ok()) {
-        grant_month(app, person, tier).await?;
+    if let Some((payment, tier, months)) = waiting {
+        grant(
+            app,
+            payment,
+            person,
+            usize::try_from(tier).unwrap_or(1),
+            months,
+        )
+        .await?;
     }
+    // Only now: a failure above leaves the charge waiting for the next sign-in.
+    app.db
+        .run(move |db| db.execute("DELETE FROM patreon_waiting WHERE user_id = ?1", [user_id]))
+        .await?;
     Ok(())
 }
 

@@ -321,8 +321,29 @@ pub async fn connect(
     let me: Me = serde_json::from_value(get(app, token, "me", &[]).await?)
         .map_err(|_| DonatelloError::Unexpected("me".into()))?;
     let page = latest(app, token, 0).await?;
-    let seen: Vec<String> = page.into_iter().map(|donation| donation.pub_id).collect();
-    app.save_setting(SEEN_KEY, &seen).await?;
+    // A new key for a page watched before: what came since the last check still tops wallets up.
+    let known: Vec<String> = app.load_setting(SEEN_KEY).await?.unwrap_or_default();
+    let mut seen: VecDeque<String> = known.into();
+    if !seen.is_empty() {
+        for donation in page.iter().filter(|one| !seen.contains(&one.pub_id)) {
+            credit(app, donation).await?;
+        }
+        if page.len() >= PAGE_SIZE as usize
+            && !page.iter().any(|donation| seen.contains(&donation.pub_id))
+        {
+            catch_up(app, token, &mut seen).await?;
+        }
+    }
+    // Donatello lists the newest first.
+    for donation in page.into_iter().rev() {
+        if !seen.contains(&donation.pub_id) {
+            seen.push_back(donation.pub_id);
+        }
+    }
+    while seen.len() > SEEN_LIMIT {
+        seen.pop_front();
+    }
+    app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
     app.save_secret(
         SECRET_KEY.into(),
         &StoredKey {
@@ -340,7 +361,7 @@ pub async fn connect(
         error: String::new(),
     };
     app.donatello.set_status(Some(status.clone()));
-    let task = tokio::spawn(watch(Arc::clone(app), token.to_owned(), seen.into()));
+    let task = tokio::spawn(watch(Arc::clone(app), token.to_owned(), seen));
     app.donatello.replace_task(Some(task));
     Ok(status)
 }
@@ -435,13 +456,16 @@ async fn check(app: &App, token: &str, seen: &mut VecDeque<String>) -> Result<()
     // Donatello lists the newest first.
     fresh.reverse();
     for donation in fresh {
+        // The money first: counting twice does nothing, while a donation noted as seen too early
+        // would be lost if the server stopped in between.
+        credit(app, &donation).await?;
         seen.push_back(donation.pub_id.clone());
+        while seen.len() > SEEN_LIMIT {
+            seen.pop_front();
+        }
+        app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
         announce(app, donation).await?;
     }
-    while seen.len() > SEEN_LIMIT {
-        seen.pop_front();
-    }
-    app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
     Ok(())
 }
 
@@ -517,7 +541,6 @@ pub(crate) fn without_code(message: &str) -> String {
 }
 
 async fn announce(app: &App, donation: Donation) -> Result<(), AppError> {
-    credit(app, &donation).await?;
     let (name, words) = if donation.is_published {
         (
             shorten(&donation.client_name, MAX_NAME_CHARS),
@@ -1038,6 +1061,7 @@ pub async fn receive_callback(
         goal: body.goal,
         goal_widget_name: body.goal_widget_name,
     };
+    credit(app, &donation).await?;
     announce(app, donation).await?;
     app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;
     Ok(())

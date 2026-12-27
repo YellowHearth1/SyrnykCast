@@ -35,6 +35,19 @@ pub struct Status {
     pub films: i64,
     /// A trial the streamer gave until a chosen day.
     pub trial: bool,
+    /// Lower tiers already paid for, which follow when this one ends.
+    pub later: Vec<Later>,
+}
+
+/// Paid time of a tier that has not begun yet.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Later {
+    /// Tier number from 1.
+    pub tier: usize,
+    /// Tier name.
+    pub tier_name: String,
+    /// When it ends, Unix milliseconds.
+    pub expires_at: i64,
 }
 
 /// One subscriber in the public list under the stream.
@@ -53,7 +66,7 @@ pub struct Subscriber {
 }
 
 /// What a donation with a code gave.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Granted {
     /// Person who got the subscription.
     pub person_id: String,
@@ -129,6 +142,7 @@ pub(crate) fn refresh_allowance(
     person_id: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
+    begin_later(db, settings, person_id, now)?;
     let row: Option<(i64, i64, i64)> = db
         .query_row(
             "SELECT tier, run_started_at, quota_block FROM subscriptions WHERE person_id = ?1 AND expires_at > ?2",
@@ -227,23 +241,42 @@ pub async fn status(app: &App, person_id: String) -> Result<Option<Status>, AppE
     let settings = settings(app).await?;
     let now = now_ms();
     let shared = settings.clone();
-    let row = app
+    let (row, later) = app
         .db
         .run(move |db| {
             refresh_allowance(db, &shared, &person_id, now)?;
-            db.query_row(
+            let later: Vec<(i64, i64)> = db
+                .prepare("SELECT tier, ms FROM subscription_later WHERE person_id = ?1 ORDER BY tier DESC")?
+                .query_map([&person_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let row = db.query_row(
                 "SELECT tier, expires_at, months, request_seconds, films, trial FROM subscriptions WHERE person_id = ?1 AND expires_at > ?2",
                 params![person_id, now],
                 |row| Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get::<_, i64>(2)?, row.get(3)?, row.get(4)?, row.get::<_, bool>(5)?)),
             )
-            .optional()
+            .optional()?;
+            Ok((row, later))
         })
         .await?;
     Ok(row.map(
         |(tier, expires_at, months, request_seconds, films, trial)| {
             let tier = usize::try_from(tier).unwrap_or(1);
             let months = u32::try_from(months).unwrap_or(0);
+            let mut end = expires_at;
+            let later = later
+                .iter()
+                .map(|(tier, ms)| {
+                    end += ms;
+                    let tier = usize::try_from(*tier).unwrap_or(1);
+                    Later {
+                        tier,
+                        tier_name: tier_name(&settings, tier),
+                        expires_at: end,
+                    }
+                })
+                .collect();
             Status {
+                later,
                 tier,
                 tier_name: tier_name(&settings, tier),
                 expires_at,
@@ -333,6 +366,142 @@ fn extend(
     db.query_row(
         "SELECT months FROM subscriptions WHERE person_id = ?1",
         [person_id],
+        |row| row.get(0),
+    )
+}
+
+/// Paid time of the next tier begins this long before the running one ends, so that nobody is
+/// without a subscription for a minute between the two.
+const LATER_EARLY_MS: i64 = 90_000;
+/// How often subscriptions that are about to end are looked at.
+const LATER_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Lets paid time that waited begin once the tier before it has run out.
+fn begin_later(
+    db: &Connection,
+    settings: &SubscriptionSettings,
+    person_id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    loop {
+        let next: Option<(i64, i64, i64)> = db
+            .query_row(
+                "SELECT l.tier, l.ms, s.expires_at FROM subscription_later l
+                 JOIN subscriptions s ON s.person_id = l.person_id
+                 WHERE l.person_id = ?1 AND s.expires_at <= ?2 ORDER BY l.tier DESC LIMIT 1",
+                params![person_id, now + LATER_EARLY_MS],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((tier, ms, began)) = next else {
+            return Ok(());
+        };
+        let fresh = allowance(settings, usize::try_from(tier).unwrap_or(1));
+        db.execute(
+            "UPDATE subscriptions SET tier = ?2, expires_at = ?3, request_seconds = ?4, films = ?5,
+               run_started_at = ?6, quota_block = 0, updated_at = ?7, trial = 0 WHERE person_id = ?1",
+            params![person_id, tier, began + ms, fresh.seconds, fresh.films, began, now],
+        )?;
+        db.execute(
+            "DELETE FROM subscription_later WHERE person_id = ?1 AND tier = ?2",
+            params![person_id, tier],
+        )?;
+    }
+}
+
+/// Begins the paid time that waits, for people nobody asks about at that moment.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn begin_all_later(app: &App, now: i64) -> Result<(), AppError> {
+    let settings = settings(app).await?;
+    app.db
+        .run(move |db| {
+            let transaction = db.transaction()?;
+            let people: Vec<String> = transaction
+                .prepare(
+                    "SELECT DISTINCT l.person_id FROM subscription_later l
+                     JOIN subscriptions s ON s.person_id = l.person_id WHERE s.expires_at <= ?1",
+                )?
+                .query_map([now + LATER_EARLY_MS], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            for person in people {
+                begin_later(&transaction, &settings, &person, now)?;
+            }
+            transaction.commit()
+        })
+        .await?;
+    Ok(())
+}
+
+/// Looks every minute whether paid time that waits should begin.
+pub fn spawn_later(app: std::sync::Arc<App>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(LATER_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(error) = begin_all_later(&app, now_ms()).await {
+                tracing::warn!(%error, "subscriptions paid ahead could not begin");
+            }
+        }
+    })
+}
+
+/// Adds `months` that came from outside the site's own prices (a membership, a gift of the
+/// streamer) inside the caller's transaction. Time paid before keeps its tier: the higher tier runs
+/// first and the rest of the lower one follows it. Returns the months paid in all.
+fn give(
+    db: &Connection,
+    settings: &SubscriptionSettings,
+    person_id: &str,
+    tier: usize,
+    months: u32,
+    now: i64,
+) -> rusqlite::Result<i64> {
+    let Some(current) = running(db, person_id, now)? else {
+        return extend(db, settings, person_id, tier, months, now);
+    };
+    if months == 0 || current.tier == tier {
+        return extend(db, settings, person_id, tier, months, now);
+    }
+    let trial: bool = db.query_row(
+        "SELECT trial FROM subscriptions WHERE person_id = ?1",
+        [person_id],
+        |row| row.get(0),
+    )?;
+    let added = i64::from(months) * PERIOD_MS;
+    let (waits, ms) = if tier > current.tier {
+        (current.tier, current.expires_at - now)
+    } else {
+        (tier, added)
+    };
+    // What is left of a free trial does not wait: it was a look at the site, not paid time.
+    if tier < current.tier || !trial {
+        db.execute(
+            "INSERT INTO subscription_later (person_id, tier, ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT(person_id, tier) DO UPDATE SET ms = ms + excluded.ms",
+            params![person_id, i64::try_from(waits).unwrap_or(1), ms],
+        )?;
+    }
+    if tier > current.tier {
+        let fresh = allowance(settings, tier);
+        db.execute(
+            "UPDATE subscriptions SET tier = ?2, expires_at = ?3, request_seconds = ?4, films = ?5,
+               run_started_at = ?6, quota_block = 0, updated_at = ?6, trial = 0 WHERE person_id = ?1",
+            params![
+                person_id,
+                i64::try_from(tier).unwrap_or(1),
+                now + added,
+                fresh.seconds,
+                fresh.films,
+                now
+            ],
+        )?;
+    }
+    db.query_row(
+        "UPDATE subscriptions SET months = months + ?2 WHERE person_id = ?1 RETURNING months",
+        params![person_id, months],
         |row| row.get(0),
     )
 }
@@ -680,7 +849,8 @@ pub async fn grant_trial(
 }
 
 /// Gives `months` of `tier` for free, or with 0 months moves a running subscription to another
-/// tier, higher or lower. A tool for the streamer.
+/// tier, higher or lower. Months of another tier do not change the time paid before ([`give`]).
+/// A tool for the streamer.
 ///
 /// # Errors
 /// Returns the streamer's mistake, or fails when the database fails.
@@ -691,6 +861,36 @@ pub async fn grant(
     tier: usize,
     months: u32,
 ) -> Result<Result<Granted, GrantError>, AppError> {
+    let granted = grant_for(app, actor, None, person_id, tier, months).await?;
+    // Without a payment there is nothing that could have been counted before.
+    Ok(granted.map(|granted| granted.unwrap_or_default()))
+}
+
+/// Gives the months a payment on another service is worth, once for each payment: noting the
+/// payment and giving the months is one step, so a failure in between loses neither. `Ok(None)`
+/// when the payment gave its months before.
+///
+/// # Errors
+/// Returns why the months cannot be given, or fails when the database fails.
+pub async fn grant_paid(
+    app: &App,
+    service: &str,
+    payment: String,
+    person_id: String,
+    tier: usize,
+    months: u32,
+) -> Result<Result<Option<Granted>, GrantError>, AppError> {
+    grant_for(app, service, Some(payment), person_id, tier, months).await
+}
+
+async fn grant_for(
+    app: &App,
+    actor: &str,
+    payment: Option<String>,
+    person_id: String,
+    tier: usize,
+    months: u32,
+) -> Result<Result<Option<Granted>, GrantError>, AppError> {
     if app.site().free_site {
         return Ok(Err(GrantError::FreeSite));
     }
@@ -718,17 +918,26 @@ pub async fn grant(
             let Some(name) = name else {
                 return Ok(Err(GrantError::Unknown));
             };
+            if let Some(payment) = payment
+                && transaction.execute(
+                    "INSERT OR IGNORE INTO foreign_payments (id, at) VALUES (?1, ?2)",
+                    params![payment, now],
+                )? == 0
+            {
+                return Ok(Ok(None));
+            }
             refresh_allowance(&transaction, &shared, &person, now)?;
             if months == 0 && running(&transaction, &person, now)?.is_none() {
                 return Ok(Err(GrantError::NothingToChange));
             }
-            let total = extend(&transaction, &shared, &person, tier, months, now)?;
+            let total = give(&transaction, &shared, &person, tier, months, now)?;
             transaction.commit()?;
-            Ok(Ok((name, total)))
+            Ok(Ok(Some((name, total))))
         })
         .await?;
     let (name, total) = match result {
-        Ok(done) => done,
+        Ok(Some(done)) => done,
+        Ok(None) => return Ok(Ok(None)),
         Err(error) => return Ok(Err(error)),
     };
     app.audit(
@@ -747,7 +956,7 @@ pub async fn grant(
     };
     app.publish(crate::app::ServerEvent::ChannelGoalsChanged);
     crate::chat::announce_subscription(app, &granted).await?;
-    Ok(Ok(granted))
+    Ok(Ok(Some(granted)))
 }
 
 /// Ends the person's subscription now. The months stay counted; the wallet is not refunded, the
@@ -761,6 +970,10 @@ pub async fn revoke(app: &App, actor: &str, person_id: String) -> Result<bool, A
     let ended = app
         .db
         .run(move |db| {
+            db.execute(
+                "DELETE FROM subscription_later WHERE person_id = ?1",
+                [&person],
+            )?;
             db.execute(
                 "UPDATE subscriptions SET expires_at = ?2, request_seconds = 0, films = 0, updated_at = ?2
                  WHERE person_id = ?1 AND expires_at > ?2",

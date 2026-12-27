@@ -181,6 +181,7 @@ export function openSubscribe(offer, mine) {
       el('div', { class: 'row' }, el('h2', { class: 'grow', text: t('subscribeTitle') }), el('button', { type: 'button', text: t('close'), onclick: () => dialog.close() })),
       done ? el('p', { class: 'good', role: 'status', text: done }) : null,
       status ? el('p', { class: 'good', text: (status.trial ? t('trialUntil') : t('subscribedUntil')).replace('{tier}', status.tier_name).replace('{date}', until).replace('{months}', String(status.months)) }) : null,
+      ...(status?.later || []).map((next) => el('p', { class: 'note', text: t('subscribedLater').replace('{tier}', next.tier_name).replace('{date}', new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'long' }).format(new Date(next.expires_at))) })),
       status ? fluxerSection() : null,
       walletSection(offer, data, () => reload()),
       buySection(offer, data, reload)));

@@ -396,22 +396,15 @@ async fn take(
         return Ok(());
     }
     let id = movement.id();
-    let remembered = {
-        let mut seen = app
-            .privatbank
+    let seen = || {
+        app.privatbank
             .seen
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if seen.contains(&id) {
-            return Ok(());
-        }
-        seen.push_back(id.clone());
-        while seen.len() > SEEN_LIMIT {
-            seen.pop_front();
-        }
-        Vec::from(seen.clone())
+            .unwrap_or_else(PoisonError::into_inner)
     };
-    app.save_setting(SEEN_KEY, &remembered).await?;
+    if seen().contains(&id) {
+        return Ok(());
+    }
     let reference = format!("privat-{id}");
     if !app.site().free_site
         && let Ok(hryvnias) = u32::try_from(amount / 100)
@@ -419,6 +412,17 @@ async fn take(
         crate::fund_goal::count_donation(app, reference.clone(), hryvnias, "").await?;
         crate::wallet::credit_donation(app, reference.clone(), &movement.purpose, hryvnias).await?;
     }
+    // Noted only after the money is counted: counting twice does nothing, while a transfer noted
+    // too early would be lost if the server stopped in between.
+    let remembered = {
+        let mut seen = seen();
+        seen.push_back(id);
+        while seen.len() > SEEN_LIMIT {
+            seen.pop_front();
+        }
+        Vec::from(seen.clone())
+    };
+    app.save_setting(SEEN_KEY, &remembered).await?;
     if !announce {
         return Ok(());
     }

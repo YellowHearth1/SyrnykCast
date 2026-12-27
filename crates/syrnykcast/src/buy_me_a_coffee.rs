@@ -119,6 +119,18 @@ struct Payment {
     /// The membership level of a membership.
     #[serde(default)]
     membership_level_name: Option<String>,
+    /// The payer's address, to know them again next month.
+    #[serde(default)]
+    supporter_email: Option<String>,
+    /// `month` or `year`.
+    #[serde(default)]
+    duration_type: Option<String>,
+    /// Start of the paid period, Unix seconds, as a number or in quotes.
+    #[serde(default)]
+    current_period_start: Option<serde_json::Value>,
+    /// `active` while it is paid.
+    #[serde(default)]
+    status: Option<String>,
 }
 
 /// The panel's view; `origin` is the site's own address.
@@ -191,7 +203,7 @@ pub async fn receive(
     // One id per kind: a payment and a membership may share a number.
     let prefix = match event.kind.as_str() {
         "donation.created" => "d",
-        "membership.started" => "m",
+        "membership.started" | "membership.updated" => "m",
         "recurring_donation.started" => "r",
         _ => return Ok(Taken::Ignored),
     };
@@ -213,7 +225,20 @@ pub async fn receive(
     let amount = amount_of(&payment.amount)
         .and_then(|amount| crate::kofi::amount_text(&amount, &payment.currency))
         .ok_or(WebhookError::Malformed)?;
-    let paid_id = format!("bm-{prefix}-{}", payment.id);
+    // A membership keeps its number for years, so each paid period is a payment of its own.
+    let period = payment.current_period_start.as_ref().and_then(|start| {
+        start
+            .as_i64()
+            .or_else(|| start.as_str()?.trim().parse().ok())
+    });
+    let paid_id = match period {
+        Some(start) if prefix == "m" => format!("bm-m-{}-{start}", payment.id),
+        _ => format!("bm-{prefix}-{}", payment.id),
+    };
+    let renewal = event.kind == "membership.updated";
+    if renewal && (period.is_none() || payment.status.as_deref() != Some("active")) {
+        return Ok(Taken::Ignored);
+    }
     if let Some(digits) = amount_of(&payment.amount) {
         crate::foreign_support::credit(
             app,
@@ -226,9 +251,20 @@ pub async fn receive(
                 level: (prefix == "m")
                     .then_some(payment.membership_level_name.as_deref())
                     .flatten(),
+                months: if payment.duration_type.as_deref() == Some("year") {
+                    12
+                } else {
+                    1
+                },
+                payer: payment.supporter_email.as_deref(),
             },
         )
         .await?;
+    }
+    if renewal {
+        // The chat hears of new supporters, not of every change of a membership.
+        app.save_setting(LAST_AT_KEY, &now_ms()).await?;
+        return Ok(Taken::Ignored);
     }
     crate::chat::announce_donation(
         app,

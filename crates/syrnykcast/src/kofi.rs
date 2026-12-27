@@ -110,6 +110,9 @@ struct Payment {
     /// The membership tier of a membership payment.
     #[serde(default)]
     tier_name: Option<String>,
+    /// The payer's address, to know them again next month.
+    #[serde(default)]
+    email: Option<String>,
 }
 
 impl fmt::Debug for Payment {
@@ -220,6 +223,8 @@ pub async fn receive(app: &App, body: &[u8]) -> Result<Taken, WebhookError> {
             level: (payment.kind == "Subscription")
                 .then_some(payment.tier_name.as_deref())
                 .flatten(),
+            months: 1,
+            payer: payment.email.as_deref(),
         },
     )
     .await?;

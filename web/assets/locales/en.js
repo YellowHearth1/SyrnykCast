@@ -530,6 +530,7 @@ export default {
   perkBadge: 'a subscriber badge that grows with the months',
   tierMine: 'Your tier',
   // {tier} is the tier name; {date} is the last day of the subscription; {months} is months in total.
+  subscribedLater: 'Then, already paid: the «{tier}» tier until {date}.',
   subscribedUntil: 'You have «{tier}» until {date}, months in all: {months}.',
   fluxerTitle: 'Fluxer community',
   fluxerNote: 'Subscribers have a community on Fluxer. The invite works once and for a day.',

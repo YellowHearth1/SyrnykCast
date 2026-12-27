@@ -846,6 +846,7 @@ async fn patreon_identity(
     assert_eq!(query["fields[user]"], "full_name,vanity,image_url");
     let (id, vanity, name) = match headers["authorization"].to_str().unwrap() {
         "Bearer token-marta" => ("77", Value::Null, "Марта"),
+        "Bearer token-ivan" => ("99", json!("ivan"), "Іван"),
         _ => ("88", json!("taras"), "Тарас"),
     };
     Json(json!({
@@ -7083,6 +7084,14 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
     let other_account = json!({"type": "StatementItem", "data": {"account": "card-1", "statementItem": {
         "id": "c1", "time": now_s, "amount": 99_900, "currencyCode": 980, "comment": "зарплата"}}});
     assert_eq!(stranger.post(&path, other_account).await.0, 200);
+    // The bank's servers send no `Origin`: the secret address is what lets the push in.
+    let bank = reqwest::Client::new();
+    let push = |path: &str| bank.post(format!("{}{path}", h.base)).json(&pushed).send();
+    assert_eq!(push(&path).await.unwrap().status(), 200);
+    assert_eq!(
+        push("/api/v1/monobank/hook/guess").await.unwrap().status(),
+        404
+    );
     for _ in 0..2 {
         assert_eq!(stranger.post(&path, pushed.clone()).await.0, 200);
     }
@@ -12052,6 +12061,19 @@ async fn patreon_charges_give_a_tier_to_the_patron_who_signed_in_with_patreon() 
     );
     let his = taras.get("/api/v1/me/subscription").await.1;
     assert_eq!(his["status"]["tier"], 1, "{his}");
+    // A year paid at once gives the whole year, and waits for the patron longer than a month.
+    let mut year = charge("99", "555", Some("сирник"), december, "Paid");
+    year["data"]["attributes"]["pledge_cadence"] = json!(12);
+    assert_eq!(send("members:pledge:create", year).await, 200);
+    h.app
+        .db
+        .run(|db| db.execute("UPDATE patreon_waiting SET at = at - 90 * 86400000", []))
+        .await
+        .unwrap();
+    let late = Browser::new(&h.base);
+    late.oauth("/auth/start/patreon", "patreon", "ivan").await;
+    let theirs = late.get("/api/v1/me/subscription").await.1;
+    assert_eq!(theirs["status"]["months"], 12, "{theirs}");
     // A tier the streamer did not match gives nothing.
     assert_eq!(
         send(
@@ -17023,6 +17045,133 @@ async fn kofi_payments_give_what_the_streamer_set_to_the_viewer_with_the_code() 
         200
     );
     assert_eq!(balance().await, json!(160));
+}
+
+#[tokio::test]
+async fn a_membership_month_keeps_the_tier_of_time_paid_before() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let mut settings = owner.get("/api/v1/admin/subscriptions").await.1["settings"].clone();
+    settings["enabled"] = json!(true);
+    assert_eq!(
+        owner.put("/api/v1/admin/subscriptions", settings).await.0,
+        200
+    );
+    let token = "11111111-2222-3333-4444-555555555555";
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/kofi", json!({"token": token}))
+            .await
+            .0,
+        200
+    );
+    let levels = json!({"kofi_tiers": [{"name": "Big", "tier": 3}, {"name": "Small", "tier": 1}]});
+    assert_eq!(
+        owner.put("/api/v1/admin/foreign-support", levels).await.0,
+        200
+    );
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    let person = viewer.get("/api/v1/me").await.1["viewer"]["id"].clone();
+    let code = viewer.get("/api/v1/me/subscription").await.1["code"].clone();
+    let grant = json!({"person_id": person, "tier": 1, "months": 12});
+    let (status, given) = owner.post("/api/v1/admin/subscriptions/grant", grant).await;
+    assert_eq!(status, 200, "{given}");
+    let day = 24 * 3600 * 1000;
+    let left = |ends: &Value| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let days = (ends.as_i64().unwrap() - i64::try_from(now).unwrap()) as f64 / day as f64;
+        days.round() as i64
+    };
+    let send = |id: &str, tier: &str, message: &str, email: &str| {
+        let payment = json!({"verification_token": token, "message_id": id, "type": "Subscription",
+            "is_public": true, "from_name": "Olena", "message": message, "amount": "5.00",
+            "currency": "USD", "tier_name": tier, "email": email});
+        reqwest::Client::new()
+            .post(format!("{}/api/v1/kofi/webhook", h.base))
+            .form(&[("data", payment.to_string())])
+            .send()
+    };
+    let status = || async { viewer.get("/api/v1/me/subscription").await.1["status"].clone() };
+
+    // One month of the big tier: it runs now, and the year of the small one follows it.
+    let words = format!("Дякую! {}", code.as_str().unwrap());
+    let sent = send("a1", "Big", &words, "olena@example.com").await;
+    assert_eq!(sent.unwrap().status(), 200);
+    let now = status().await;
+    assert_eq!(now["tier"], 3, "{now}");
+    assert_eq!(left(&now["expires_at"]), 30, "{now}");
+    assert_eq!(now["later"][0]["tier"], 1, "{now}");
+    assert_eq!(left(&now["later"][0]["expires_at"]), 390, "{now}");
+    assert_eq!(now["months"], 13, "{now}");
+
+    // A month of the small one waits its turn too; the renewal of the big one comes without the
+    // code and is known by the payer's address, whatever its letter case.
+    let sent = send("a2", "Small", &words, "olena@example.com").await;
+    assert_eq!(sent.unwrap().status(), 200);
+    let sent = send("a3", "Big", "", "Olena@Example.com").await;
+    assert_eq!(sent.unwrap().status(), 200);
+    let now = status().await;
+    assert_eq!(now["tier"], 3, "{now}");
+    assert_eq!(left(&now["expires_at"]), 60, "{now}");
+    assert_eq!(left(&now["later"][0]["expires_at"]), 450, "{now}");
+    // Somebody else's payment without a code gives nothing.
+    let sent = send("a4", "Big", "", "taras@example.com").await;
+    assert_eq!(sent.unwrap().status(), 200);
+    assert_eq!(left(&status().await["expires_at"]), 60);
+
+    // Buy Me a Coffee tells of every paid period of a membership, also only the first with a code.
+    let secret = "whsec_test_test_test";
+    let bmc = json!({"token": secret});
+    assert_eq!(owner.put("/api/v1/admin/buy-me-a-coffee", bmc).await.0, 200);
+    let levels = json!({"kofi_tiers": [], "bmc_tiers": [{"name": "Big", "tier": 3}]});
+    let (saved, answer) = owner.put("/api/v1/admin/foreign-support", levels).await;
+    assert_eq!(saved, 200, "{answer}");
+    let period = |kind: &str, start: i64, note: &str| {
+        let body = json!({"type": kind, "live_mode": true, "data": {
+            "id": 7, "status": "active", "supporter_name": "Olena",
+            "supporter_email": "olena@example.com", "support_note": note, "amount": 5,
+            "currency": "USD", "membership_level_name": "Big", "duration_type": "month",
+            "current_period_start": start, "current_period_end": start + 2_592_000}})
+        .to_string();
+        let signature =
+            syrnykcast::crypto::hmac_sha256_hex(secret.as_bytes(), body.as_bytes()).unwrap();
+        reqwest::Client::new()
+            .post(format!("{}/api/v1/buy-me-a-coffee/webhook", h.base))
+            .header("X-Signature-Sha256", signature)
+            .body(body)
+            .send()
+    };
+    for (kind, start, note) in [
+        ("membership.started", 1_798_000_000, words.as_str()),
+        ("membership.updated", 1_798_000_000, ""),
+        ("membership.updated", 1_800_592_000, ""),
+        ("membership.updated", 1_800_592_000, ""),
+    ] {
+        assert_eq!(period(kind, start, note).await.unwrap().status(), 200);
+    }
+    assert_eq!(left(&status().await["expires_at"]), 120, "two paid periods");
+
+    // The big tier runs out: the small one goes on from that moment without a gap.
+    h.app
+        .db
+        .run(|db| {
+            db.execute(
+                "UPDATE subscriptions SET expires_at = expires_at - 121 * 86400000",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let now = status().await;
+    assert_eq!(now["tier"], 1, "{now}");
+    assert_eq!(left(&now["expires_at"]), 450 + 60 - 121, "{now}");
+    assert_eq!(now["later"], json!([]), "{now}");
+    assert_eq!(now["months"], 17, "{now}");
 }
 
 /// How many files the picture store holds.

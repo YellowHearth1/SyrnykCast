@@ -442,6 +442,9 @@ pub(crate) fn limit(
     }
 }
 
+/// [`crate::monobank::HOOK_PATH`] with the slash before the secret part.
+const MONOBANK_HOOK: &str = "/api/v1/monobank/hook/";
+
 /// Paths used by OBS, players, the streamer's programs and services such as Donatello. They
 /// authenticate with a key or a bearer token, never with the session cookie, and send no browser
 /// `Origin`.
@@ -451,6 +454,8 @@ fn is_token_path(path: &str) -> bool {
         || path.starts_with("/api/v1/app/")
         // Donatello's server sends donations here with its own key.
         || path == "/api/v1/donatello/callback"
+        // monobank calls the address with a secret part right after a transfer.
+        || path.starts_with(MONOBANK_HOOK)
         // Ko-fi's server sends donations here with the owner's verification token.
         || path == crate::kofi::WEBHOOK_PATH
         // Buy Me a Coffee's server signs the donations it sends here.

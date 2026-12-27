@@ -115,6 +115,54 @@ pub struct Paid<'a> {
     pub currency: &'a str,
     /// The membership level of a membership payment.
     pub level: Option<&'a str>,
+    /// Months a membership payment covers.
+    pub months: u32,
+    /// The payer's e-mail address, which the service sends with every payment. Only its keyed hash
+    /// is kept, and only for memberships.
+    pub payer: Option<&'a str>,
+}
+
+/// The person a membership payment belongs to: by the code in its words, or, since the code
+/// stands only in the first one, by the payer known from it.
+async fn person_of(app: &App, paid: &Paid<'_>) -> Result<Option<String>, AppError> {
+    let code = syrnyk_core::wallet::find_code(paid.message);
+    let payer = crate::ban_evasion::email_hash(app, paid.payer)
+        .await?
+        .map(|hash| format!("{}:{hash}", paid.service.actor()));
+    let now = now_ms();
+    Ok(app
+        .db
+        .run(move |db| {
+            use rusqlite::OptionalExtension;
+            let by_code: Option<String> = match code {
+                Some(code) => db
+                    .query_row(
+                        "SELECT person_id FROM wallet_codes WHERE code = ?1",
+                        [&code],
+                        |row| row.get(0),
+                    )
+                    .optional()?,
+                None => None,
+            };
+            let Some(payer) = payer else {
+                return Ok(by_code);
+            };
+            if let Some(person) = by_code {
+                db.execute(
+                    "INSERT INTO foreign_payers (payer, person_id, at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(payer) DO UPDATE SET person_id = ?2, at = ?3",
+                    params![payer, person, now],
+                )?;
+                return Ok(Some(person));
+            }
+            db.query_row(
+                "SELECT person_id FROM foreign_payers WHERE payer = ?1",
+                [&payer],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+        .await?)
 }
 
 /// The streamer's choice; nothing set until they set it.
@@ -224,7 +272,7 @@ pub(crate) fn tier_for(choice: &ForeignSupport, service: Service, level: &str) -
         .map(|entry| entry.tier)
 }
 
-/// Gives what the payment is worth on the site: a month of the matched tier, or a top-up.
+/// Gives what the payment is worth on the site: the paid months of the matched tier, or a top-up.
 ///
 /// # Errors
 /// Fails when the database fails.
@@ -237,33 +285,17 @@ pub async fn credit(app: &App, paid: Paid<'_>) -> Result<(), AppError> {
     if let Some(tier) = paid
         .level
         .and_then(|level| tier_for(&choice, paid.service, level))
-        && let Some(code) = syrnyk_core::wallet::find_code(paid.message)
+        && let Some(person) = person_of(app, &paid).await?
     {
-        let id = paid.id.to_owned();
-        let now = now_ms();
-        let person: Option<String> = app
-            .db
-            .run(move |db| {
-                let transaction = db.transaction()?;
-                let person: Option<String> =
-                    rusqlite::OptionalExtension::optional(transaction.query_row(
-                        "SELECT person_id FROM wallet_codes WHERE code = ?1",
-                        [&code],
-                        |row| row.get(0),
-                    ))?;
-                let fresh = person.is_some()
-                    && transaction.execute(
-                        "INSERT OR IGNORE INTO foreign_payments (id, at) VALUES (?1, ?2)",
-                        params![id, now],
-                    )? == 1;
-                transaction.commit()?;
-                Ok(person.filter(|_| fresh))
-            })
-            .await?;
-        if let Some(person) = person
-            && let Err(error) =
-                crate::subscriptions::grant(app, paid.service.actor(), person, tier, 1).await?
-        {
+        let granted = crate::subscriptions::grant_paid(
+            app,
+            paid.service.actor(),
+            paid.id.to_owned(),
+            person,
+            tier,
+            paid.months,
+        );
+        if let Err(error) = granted.await? {
             tracing::warn!(%error, "a membership payment could not give its tier");
         }
         return Ok(());

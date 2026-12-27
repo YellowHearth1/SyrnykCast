@@ -621,16 +621,23 @@ pub async fn receive_hook(app: &App, secret: &str, body: &[u8]) -> Result<(), Ho
 
 /// Counts a top-up once, whether the reader or the hook brought it: a fresh one with a chat line,
 /// an old one only into wallets and the goal.
+///
+/// The money is counted first and the top-up noted as seen after that: counting twice does
+/// nothing, while a top-up noted too early would be lost if the server stopped in between.
 async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
-    if movement.amount <= 0 {
-        return Ok(());
-    }
-    let remembered = {
-        let mut seen = app
-            .monobank
+    let seen = || {
+        app.monobank
             .seen
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    if movement.amount <= 0 || seen().contains(&movement.id) {
+        return Ok(());
+    }
+    credit(app, movement).await?;
+    let remembered = {
+        let mut seen = seen();
+        // The hook and the reader may bring it at the same moment.
         if seen.contains(&movement.id) {
             return Ok(());
         }
@@ -642,10 +649,9 @@ async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
     };
     app.save_setting(SEEN_KEY, &remembered).await?;
     if now_ms() - movement.time * 1000 <= FRESH_MS {
-        announce(app, movement).await
-    } else {
-        credit(app, movement).await
+        announce(app, movement).await?;
     }
+    Ok(())
 }
 
 /// Counts the top-ups not seen before, oldest first.
@@ -681,7 +687,6 @@ async fn credit(app: &App, movement: &Movement) -> Result<(), AppError> {
 }
 
 async fn announce(app: &App, movement: &Movement) -> Result<(), AppError> {
-    credit(app, movement).await?;
     crate::chat::announce_donation(
         app,
         crate::chat::Donation {

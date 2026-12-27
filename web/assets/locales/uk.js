@@ -530,6 +530,7 @@ export default {
   perkBadge: 'значок підписника, що росте з місяцями',
   tierMine: 'Ваш рівень',
   // {tier} is the tier name; {date} is the last day of the subscription; {months} is months in total.
+  subscribedLater: 'Далі вже оплачено рівень «{tier}» до {date}.',
   subscribedUntil: 'У вас «{tier}» до {date}, місяців разом: {months}.',
   fluxerTitle: 'Спільнота Fluxer',
   fluxerNote: 'Для передплатників є спільнота у Fluxer. Запрошення одноразове й діє добу.',
