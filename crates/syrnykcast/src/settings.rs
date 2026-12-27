@@ -151,6 +151,10 @@ impl DirectorySettings {
     }
 }
 
+/// How long a broadcast waits for OBS to reconnect unless the streamer changes it.
+pub const DEFAULT_RECONNECT_MINUTES: u8 = 2;
+/// The longest wait; a longer break is a new broadcast.
+pub const MAX_RECONNECT_MINUTES: u8 = 15;
 /// Longest chat message on a new site (В-700).
 pub const DEFAULT_MESSAGE_CHARS: usize = 1_000;
 /// The shortest limit a streamer may set: a sentence or two must always fit.
@@ -196,6 +200,8 @@ pub struct SiteSettings {
     pub chat_goals: bool,
     /// Announcement text.
     pub next_stream_note: String,
+    /// Minutes a broadcast waits for OBS after its connection broke; 0 ends it at once.
+    pub reconnect_minutes: u8,
     /// Seconds between messages of one person; zero disables slow mode.
     pub slow_mode_seconds: u32,
     /// Chat rules people agree to before their first message. Empty means no agreement is asked.
@@ -280,6 +286,7 @@ impl Default for SiteSettings {
             next_stream_at_ms: None,
             chat_goals: false,
             next_stream_note: String::new(),
+            reconnect_minutes: DEFAULT_RECONNECT_MINUTES,
             slow_mode_seconds: 0,
             chat_rules: String::new(),
             chat_admission: ChatAdmission::default(),
@@ -405,6 +412,7 @@ impl SiteSettings {
             })
             .take(MAX_SOCIAL_LINKS)
             .collect();
+        self.reconnect_minutes = self.reconnect_minutes.min(MAX_RECONNECT_MINUTES);
         self.slow_mode_seconds = self.slow_mode_seconds.min(3_600);
         self.chat_shield.sanitize();
         self.max_message_chars = self

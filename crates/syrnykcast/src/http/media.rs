@@ -197,6 +197,7 @@ async fn stop_publish(
 ) -> ApiResult<StatusCode> {
     check_stream_key(&app, &headers).await?;
     let id = take_session(&app, &token).ok_or(ApiError::NotFound)?;
+    app.broadcast.stopped_by_streamer();
     app.media.close(id);
     Ok(StatusCode::OK)
 }

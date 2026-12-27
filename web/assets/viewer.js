@@ -256,7 +256,7 @@ function showQualities(status) {
 
 function showStatus(status) {
   const live = $('#live');
-  live.textContent = status.live ? t('live') : t('offline');
+  live.textContent = status.live ? t('live') : t(status.returning ? 'reconnecting' : 'offline');
   live.classList.toggle('on', status.live);
   $('.channel-avatar-wrap').classList.toggle('is-live', status.live);
   const viewers = count(status.viewers, 'viewers');
@@ -271,13 +271,13 @@ function showStatus(status) {
   showUptime();
   // A finished broadcast closes the player first: the quality menu changes next, and its choice
   // must not go to a connection that is being closed.
-  if (!status.live) player.setLive(false);
+  if (!status.live) player.setLive(false, status.returning);
   $('#title').textContent = status.title;
   setMediaInfo({ title: status.title, channel: $('.cover-name').textContent, artwork: channelData?.avatar ? `/avatars/${channelData.avatar}` : '' });
   showQualities(status);
   showGame(status);
   const next = $('#next-stream');
-  next.hidden = status.live || !next.dataset.ready;
+  next.hidden = status.live || status.returning || !next.dataset.ready;
   if (status.live) player.setLive(true);
   showRewind(status.live);
 }

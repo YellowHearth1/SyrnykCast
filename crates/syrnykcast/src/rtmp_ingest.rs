@@ -447,6 +447,9 @@ async fn receive<S>(
             return;
         }
     };
+    if ended.as_ref().is_ok_and(|ended| ended.finished) {
+        app.broadcast.stopped_by_streamer();
+    }
     let detail = match &ended {
         Ok(_) => String::new(),
         Err(error) => error.to_string(),

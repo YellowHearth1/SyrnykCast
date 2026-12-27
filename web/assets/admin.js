@@ -856,7 +856,7 @@ function sitePanel() {
   const relay = { to_twitch: check('Пересилати чат у Twitch', s.relay.to_twitch), to_youtube: check('Пересилати чат у YouTube', s.relay.to_youtube), to_syrnykcast: check('Показувати чат платформ на сайті', s.relay.to_syrnykcast), notices: check('Розповідати іншим платформам про підписки, рейди й підтримку', s.relay.notices) };
   const catalogUrl = input(s.game_catalog_url, { type: 'url', inputMode: 'url', placeholder: 'https://' });
   const catalogName = input(s.game_catalog_name, { maxLength: 60 });
-  return [channelCard(), watchersCard(s), freeSiteCard(), siteLanguageCard(), spellingCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
+  return [channelCard(), watchersCard(s), reconnectCard(s), freeSiteCard(), siteLanguageCard(), spellingCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
     directoryCard(), pushCard(),
     card('Каталог ігор', field('Адреса каталогу', catalogUrl, 'Сторінки ігор і попередження беруться з цього сайту. На ваш сервер каталог не завантажується. Порожнє поле вимикає його.'), field('Назва джерела', catalogName),
       el('button', { type: 'button', text: 'Зберегти каталог', onclick: () => saveSettings((next) => Object.assign(next, { game_catalog_url: catalogUrl.value, game_catalog_name: catalogName.value })) })),
@@ -881,6 +881,14 @@ function watchersCard(s) {
     el('p', { class: 'note warn', text: 'Якщо етер іде ще й на Twitch чи YouTube, там його й далі бачать усі.' }),
     only,
     el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => saveSettings((next) => Object.assign(next, { members_only_stream: only.box.checked })) }));
+}
+
+/** How long a broadcast waits for OBS after its connection broke. */
+function reconnectCard(s) {
+  const wait = input(s.reconnect_minutes ?? 2, { type: 'number', min: 0, max: 15, step: 1 });
+  return card('Коли зв\'язок з OBS обривається',
+    field('Чекати на повернення OBS, хвилин', wait, 'OBS підключається знову сам. Поки сайт чекає, це той самий етер: Discord не отримує другого сповіщення, статистика не ділиться на кілька етерів, а межі нагород «на етер» не починаються спочатку. Глядачі бачать, що зв\'язок обірвався. Коли ви натискаєте в OBS «Зупинити трансляцію», етер завершується одразу. 0 — не чекати, найбільше 15.'),
+    el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => saveSettings((next) => Object.assign(next, { reconnect_minutes: Math.min(15, Math.max(0, Math.round(Number(wait.value) || 0))) })) }));
 }
 
 /** How many days the chat is kept (owner's decision of 25 December 2026). */

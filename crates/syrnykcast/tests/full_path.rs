@@ -17177,3 +17177,150 @@ async fn pictures_nothing_shows_leave_the_store_and_waiting_ones_stay_hidden() {
     );
     assert_eq!(stored_pictures(&h.app).await, held);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_obs_connection_goes_on_as_the_same_broadcast() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let hook = json!({"name": "x", "format": "discord", "url": format!("{}/hook", h.mock_base),
+        "events": ["stream_started", "stream_ended"], "allow_private": true});
+    assert_eq!(owner.post("/api/v1/admin/webhooks", hook).await.0, 200);
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let door = json!({"enabled": true, "port": port, "tls": false, "tls_port": port + 1});
+    let (status, door) = owner.put("/api/v1/admin/rtmp-ingest", door).await;
+    assert_eq!(status, 200, "{door}");
+    let key = owner.get("/api/v1/admin/overview").await.1["stream_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let until = async |live: bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let status = owner.get("/api/v1/status").await.1;
+            if status["live"] == live {
+                return status;
+            }
+            assert!(std::time::Instant::now() < deadline, "{status}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let streams = async || {
+        h.app
+            .db
+            .run(|db| {
+                db.query_row(
+                    "SELECT COUNT(*), SUM(ended_at IS NULL) FROM streams",
+                    [],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+            })
+            .await
+            .unwrap()
+    };
+    let hooks = || h.mock.lock().unwrap().webhook_bodies.len();
+    let go_live = || broadcaster_to(&format!("rtmp://127.0.0.1:{port}/live/{key}"), 60, false);
+
+    let mut obs = go_live();
+    let since = until(true).await["live_since_ms"].as_i64().unwrap();
+    // The connection breaks twice; OBS returns both times.
+    for _ in 0..2 {
+        obs.kill().unwrap();
+        obs.wait().unwrap();
+        let status = until(false).await;
+        assert_eq!(status["returning"], true, "{status}");
+        obs = go_live();
+        let status = until(true).await;
+        assert_eq!(status["returning"], false, "{status}");
+        // The relay and the record take their clocks a moment apart.
+        let now_since = status["live_since_ms"].as_i64().unwrap();
+        assert!((now_since - since).abs() < 1_000, "{since} {now_since}");
+    }
+    assert_eq!(streams().await, (1, 1));
+    assert_eq!(hooks(), 1);
+
+    // «Stop» in the streaming program ends the broadcast at once, without waiting.
+    let stopped = std::process::Command::new("kill")
+        .args(["-INT", &obs.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    obs.wait().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while streams().await != (1, 0) || hooks() != 2 {
+        assert!(std::time::Instant::now() < deadline, "still open");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let status = owner.get("/api/v1/status").await.1;
+    assert_eq!(
+        (status["live"].clone(), status["returning"].clone()),
+        (json!(false), json!(false))
+    );
+
+    // With no wait chosen every break is an end, as before.
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["reconnect_minutes"] = json!(0);
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    let mut obs = go_live();
+    until(true).await;
+    obs.kill().unwrap();
+    obs.wait().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while streams().await != (2, 0) {
+        assert!(std::time::Instant::now() < deadline, "still open");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broadcast_cut_off_with_the_power_ends_when_it_was_last_seen() {
+    let h = harness().await;
+    let hour = 60 * 60 * 1_000_i64;
+    let now = syrnyk_bridge::now_ms();
+    h.app
+        .db
+        .run(move |db| {
+            db.execute_batch(&format!(
+                "INSERT INTO streams (id, title, game, started_at, last_seen_at) VALUES
+                   ('seen', 'Вимкнули світло', '', {}, {}),
+                   ('old', 'До оновлення', '', {}, NULL),
+                   ('fresh', 'Сервер перезапустили', '', {}, {});
+                 INSERT INTO messages (id, platform, author_id, author_name, text, sent_at)
+                   VALUES ('m', 'syrnykcast', 'x', 'x', 'привіт', {});",
+                now - 72 * hour,
+                now - 70 * hour,
+                now - 100 * hour,
+                now - hour,
+                now - 5_000,
+                now - 99 * hour,
+            ))
+        })
+        .await
+        .unwrap();
+    syrnykcast::lifecycle::close_stale_records(&h.app)
+        .await
+        .unwrap();
+    let ended: Vec<Option<i64>> = h
+        .app
+        .db
+        .run(|db| {
+            db.prepare("SELECT ended_at FROM streams ORDER BY started_at")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .await
+        .unwrap();
+    // The one from before the update ends with its last chat line; OBS may still return to the last.
+    assert_eq!(ended, [Some(now - 99 * hour), Some(now - 70 * hour), None]);
+}

@@ -58,6 +58,7 @@ pub struct Ingest<S> {
     pending: VecDeque<Message>,
     received: u64,
     acknowledged: u64,
+    finished: bool,
     /// The stream's name without the key, for the logs: the part after the key's `?`, if any.
     pub app: String,
 }
@@ -79,6 +80,7 @@ where
         pending: VecDeque::new(),
         received: 0,
         acknowledged: 0,
+        finished: false,
         app: String::new(),
     };
     loop {
@@ -277,6 +279,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Ingest<S> {
                         let values = command_values(&message);
                         let name = values.first().and_then(Value::as_str).unwrap_or_default();
                         if matches!(name, "deleteStream" | "FCUnpublish" | "closeStream") {
+                            self.finished = true;
                             return Ok(None);
                         }
                     }
@@ -292,6 +295,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Ingest<S> {
                 Err(_) => return Err(RtmpError::Timeout(Stage::Streaming)),
             }
         }
+    }
+
+    /// The streamer pressed «Stop»: the program said the broadcast is over. A connection that
+    /// only broke says nothing.
+    pub const fn finished(&self) -> bool {
+        self.finished
     }
 
     /// Reads from the network into `pending`; `false` once the other side closed.

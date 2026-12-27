@@ -22,6 +22,16 @@ use tokio_tungstenite::tungstenite::Message;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 /// A live note is renewed at least this often, well inside the relays' one-hour staleness rule.
 const RENEW_EVERY_MS: i64 = 10 * 60 * 1_000;
+/// A note that says «offline» does not go stale, so it is renewed once a day.
+const RENEW_OFFLINE_EVERY_MS: i64 = 24 * 60 * 60 * 1_000;
+
+const fn renew_every(live: bool) -> i64 {
+    if live {
+        RENEW_EVERY_MS
+    } else {
+        RENEW_OFFLINE_EVERY_MS
+    }
+}
 /// A slow relay must not hold the others up.
 const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 /// Encrypted with the other secrets; it only proves that notes come from this site.
@@ -107,7 +117,9 @@ fn public_site(app: &App) -> Option<String> {
 
 fn listing(app: &App, site: String, joined: i64) -> Listing {
     let settings = app.site();
-    let status = crate::lifecycle::public_status(app);
+    let mut status = crate::lifecycle::public_status(app);
+    // A break while OBS reconnects is not the end: the list would say «offline» and «live» again.
+    status.live |= status.returning;
     let picture = settings
         .channel_banner
         .as_ref()
@@ -256,9 +268,9 @@ pub async fn publish(app: &App, force: bool) -> Result<DirectoryStatus, AppError
         listing.viewers / 10
     );
     let now = now_ms();
-    let due = previous.published_at_ms.is_none_or(|last| {
-        now - last >= RENEW_EVERY_MS || (!listing.live && now - last >= RENEW_EVERY_MS * 6 * 24)
-    });
+    let due = previous
+        .published_at_ms
+        .is_none_or(|last| now - last >= renew_every(listing.live));
     if !force && fingerprint == previous.fingerprint && !due {
         return Ok(previous);
     }

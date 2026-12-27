@@ -54,6 +54,7 @@ export default {
   // {n} is the film's length in minutes.
   filmMinutes: '{n} min',
   // Shown in: player, viewer page.
+  returning: 'The streamer lost the connection. The stream goes on by itself as soon as OBS connects again.',
   waiting: 'Offline right now. This page connects by itself when the stream starts.',
   // Shown in: chat, player, points menu.
   connecting: 'Connecting…',
@@ -220,6 +221,7 @@ export default {
   live: 'LIVE',
   // A small label over the player: at most 10 characters.
   offline: 'OFFLINE',
+  reconnecting: 'CONNECTION LOST',
   // A word after a number that the site writes itself; most places use viewersOne/Few/Many.
   viewers: 'viewers',
   subscribersTitle: 'Channel subscribers',

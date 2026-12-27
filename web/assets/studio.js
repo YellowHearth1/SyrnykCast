@@ -31,7 +31,7 @@ function showConnections() {
 }
 
 function showStatus(status) {
-  $('#live').textContent = status.live ? 'НАЖИВО' : 'НЕ В ЕТЕРІ';
+  $('#live').textContent = status.live ? 'НАЖИВО' : status.returning ? 'ЧЕКАЄМО НА OBS' : 'НЕ В ЕТЕРІ';
   $('#live').classList.toggle('on', status.live);
   $('#viewers').textContent = status.live ? `${status.viewers} на сайті` : '';
   for (const [id, value] of [['#title', status.title], ['#game', status.game], ['#game-url', status.game_url]]) {

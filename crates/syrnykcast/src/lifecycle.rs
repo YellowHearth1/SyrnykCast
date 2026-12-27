@@ -1,19 +1,69 @@
 //! Follows the media relay and turns state changes into stream records and notifications.
+//!
+//! A home connection breaks now and then, and OBS reconnects by itself. So when the connection
+//! breaks, the broadcast waits for the minutes the streamer chose: if OBS returns, it is the same
+//! broadcast, with one record, one «live» notice and the same limits «per stream». When the
+//! streamer presses «Stop» in OBS, the broadcast ends at once.
 
 use crate::app::{App, AppError, ServerEvent};
 use crate::crypto::random_id;
 use crate::webhooks::{Job, enqueue};
 use serde::Serialize;
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use syrnyk_bridge::now_ms;
 use syrnyk_media::{RelayStatus, relay::LayerStatus};
+use tokio::time::Instant;
+
+/// How often the record notes that the broadcast is still on.
+const SEEN_EVERY: Duration = Duration::from_secs(60);
+/// The relay notices within this time that the streamer stopped.
+const STOP_REACHES: Duration = Duration::from_secs(10);
+
+/// What the rest of the server knows about the broadcast beyond the relay's own state.
+#[derive(Debug, Default)]
+pub struct BroadcastState {
+    /// When the streamer last ended a broadcast from OBS.
+    stopped: Mutex<Option<Instant>>,
+    /// Start of the broadcast on now, and whether it waits for OBS.
+    now: Mutex<Option<(i64, bool)>>,
+    /// Wakes [`run`]: the relay may notice the closed connection first.
+    wake: tokio::sync::Notify,
+}
+
+impl BroadcastState {
+    /// OBS said that the broadcast is over, so nothing waits for it to come back.
+    pub fn stopped_by_streamer(&self) {
+        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        self.wake.notify_one();
+    }
+
+    fn take_stopped(&self) -> bool {
+        self.stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_some_and(|at| at.elapsed() < STOP_REACHES)
+    }
+
+    fn now(&self) -> Option<(i64, bool)> {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, current: Option<&Broadcast>) {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) =
+            current.map(|broadcast| (broadcast.started_ms, broadcast.lost.is_some()));
+    }
+}
 
 /// What every visitor may know about the stream.
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicStatus {
     /// Broadcasting now.
     pub live: bool,
+    /// The connection with OBS broke and the broadcast waits for it to come back.
+    pub returning: bool,
     /// Title.
     pub title: String,
     /// Game or category.
@@ -40,49 +90,95 @@ pub struct PublicStatus {
 pub fn public_status(app: &App) -> PublicStatus {
     let site = app.site();
     let relay: RelayStatus = app.media.status().borrow().clone();
+    let now = app.broadcast.now();
+    // After OBS came back the broadcast is as old as it was before the break.
+    let started = now.and_then(|(started, _)| u64::try_from(started).ok());
     PublicStatus {
         live: relay.live,
+        returning: !relay.live && now.is_some_and(|(_, waits)| waits),
         title: site.stream_title.clone(),
         game: site.game_title.clone(),
         game_url: site.game_url.clone(),
         game_card: app.games.current().map(|game| game.card.badge()),
         viewers: relay.viewers,
-        live_since_ms: relay.live_since_ms,
+        live_since_ms: relay
+            .live_since_ms
+            .map(|since| started.map_or(since, |started| started.min(since))),
         layers: relay.layers,
         audio_kbps: relay.audio_kbps,
         proxy: app.config.tunnel.provider.public_name(),
     }
 }
 
-async fn start_record(app: &App) -> Result<String, AppError> {
+/// A broadcast with an open record.
+struct Broadcast {
+    id: String,
+    started_ms: i64,
+    peak: usize,
+    /// When the record last noted that the broadcast is on.
+    seen: Instant,
+    /// The connection broke: when, and until when the broadcast waits for OBS.
+    lost: Option<(i64, Instant)>,
+}
+
+async fn start_record(app: &App, viewers: usize) -> Result<Broadcast, AppError> {
     let id = random_id()?;
     let site = app.site();
+    let started_ms = now_ms();
     let row = (
         id.clone(),
         site.stream_title.clone(),
         site.game_title.clone(),
-        now_ms(),
+        started_ms,
     );
     app.db
         .run(move |db| {
             db.execute(
-                "INSERT INTO streams (id, title, game, started_at) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO streams (id, title, game, started_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4)",
                 row,
             )
             .map(|_| ())
         })
         .await?;
-    Ok(id)
+    Ok(Broadcast {
+        id,
+        started_ms,
+        peak: viewers,
+        seen: Instant::now(),
+        lost: None,
+    })
 }
 
-async fn finish_record(app: &App, id: String, peak: usize) -> Result<(), AppError> {
-    let peak = i64::try_from(peak).unwrap_or(i64::MAX);
-    let ended = now_ms();
+/// Notes that the broadcast is still on.
+async fn note_seen(app: &App, broadcast: &Broadcast) -> Result<(), AppError> {
+    let row = (
+        now_ms(),
+        i64::try_from(broadcast.peak).unwrap_or(i64::MAX),
+        broadcast.id.clone(),
+    );
     app.db
         .run(move |db| {
             db.execute(
-                "UPDATE streams SET ended_at = ?1, peak_viewers = ?2 WHERE id = ?3",
-                (ended, peak, id),
+                "UPDATE streams SET last_seen_at = ?1, peak_viewers = ?2 WHERE id = ?3",
+                row,
+            )
+            .map(|_| ())
+        })
+        .await?;
+    Ok(())
+}
+
+async fn finish_record(app: &App, broadcast: &Broadcast, ended_ms: i64) -> Result<(), AppError> {
+    let row = (
+        ended_ms,
+        i64::try_from(broadcast.peak).unwrap_or(i64::MAX),
+        broadcast.id.clone(),
+    );
+    app.db
+        .run(move |db| {
+            db.execute(
+                "UPDATE streams SET ended_at = ?1, last_seen_at = ?1, peak_viewers = ?2 WHERE id = ?3",
+                row,
             )
             .map(|_| ())
         })
@@ -111,14 +207,42 @@ fn announce_start(app: &App) {
     );
 }
 
-/// Marks broadcasts left open by a crash as finished.
+fn announce_end(app: &App, peak: usize) {
+    enqueue(
+        app,
+        Job {
+            event: "stream_ended",
+            text: format!("{}: трансляцію завершено.", app.site().site_name),
+            data: json!({ "peak_viewers": peak }),
+        },
+    );
+}
+
+fn reconnect_wait(app: &App) -> Duration {
+    Duration::from_secs(60 * u64::from(app.site().reconnect_minutes))
+}
+
+/// Ends the records of broadcasts that a crash or a power cut left open, at the moment they were
+/// last seen on. The latest one stays open while OBS may still return to it ([`run`] takes it).
 pub async fn close_stale_records(app: &App) -> Result<(), AppError> {
     let now = now_ms();
+    let fresh = now - i64::try_from(reconnect_wait(app).as_millis()).unwrap_or(0);
     app.db
         .run(move |db| {
+            // Records from before `last_seen_at`: the last chat line is the best that is known.
             db.execute(
-                "UPDATE streams SET ended_at = ?1 WHERE ended_at IS NULL",
+                "UPDATE streams SET last_seen_at = MAX(started_at, COALESCE(
+                     (SELECT MAX(sent_at) FROM messages WHERE sent_at BETWEEN streams.started_at AND ?1),
+                     started_at))
+                 WHERE ended_at IS NULL AND last_seen_at IS NULL",
                 [now],
+            )?;
+            db.execute(
+                "UPDATE streams SET ended_at = last_seen_at
+                 WHERE ended_at IS NULL AND (last_seen_at <= ?1 OR id <> (
+                     SELECT id FROM streams WHERE ended_at IS NULL
+                     ORDER BY started_at DESC, id DESC LIMIT 1))",
+                [fresh],
             )
             .map(|_| ())
         })
@@ -126,50 +250,102 @@ pub async fn close_stale_records(app: &App) -> Result<(), AppError> {
     Ok(())
 }
 
+/// The broadcast that was on when the server stopped, if OBS may still return to it.
+async fn unfinished(app: &App) -> Result<Option<Broadcast>, AppError> {
+    let found: Option<(String, i64, i64, i64)> = app
+        .db
+        .run(|db| {
+            use rusqlite::OptionalExtension;
+            db.query_row(
+                "SELECT id, started_at, COALESCE(last_seen_at, started_at), peak_viewers FROM streams
+                 WHERE ended_at IS NULL ORDER BY started_at DESC, id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+        })
+        .await?;
+    Ok(found.map(|(id, started_ms, seen_ms, peak)| {
+        let gone = Duration::from_millis(u64::try_from(now_ms() - seen_ms).unwrap_or(0));
+        Broadcast {
+            id,
+            started_ms,
+            peak: usize::try_from(peak).unwrap_or(0),
+            seen: Instant::now(),
+            lost: Some((
+                seen_ms,
+                Instant::now() + reconnect_wait(app).saturating_sub(gone),
+            )),
+        }
+    }))
+}
+
+/// Brings the record up to date with the relay's state.
+async fn follow(
+    app: &Arc<App>,
+    snapshot: &RelayStatus,
+    current: &mut Option<Broadcast>,
+) -> Result<(), AppError> {
+    let Some(broadcast) = current else {
+        if snapshot.live {
+            *current = Some(start_record(app, snapshot.viewers).await?);
+            announce_start(app);
+            crate::push::spawn_announce_live(app);
+        }
+        return Ok(());
+    };
+    if snapshot.live {
+        broadcast.lost = None;
+        broadcast.peak = broadcast.peak.max(snapshot.viewers);
+        if broadcast.seen.elapsed() >= SEEN_EVERY {
+            broadcast.seen = Instant::now();
+            note_seen(app, broadcast).await?;
+        }
+        return Ok(());
+    }
+    let (lost_ms, until) = broadcast
+        .lost
+        .get_or_insert_with(|| (now_ms(), Instant::now() + reconnect_wait(app)));
+    if app.broadcast.take_stopped() {
+        *until = Instant::now();
+    }
+    let (lost_ms, until) = (*lost_ms, *until);
+    if Instant::now() < until {
+        return Ok(());
+    }
+    finish_record(app, broadcast, lost_ms).await?;
+    announce_end(app, broadcast.peak);
+    *current = None;
+    Ok(())
+}
+
 /// Runs until the relay stops.
 pub async fn run(app: Arc<App>) {
     let mut status = app.media.status();
-    let mut current: Option<String> = None;
-    let mut peak = 0;
+    let mut current = unfinished(&app).await.unwrap_or_else(|error| {
+        tracing::error!(%error, "could not read the unfinished stream record");
+        None
+    });
     loop {
         let snapshot = status.borrow_and_update().clone();
-        peak = peak.max(snapshot.viewers);
-        let result = match (snapshot.live, current.take()) {
-            (true, None) => match start_record(&app).await {
-                Ok(id) => {
-                    current = Some(id);
-                    peak = snapshot.viewers;
-                    announce_start(&app);
-                    crate::push::spawn_announce_live(&app);
-                    Ok(())
-                }
-                Err(error) => Err(error),
-            },
-            (true, Some(id)) => {
-                current = Some(id);
-                Ok(())
-            }
-            (false, Some(id)) => {
-                let site = app.site();
-                enqueue(
-                    &app,
-                    Job {
-                        event: "stream_ended",
-                        text: format!("{}: трансляцію завершено.", site.site_name),
-                        data: json!({ "peak_viewers": peak }),
-                    },
-                );
-                finish_record(&app, id, peak).await
-            }
-            (false, None) => Ok(()),
-        };
-        if let Err(error) = result {
+        if let Err(error) = follow(&app, &snapshot, &mut current).await {
             tracing::error!(%error, "could not update the stream record");
         }
+        app.broadcast.set(current.as_ref());
         app.publish(ServerEvent::Status {
             status: public_status(&app),
         });
-        if status.changed().await.is_err() {
+        // The relay is quiet while OBS is away, so the end of the wait comes by the clock.
+        let wait = current
+            .as_ref()
+            .and_then(|broadcast| broadcast.lost)
+            .map(|(_, until)| until.max(Instant::now() + Duration::from_secs(1)));
+        let relay_stopped = tokio::select! {
+            changed = status.changed() => changed.is_err(),
+            () = app.broadcast.wake.notified() => false,
+            () = tokio::time::sleep_until(wait.unwrap_or_else(Instant::now)), if wait.is_some() => false,
+        };
+        if relay_stopped {
             return;
         }
     }

@@ -144,6 +144,7 @@ pub async fn build(
         media_sessions: Mutex::new(HashMap::new()),
         directory: Mutex::new(crate::directory::DirectoryStatus::default()),
         chat_limits: Mutex::new(HashMap::new()),
+        broadcast: crate::lifecycle::BroadcastState::default(),
         uploaded_today: Mutex::new(HashMap::new()),
         chat_sockets: Mutex::new((0, HashMap::new())),
         ratings_cache: tokio::sync::Mutex::new(HashMap::new()),

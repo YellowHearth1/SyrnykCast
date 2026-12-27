@@ -52,10 +52,10 @@ export class Player {
     if ('ResizeObserver' in window) new ResizeObserver(() => this.fitScreen()).observe(video);
   }
 
-  setLive(live) {
+  setLive(live, returning = false) {
     this.frame?.classList.toggle('offline', !live);
     if (live && !this.wanted) { this.wanted = true; this.failures = 0; this.fellBack = false; this.connect(); }
-    if (!live) { this.wanted = false; this.fellBack = false; this.stop(); this.show(t('waiting')); }
+    if (!live) { this.wanted = false; this.fellBack = false; this.stop(); this.show(t(returning ? 'returning' : 'waiting')); }
   }
 
   show(text) {

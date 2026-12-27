@@ -54,6 +54,7 @@ export default {
   // {n} is the film's length in minutes.
   filmMinutes: '{n} хв',
   // Shown in: player, viewer page.
+  returning: 'Зв\'язок зі стримером обірвався. Етер продовжиться сам, щойно OBS підключиться знову.',
   waiting: 'Зараз не в етері. Сторінка підключиться сама, щойно трансляція почнеться.',
   // Shown in: chat, player, points menu.
   connecting: 'Підключення…',
@@ -220,6 +221,7 @@ export default {
   live: 'НАЖИВО',
   // A small label over the player: at most 10 characters.
   offline: 'НЕ В ЕТЕРІ',
+  reconnecting: 'ЗВ\'ЯЗОК ОБІРВАВСЯ',
   // A word after a number that the site writes itself; most places use viewersOne/Few/Many.
   viewers: 'глядачів',
   subscribersTitle: 'Підписники каналу',

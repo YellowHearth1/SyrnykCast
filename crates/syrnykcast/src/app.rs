@@ -320,6 +320,8 @@ pub struct App {
     pub directory: Mutex<crate::directory::DirectoryStatus>,
     /// Last message time of each person, for slow mode and flood control.
     pub chat_limits: Mutex<HashMap<String, SlidingWindow>>,
+    /// The broadcast on now, also while OBS is reconnecting.
+    pub broadcast: crate::lifecycle::BroadcastState,
     /// What each person uploaded into their packs today (`packs::check_today`).
     pub uploaded_today: crate::packs::UploadedToday,
     /// Open chat connections from each address, so that one address cannot keep thousands open.

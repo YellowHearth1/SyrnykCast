@@ -65,6 +65,8 @@ pub struct Forwarded {
     pub dropped_sound: u64,
     /// The stream uses B-frames, which browsers play badly over WebRTC.
     pub b_frames: bool,
+    /// The streamer ended the broadcast, instead of the connection breaking.
+    pub finished: bool,
 }
 
 /// How the sound is turned into Opus.
@@ -231,7 +233,10 @@ where
     let result = loop {
         let media = match ingest.next().await {
             Ok(Some(media)) => media,
-            Ok(None) => break Ok(()),
+            Ok(None) => {
+                forwarded.finished = ingest.finished();
+                break Ok(());
+            }
             Err(error) => break Err(error.into()),
         };
         if !connected.load(Ordering::Relaxed) && started.elapsed() > CONNECT_TIMEOUT {

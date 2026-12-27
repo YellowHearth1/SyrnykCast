@@ -67,6 +67,15 @@ RTMP does not encrypt the connection; RTMPS does, as on Twitch and YouTube. Both
 2. In the **«Старий спосіб: RTMP і RTMPS»** card tick **«Приймати етер по RTMPS»** and press **«Зберегти»**. The port is **1936** by default: 443 belongs to the site, and the server, without administrator rights, does not open ports below 1024. Open this port in the firewall and on the router.
 3. In OBS the **Server** is the address from the card, for example `rtmps://stream.example.ua:1936/live`; the key is the same.
 
+## If the connection with OBS breaks
+
+OBS connects again by itself. The site waits for it for 2 minutes: it is the same stream, so Discord gets no second
+notice, the statistics count one stream, and reward limits «per stream» do not start over. Viewers see that the
+connection broke and that the stream goes on by itself. How long to wait (0 to 15 minutes) is chosen in the panel:
+«Сайт» (Site), card **«Коли зв'язок з OBS обривається»** (When the connection with OBS breaks).
+
+When you press «Stop Streaming» in OBS, the stream ends at once. A recording after a break starts as a new file.
+
 ## Encoding
 
 Open **Settings → Output** and choose the **Advanced** mode:
