@@ -123,6 +123,10 @@ pub enum ServerEvent {
         text: String,
         /// Whether viewers' pages read it too.
         viewers: crate::tts::ForViewers,
+        /// The server's voice viewers' pages read it with (`crate::piper`); their device's voice
+        /// when there is none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        voice: Option<String>,
     },
     /// A moderator stopped what the reading page reads now.
     SpeakSkip,

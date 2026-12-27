@@ -64,6 +64,9 @@ pub struct TtsSettings {
     pub reward_id: Option<String>,
     /// Whether viewers' pages read too.
     pub viewers: ForViewers,
+    /// The server's voice viewers' pages read with (`crate::piper`); empty for each viewer's own
+    /// device voice.
+    pub viewer_voice: String,
 }
 
 impl Default for TtsSettings {
@@ -76,6 +79,7 @@ impl Default for TtsSettings {
             donations: true,
             reward_id: None,
             viewers: ForViewers::Off,
+            viewer_voice: String::new(),
         }
     }
 }
@@ -89,6 +93,9 @@ pub enum SettingsError {
     /// The length is out of range.
     #[error("Найдовший текст — від 20 до 500 символів.")]
     Length,
+    /// No such server voice.
+    #[error("Такого голосу на сервері немає.")]
+    Voice,
 }
 
 /// The streamer's choice; reading is off until they turn it on.
@@ -114,6 +121,21 @@ pub async fn save_settings(
     }
     if !LENGTH_RANGE.contains(&settings.max_chars) {
         return Ok(Err(SettingsError::Length));
+    }
+    if !settings.viewer_voice.is_empty() {
+        let data_dir = app.config.data_dir.clone();
+        let wanted = settings.viewer_voice.clone();
+        let known = tokio::task::spawn_blocking(move || {
+            crate::piper::program(&data_dir).is_some()
+                && crate::piper::voices(&data_dir)
+                    .iter()
+                    .any(|voice| voice.id == wanted)
+        })
+        .await
+        .unwrap_or(false);
+        if !known {
+            return Ok(Err(SettingsError::Voice));
+        }
     }
     app.save_setting(KEY, settings).await?;
     app.audit(actor, "tts_saved", "", "").await?;
@@ -181,7 +203,7 @@ fn is_emote_code(word: &str) -> bool {
 pub async fn offer(app: &App, id: String, author: String, text: &str) -> Result<(), AppError> {
     let settings = settings(app).await?;
     if let Some(text) = spoken_text(&settings, text) {
-        say(app, id, author, text, settings.viewers);
+        say(app, id, author, text, &settings);
     }
     Ok(())
 }
@@ -200,7 +222,7 @@ pub async fn offer_support(
 ) -> Result<(), AppError> {
     let settings = settings(app).await?;
     if let Some(text) = support_text(&settings, amount, text) {
-        say(app, id, author, text, settings.viewers);
+        say(app, id, author, text, &settings);
     }
     Ok(())
 }
@@ -242,22 +264,25 @@ pub async fn offer_reward(
     }
     let all = TtsSettings {
         mode: TtsMode::All,
-        ..settings
+        ..settings.clone()
     };
     if let Some(text) = spoken_text(&all, text) {
-        say(app, id, author, text, settings.viewers);
+        say(app, id, author, text, &settings);
     }
     Ok(())
 }
 
 /// Sends the words to the reading pages and remembers them for the server's own voices.
-fn say(app: &App, id: String, author: String, text: String, viewers: ForViewers) {
+fn say(app: &App, id: String, author: String, text: String, settings: &TtsSettings) {
     crate::piper::remember(&id, format!("{author}: {text}"));
+    let voice = (settings.viewers != ForViewers::Off && !settings.viewer_voice.is_empty())
+        .then(|| settings.viewer_voice.clone());
     app.publish(ServerEvent::Speak {
         id,
         author,
         text,
-        viewers,
+        viewers: settings.viewers,
+        voice,
     });
 }
 

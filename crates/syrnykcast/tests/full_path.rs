@@ -11895,6 +11895,20 @@ async fn the_server_reads_with_piper_only_what_it_sent_to_the_reading_page() {
         .await,
         400
     );
+
+    // The streamer may give viewers' pages a server voice too, only one that is there.
+    let odd = json!({"enabled": true, "mode": "prefix", "prefix": "%", "max_chars": 100,
+                     "viewers": "choice", "viewer_voice": "nobody"});
+    assert_eq!(owner.put("/api/v1/admin/tts", odd).await.0, 400);
+    let for_viewers = json!({"enabled": true, "mode": "prefix", "prefix": "%", "max_chars": 100,
+                             "viewers": "choice", "viewer_voice": "uk_UA-ukrainian_tts-medium#2"});
+    assert_eq!(owner.put("/api/v1/admin/tts", for_viewers).await.0, 200);
+    say(&mut writer, "%і глядачам", None).await;
+    let spoken = expect(&mut page, |frame| {
+        frame["t"] == "speak" && frame["text"] == "і глядачам"
+    })
+    .await;
+    assert_eq!(spoken["voice"], "uk_UA-ukrainian_tts-medium#2", "{spoken}");
 }
 
 /// Every route path the server's HTTP modules declare with `.route("…"`, read from the sources so

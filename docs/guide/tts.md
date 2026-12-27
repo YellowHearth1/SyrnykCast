@@ -72,4 +72,4 @@ Each viewer hears what you hear, in a voice of their own device that works witho
 next to the button. The viewer's browser remembers their choice. Browsers start speaking only after the first touch on
 the page, so the first message may be read once the viewer presses something.
 
-A viewer's page still reads with the voices of their own device; the server's voices are on the streamer's page only (below).
+With the server's voices installed (below), «Голос для глядачів» (Voice for viewers) in the same card can give every viewer one of them instead of their device's voice. Each message read then goes to each listening viewer as a sound file, about 350 kbit/s while it plays, so on a slow upload keep the device's voice.
