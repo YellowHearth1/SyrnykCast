@@ -40,3 +40,73 @@ export function ttsCard() {
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   return card('Озвучення чату', box);
 }
+
+const megabytes = (bytes) => `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0)} МБ`;
+
+/**
+ * «Голоси сервера (Piper)»: the voices of Piper's official collection, downloaded with one button
+ * into the voices folder and checked against the collection's own list of sizes and digests. The
+ * collection is asked only when the owner opens the list; the program itself is the owner's to
+ * install.
+ */
+export function piperCard() {
+  const status = el('p', { class: 'note', text: 'Завантаження…' });
+  const progress = el('p', { class: 'note', role: 'status' });
+  const list = el('div', { class: 'stack' });
+  let timer = null;
+  const show = (download) => {
+    if (download.state === 'running') {
+      progress.textContent = `Завантажується ${download.key}: ${megabytes(download.received)} з ${megabytes(download.total)}.`;
+    } else if (download.state === 'done') {
+      progress.textContent = `Голос ${download.key} встановлено й перевірено. Оновіть сторінку озвучення, щоб він з'явився в списку.`;
+    } else if (download.state === 'failed') {
+      progress.textContent = `Голос ${download.key} не встановлено: ${download.error}`;
+    } else {
+      progress.textContent = '';
+    }
+  };
+  const follow = async () => {
+    clearTimeout(timer);
+    try {
+      const state = await api('/api/v1/admin/piper');
+      show(state.download);
+      if (state.download.state === 'running') timer = setTimeout(follow, 1000);
+      else if (list.childElementCount) open.click();
+    } catch (error) {
+      progress.textContent = error.message;
+    }
+  };
+  const open = el('button', { type: 'button', text: 'Показати голоси Piper', onclick: async () => {
+    open.disabled = true;
+    try {
+      const { voices } = await api('/api/v1/admin/piper/voices');
+      list.replaceChildren(...voices.map((voice) => {
+        const button = el('button', { type: 'button', text: voice.installed ? 'Встановлено' : 'Завантажити', disabled: voice.installed, onclick: async () => {
+          button.disabled = true;
+          if (await run(() => api('/api/v1/admin/piper/voices', { method: 'POST', body: { key: voice.key } }))) follow();
+          else button.disabled = false;
+        } });
+        const speakers = voice.speakers > 1 ? `, голосів: ${voice.speakers}` : '';
+        return el('div', { class: 'row' },
+          el('span', { text: `${voice.key} (${voice.language}, якість ${voice.quality}${speakers}, ${megabytes(voice.size_bytes)})` }),
+          button);
+      }));
+      if (!voices.length) list.replaceChildren(el('p', { class: 'note', text: 'У списку Piper немає українських чи англійських голосів.' }));
+    } catch (error) {
+      list.replaceChildren(el('p', { class: 'err', text: error.message }));
+    } finally {
+      open.disabled = false;
+    }
+  } });
+  api('/api/v1/admin/piper').then((state) => {
+    status.textContent = state.program
+      ? 'Програму Piper знайдено. Голоси нижче стануть у списку сторінки озвучення одразу після завантаження.'
+      : 'Програму Piper не знайдено: голоси можна завантажити й зараз, а читатимуть вони, коли ви встановите програму (як — в інструкції «Озвучення чату»).';
+    show(state.download);
+    if (state.download.state === 'running') follow();
+  }).catch((error) => { status.textContent = error.message; });
+  return card('Голоси сервера (Piper)',
+    status,
+    el('p', { class: 'note', text: 'Кнопка нижче питає офіційну збірку голосів Piper (huggingface.co) і показує українські й англійські голоси. Сервер завантажує лише файли, названі в списку збірки, і зберігає їх, тільки коли розмір і контрольна сума збігаються зі списком. Кожен голос має свою ліцензію: її текст ляже поруч, у файл .MODEL_CARD.txt.' }),
+    open, progress, list);
+}

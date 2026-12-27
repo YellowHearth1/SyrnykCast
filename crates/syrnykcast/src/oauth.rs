@@ -43,6 +43,8 @@ pub struct Endpoints {
     pub google_userinfo: String,
     /// Patreon's site: its sign-in page and its API share the host.
     pub patreon: String,
+    /// Piper's official voice collection, followed by a file's path (`piper_voices`).
+    pub piper_voices: String,
     /// YouTube Data API.
     pub youtube_api: String,
     /// YouTube gRPC.
@@ -115,6 +117,7 @@ impl Default for Endpoints {
             google_token: youtube::TOKEN_URL.into(),
             google_userinfo: "https://openidconnect.googleapis.com/v1/userinfo".into(),
             patreon: "https://www.patreon.com".into(),
+            piper_voices: "https://huggingface.co/rhasspy/piper-voices/resolve/main".into(),
             youtube_api: youtube::DATA_API_URL.into(),
             youtube_grpc: youtube::GRPC_URL.into(),
             steam_openid: "https://steamcommunity.com/openid/login".into(),

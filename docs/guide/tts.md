@@ -50,9 +50,14 @@ voice. This needs the Piper program and voices for it; none of it sends the text
 1. Download Piper for your system (github.com/rhasspy/piper, the releases page, for example
    `piper_linux_x86_64.tar.gz`) and unpack the archive into a `piper` folder inside the site's data folder (next to
    the database): that gives `piper/piper/piper`. Or install the program so that it is on `PATH`.
-2. Put the voices there too: for each, a `name.onnx` file and a `name.onnx.json`. Piper's Ukrainian voices are
-   `uk_UA-lada-x_low` and `uk_UA-ukrainian_tts-medium` (three voices in one: lada, mykyta, tetiana). Check each voice's
-   licence on the page you download it from.
+2. Download the voices: **«Сповіщення» (Alerts) → «Голоси сервера (Piper)» (Server voices) → «Показати голоси Piper»
+   (Show Piper voices)** and the **«Завантажити»** (Download) button next to a voice. The server takes the files from
+   Piper's official voice collection on huggingface.co and keeps them only when the size and the MD5 checksum match the
+   collection's own list (`voices.json`); next to them it puts the voice's card with its licence
+   (`name.MODEL_CARD.txt`). Piper's Ukrainian voices are `uk_UA-lada-x_low` and `uk_UA-ukrainian_tts-medium` (three
+   voices in one: lada, mykyta, tetiana). By hand works too: for each voice a `name.onnx` file and a `name.onnx.json`
+   in the same `piper` folder. The button has not been tried on the real collection yet: if it refuses, say what the
+   panel showed.
 3. Reload the `/tts-overlay` page: the server's voices come first in the list, marked «голос сервера» (server voice).
 
 The server reads only the messages it has just sent to the reading page, one at a time, and keeps the last 30 readings

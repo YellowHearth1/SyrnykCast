@@ -764,6 +764,80 @@ async fn github_user(headers: HeaderMap) -> impl IntoResponse {
     )
 }
 
+/// The imitated files of Piper's voice collection.
+fn piper_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        (
+            "uk/uk_UA/lada/x_low/uk_UA-lada-x_low.onnx",
+            b"lada model".repeat(1000),
+        ),
+        (
+            "uk/uk_UA/lada/x_low/uk_UA-lada-x_low.onnx.json",
+            br#"{"num_speakers":1}"#.to_vec(),
+        ),
+        (
+            "uk/uk_UA/lada/x_low/MODEL_CARD",
+            b"Licence: see the source".to_vec(),
+        ),
+        (
+            "uk/uk_UA/broken/x_low/uk_UA-broken-x_low.onnx",
+            b"not what the list says".to_vec(),
+        ),
+        (
+            "uk/uk_UA/broken/x_low/uk_UA-broken-x_low.onnx.json",
+            b"{}".to_vec(),
+        ),
+        ("en/en_GB/alan/low/en_GB-alan-low.onnx", b"alan".to_vec()),
+        ("en/en_GB/alan/low/en_GB-alan-low.onnx.json", b"{}".to_vec()),
+        (
+            "de/de_DE/thorsten/low/de_DE-thorsten-low.onnx",
+            b"thorsten".to_vec(),
+        ),
+        (
+            "de/de_DE/thorsten/low/de_DE-thorsten-low.onnx.json",
+            b"{}".to_vec(),
+        ),
+    ]
+}
+
+/// The collection's list in its own shape: each file with its size and MD5 digest. The broken
+/// voice's model does not match its digest.
+async fn piper_list() -> Json<Value> {
+    use md5::Digest;
+    let mut voices = serde_json::Map::new();
+    for (path, bytes) in piper_files() {
+        let name = path.rsplit('/').next().unwrap();
+        let key = name.split('.').next().unwrap().to_owned();
+        let key = if name == "MODEL_CARD" {
+            "uk_UA-lada-x_low".to_owned()
+        } else {
+            key
+        };
+        let digest = if key.contains("broken") && name.ends_with(".onnx") {
+            "00000000000000000000000000000000".to_owned()
+        } else {
+            hex::encode(md5::Md5::digest(&bytes))
+        };
+        let family = &key[..2];
+        let entry = voices.entry(key.clone()).or_insert_with(|| {
+            json!({"key": key, "quality": "x_low", "num_speakers": 1, "files": {},
+                "language": {"family": family, "name_native": if family == "uk" { "українська" } else { "English" }}})
+        });
+        entry["files"][path] = json!({"size_bytes": bytes.len(), "md5_digest": digest});
+    }
+    Json(Value::Object(voices))
+}
+
+async fn piper_file(Path(path): Path<String>) -> axum::response::Response {
+    piper_files()
+        .into_iter()
+        .find(|(known, _)| *known == path)
+        .map_or_else(
+            || StatusCode::NOT_FOUND.into_response(),
+            |(_, bytes)| bytes.into_response(),
+        )
+}
+
 /// Patreon's identity document, as v2 sends it: only the fields asked for.
 async fn patreon_identity(
     headers: HeaderMap,
@@ -1014,6 +1088,8 @@ async fn harness_blocking(
         .route("/github/access_token", post(token))
         .route("/twitch/token", post(token))
         .route("/patreon/api/oauth2/token", post(token))
+        .route("/piper-voices/voices.json", get(piper_list))
+        .route("/piper-voices/{*path}", get(piper_file))
         .route("/patreon/api/oauth2/v2/identity", get(patreon_identity))
         .route("/twitch/device", post(twitch_device))
         .route("/donatello/me", get(donatello_me))
@@ -1115,6 +1191,7 @@ async fn harness_blocking(
         google_token: format!("{mock_base}/twitch/token"),
         google_userinfo: format!("{mock_base}/google/userinfo"),
         patreon: format!("{mock_base}/patreon"),
+        piper_voices: format!("{mock_base}/piper-voices"),
         game_catalog: Some(catalog.map_or_else(|| format!("{mock_base}/catalog/"), str::to_owned)),
         allow_local_instances: local_instances,
         twitch_shared_client_id: SHARED_CLIENT.to_owned(),
@@ -11988,6 +12065,100 @@ async fn patreon_charges_give_a_tier_to_the_patron_who_signed_in_with_patreon() 
         taras.get("/api/v1/me/subscription").await.1["status"]["months"],
         1
     );
+}
+
+/// Piper voices with one button (owner's word of 27.12.2026): the owner sees the Ukrainian and
+/// English voices of the collection, downloads one, and a voice whose file does not match the
+/// collection's digest is not kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_downloads_a_piper_voice_checked_against_the_collections_list() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    assert_eq!(viewer.get("/api/v1/admin/piper/voices").await.0, 403);
+    assert_eq!(
+        viewer
+            .post(
+                "/api/v1/admin/piper/voices",
+                json!({"key": "uk_UA-lada-x_low"})
+            )
+            .await
+            .0,
+        403
+    );
+
+    let (status, listed) = owner.get("/api/v1/admin/piper/voices").await;
+    assert_eq!(status, 200, "{listed}");
+    let keys: Vec<&str> = listed["voices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|voice| voice["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        ["uk_UA-broken-x_low", "uk_UA-lada-x_low", "en_GB-alan-low"],
+        "Ukrainian first, then English, no other language"
+    );
+    assert_eq!(listed["voices"][1]["installed"], false);
+
+    let state = || async { owner.get("/api/v1/admin/piper").await.1["download"].clone() };
+    let finished = || async {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let now = state().await;
+            if now["state"] != "running" {
+                return now;
+            }
+            assert!(std::time::Instant::now() < deadline, "{now}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    assert_eq!(state().await["state"], "idle");
+    let (status, started) = owner
+        .post(
+            "/api/v1/admin/piper/voices",
+            json!({"key": "uk_UA-lada-x_low"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let done = finished().await;
+    assert_eq!(done, json!({"state": "done", "key": "uk_UA-lada-x_low"}));
+    let folder = h.data_dir.join("piper");
+    assert_eq!(
+        std::fs::read(folder.join("uk_UA-lada-x_low.onnx")).unwrap(),
+        b"lada model".repeat(1000)
+    );
+    assert!(folder.join("uk_UA-lada-x_low.onnx.json").exists());
+    assert!(folder.join("uk_UA-lada-x_low.MODEL_CARD.txt").exists());
+    let listed = owner.get("/api/v1/admin/piper/voices").await.1;
+    assert_eq!(listed["voices"][1]["installed"], true, "{listed}");
+
+    // A model that does not match the list's digest leaves nothing behind.
+    owner
+        .post(
+            "/api/v1/admin/piper/voices",
+            json!({"key": "uk_UA-broken-x_low"}),
+        )
+        .await;
+    let failed = finished().await;
+    assert_eq!(failed["state"], "failed", "{failed}");
+    let left: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("broken"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // A voice that is not in the list, or a path, is refused.
+    for key in ["de_DE-unknown-low", "../../etc/passwd"] {
+        let (status, refused) = owner
+            .post("/api/v1/admin/piper/voices", json!({"key": key}))
+            .await;
+        assert_eq!(status, 400, "{refused}");
+    }
 }
 
 /// The server's own voices (Piper, owner's decision of 25.12.2026): listed only when the program
