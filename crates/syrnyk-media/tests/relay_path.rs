@@ -18,6 +18,9 @@ const KEYFRAME: &[u8] = &[
     0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x21, 0x43, 0x10,
 ];
 
+/// A slice of a picture that is not a keyframe: it shows only after the keyframe before it.
+const DELTA_FRAME: &[u8] = &[0, 0, 0, 1, 0x41, 0x9A, 0x02, 0x04, 0x21, 0x43, 0x10];
+
 /// How a test peer reaches the relay.
 enum Wire {
     Udp(UdpSocket),
@@ -33,6 +36,8 @@ struct Peer {
     mid: Mid,
     connected: bool,
     received: usize,
+    /// When the first keyframe arrived: from then on the viewer sees a picture.
+    first_keyframe: Option<Instant>,
 }
 
 impl Peer {
@@ -84,6 +89,7 @@ impl Peer {
                 mid,
                 connected: false,
                 received: 0,
+                first_keyframe: None,
             },
             text,
         )
@@ -115,7 +121,12 @@ impl Peer {
                     }
                 },
                 Output::Event(Event::Connected) => self.connected = true,
-                Output::Event(Event::MediaData(_)) => self.received += 1,
+                Output::Event(Event::MediaData(data)) => {
+                    self.received += 1;
+                    if data.is_keyframe() && self.first_keyframe.is_none() {
+                        self.first_keyframe = Some(Instant::now());
+                    }
+                }
                 Output::Event(_) => {}
             }
         }
@@ -341,6 +352,13 @@ fn relay_cpu_seconds() -> f64 {
 /// `SYRNYK_LOAD_VIEWERS` sets the number of viewers (50 by default) and `SYRNYK_LOAD_FRAME_BYTES`
 /// the size of each frame (10 000 by default: about 2.4 Mbit/s at 30 frames a second, as a 720p
 /// stream; the relay forwards the bytes without reading the picture).
+///
+/// The broadcaster sends a keyframe every second, as the OBS guide sets it, and other pictures in
+/// between. While it runs, `SYRNYK_LOAD_LATE` more viewers (10 by default) come one by one, as
+/// people open the page during a stream; the test prints how long each waited from asking the
+/// relay to watch until the first keyframe, the moment the player can show a picture. It counts
+/// the connection (ICE and DTLS) and the relay's start from its kept pictures, not the page's
+/// loading or the player's own buffer.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement that takes a while; run by hand"]
 async fn video_reaches_many_viewers() {
@@ -352,9 +370,15 @@ async fn video_reaches_many_viewers() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(10_000);
-    // The keyframe's slice made as long as wanted: the relay splits it into packets as a camera's.
-    let mut picture = KEYFRAME.to_vec();
-    picture.resize(frame_bytes.max(KEYFRAME.len()), 0x5A);
+    let late_viewers: usize = std::env::var("SYRNYK_LOAD_LATE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(10);
+    // The slices made as long as wanted: the relay splits them into packets as a camera's.
+    let mut keyframe = KEYFRAME.to_vec();
+    keyframe.resize(frame_bytes.max(KEYFRAME.len()), 0x5A);
+    let mut delta = DELTA_FRAME.to_vec();
+    delta.resize(frame_bytes.max(DELTA_FRAME.len()), 0x5A);
     let port_probe = UdpSocket::bind("127.0.0.1:0").unwrap();
     let address = port_probe.local_addr().unwrap();
     drop(port_probe);
@@ -362,7 +386,7 @@ async fn video_reaches_many_viewers() {
         bind: address,
         announce: address,
         announce_local: None,
-        max_viewers: viewers,
+        max_viewers: viewers + late_viewers,
     })
     .unwrap();
     let (mut publisher, offer) = Peer::new(Direction::SendOnly);
@@ -391,16 +415,34 @@ async fn video_reaches_many_viewers() {
     let before = relay_cpu_seconds();
     let started_at = Instant::now();
     let length = Duration::from_secs(10);
+    // The late viewers come between the first second and a second before the end, so that each
+    // has time to see a picture.
+    let late_gap = Duration::from_secs(8) / u32::try_from(late_viewers.max(1)).unwrap();
+    let mut late: Vec<(Instant, Peer)> = Vec::new();
     let mut frame = 0;
     let mut next = Instant::now();
     while started_at.elapsed() < length {
         if Instant::now() >= next {
             next += Duration::from_millis(33);
             frame += 1;
+            let picture = if frame % 30 == 1 { &keyframe } else { &delta };
             publisher.send_frame(frame, picture.clone());
+        }
+        if late.len() < late_viewers
+            && started_at.elapsed()
+                >= Duration::from_secs(1) + late_gap * u32::try_from(late.len()).unwrap()
+        {
+            let asked = Instant::now();
+            let (mut viewer, offer) = Peer::new(Direction::RecvOnly);
+            let answer = relay.watch(offer, QualityChoice::High).await.unwrap();
+            viewer.accept(&answer.answer);
+            late.push((asked, viewer));
         }
         publisher.pump();
         for viewer in &mut watching {
+            viewer.pump();
+        }
+        for (_, viewer) in &mut late {
             viewer.pump();
         }
         tokio::task::yield_now().await;
@@ -410,6 +452,9 @@ async fn video_reaches_many_viewers() {
     while settle.elapsed() < Duration::from_millis(500) {
         publisher.pump();
         for viewer in &mut watching {
+            viewer.pump();
+        }
+        for (_, viewer) in &mut late {
             viewer.pump();
         }
     }
@@ -425,5 +470,22 @@ async fn video_reaches_many_viewers() {
         used,
         used / started_at.elapsed().as_secs_f64() * 100.0
     );
+    let mut waits: Vec<u128> = late
+        .iter()
+        .filter_map(|(asked, viewer)| Some((viewer.first_keyframe? - *asked).as_millis()))
+        .collect();
+    waits.sort_unstable();
+    if waits.is_empty() {
+        println!("{} late viewers: none saw a picture", late.len());
+    } else {
+        println!(
+            "{} late viewers: first picture after — fastest {} ms, median {} ms, slowest {} ms; {} saw none",
+            late.len(),
+            waits[0],
+            waits[waits.len() / 2],
+            waits[waits.len() - 1],
+            late.len() - waits.len()
+        );
+    }
     relay.close(started.id);
 }

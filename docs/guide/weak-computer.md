@@ -28,7 +28,10 @@ scripts/load-test.sh
 
 By default it tries the chat with 500 and 2000 viewers and the video with 50 and 200. Other steps:
 `scripts/load-test.sh --chat 1000,5000 --video 100,400`. The test viewers run on the same computer as the server, so the
-numbers are an upper bound. The end of its output says how to read them; the lines hold no addresses or names, so they
+numbers are an upper bound. During each video step 10 more viewers come one by one, like people opening the page in the
+middle of a stream: the `late viewers` line says how many milliseconds passed from asking to the first picture (the
+connection and the start from the pictures the server keeps since the last keyframe; not the page's loading or the
+player's buffer). The end of its output says how to read them; the lines hold no addresses or names, so they
 can be pasted into a message to compare computers.
 
 ## What helps
