@@ -207,7 +207,7 @@ pub(super) fn page_tags(app: &App, page: &str) -> String {
     let site = app.site();
     let on_air = app.media.status().borrow().live;
     let live = on_air.then_some((site.stream_title.as_str(), site.game_title.as_str()));
-    let frame = crate::live_frame::allowed(app).then(|| syrnyk_bridge::now_ms() / 60_000);
+    let frame = crate::live_frame::allowed(app).then_some(syrnyk_bridge::now_ms() / 60_000);
     tags(&site, &app.config.origin(), path, live, frame)
 }
 
