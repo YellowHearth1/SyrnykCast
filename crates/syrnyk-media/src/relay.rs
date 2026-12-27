@@ -1829,6 +1829,45 @@ fn layer_for(quality: QualityChoice, ranked: &[(Option<Rid>, u32)]) -> Option<Op
 mod tests {
     use super::*;
 
+    /// Packets sent in batches arrive as the same datagrams, in order, whether or not this
+    /// system can split them; a shorter one closes a batch and another viewer starts a new one.
+    #[test]
+    fn batched_packets_arrive_as_they_were_sent() {
+        let receive = |socket: &UdpSocket, count: usize| {
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buffer = vec![0_u8; 65_536];
+            (0..count)
+                .map(|_| {
+                    let (length, _) = socket.recv_from(&mut buffer).unwrap();
+                    buffer[..length].to_vec()
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let second = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut batch = Batch::new(&sender);
+        let packet = |size: usize, mark: u8| vec![mark; size];
+        let to_first = [
+            packet(1200, 1),
+            packet(1200, 2),
+            packet(700, 3),
+            packet(1200, 4),
+        ];
+        for contents in &to_first {
+            batch.push(&sender, first.local_addr().unwrap(), contents);
+        }
+        let to_second = [packet(300, 5), packet(300, 6)];
+        for contents in &to_second {
+            batch.push(&sender, second.local_addr().unwrap(), contents);
+        }
+        batch.flush(&sender);
+        assert_eq!(receive(&first, to_first.len()), to_first);
+        assert_eq!(receive(&second, to_second.len()), to_second);
+    }
+
     /// An offer of a viewer's browser that receives video.
     fn viewer_offer() -> String {
         let mut client = Rtc::builder()

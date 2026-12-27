@@ -11786,13 +11786,13 @@ async fn patreon_pledges_show_in_chat_only_when_connected_and_signed() {
     assert_eq!(shown["message"]["notice"]["detail"], "Patreon");
 
     // An update and a retry of the same pledge are taken without a second line; a new member is.
-    for (kind, member) in [
-        ("members:pledge:update", "m-1"),
-        ("members:pledge:create", "m-1"),
-        ("members:pledge:create", "m-2"),
+    for (kind, member, cents) in [
+        ("members:pledge:update", "m-1", 300),
+        ("members:pledge:create", "m-1", 300),
+        ("members:pledge:create", "m-2", 700),
     ] {
         assert_eq!(
-            send(kind, pledge(member, 300), secret)
+            send(kind, pledge(member, cents), secret)
                 .await
                 .unwrap()
                 .status(),
@@ -11803,7 +11803,8 @@ async fn patreon_pledges_show_in_chat_only_when_connected_and_signed() {
         frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
     })
     .await;
-    assert_eq!(next["message"]["notice"]["amount"], "3.00\u{a0}€", "{next}");
+    // Neither the update nor the retry made a line of 3.00: the next one is the new member's.
+    assert_eq!(next["message"]["notice"]["amount"], "7.00\u{a0}€", "{next}");
 
     assert_eq!(
         owner
