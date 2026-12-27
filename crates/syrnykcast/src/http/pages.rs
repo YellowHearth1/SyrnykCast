@@ -4,13 +4,14 @@ use super::ApiResult;
 use crate::app::App;
 use crate::feeds;
 use crate::lifecycle::public_status;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use quick_xml::escape::escape;
 use rust_embed::RustEmbed;
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -30,8 +31,8 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/offline", get(|state| page(state, "offline.html")))
         .route("/help", get(|state| page(state, "help.html")))
         .route("/privacy", get(|state| page(state, "privacy.html")))
-        .route("/recordings", get(|state| page(state, "recordings.html")))
-        .route("/clips", get(|state| page(state, "clips.html")))
+        .route("/recordings", get(recordings_page))
+        .route("/clips", get(clips_page))
         .route("/region", get(|state| page(state, "region.html")))
         .route("/chat", get(|state| page(state, "chat.html")))
         .route("/emotes", get(|state| page(state, "emotes.html")))
@@ -108,7 +109,49 @@ pub(super) async fn qr_codes(State(app): State<Arc<App>>) -> Json<serde_json::Va
 }
 
 async fn page(State(app): State<Arc<App>>, name: &'static str) -> Response {
-    render_page(&app, name, "")
+    render_page(&app, name, "", &super::share::page_tags(&app, name))
+}
+
+#[derive(Deserialize)]
+struct OneQuery {
+    /// The recording or clip the link opens; anything but a number opens the list.
+    id: Option<String>,
+}
+
+impl OneQuery {
+    /// The number, unless what it opens is only for people who signed in.
+    fn shared(self, app: &App) -> Option<i64> {
+        let id = self.id?.parse().ok()?;
+        (!app.site().members_only_stream).then_some(id)
+    }
+}
+
+/// The recordings page; a link to one recording is shared with its title and cover.
+async fn recordings_page(State(app): State<Arc<App>>, Query(query): Query<OneQuery>) -> Response {
+    let name = "recordings.html";
+    let one = match query.shared(&app) {
+        Some(id) => crate::recordings::find(&app, id).await.ok().flatten(),
+        None => None,
+    };
+    let tags = one.map_or_else(
+        || super::share::page_tags(&app, name),
+        |(recording, _)| super::share::recording_tags(&app, &recording),
+    );
+    render_page(&app, name, "", &tags)
+}
+
+/// The clips page; a link to one clip is shared with its title and frame.
+async fn clips_page(State(app): State<Arc<App>>, Query(query): Query<OneQuery>) -> Response {
+    let name = "clips.html";
+    let one = match query.shared(&app) {
+        Some(id) => crate::recordings::kept::one(&app, id).await.ok().flatten(),
+        None => None,
+    };
+    let tags = one.map_or_else(
+        || super::share::page_tags(&app, name),
+        |clip| super::share::clip_tags(&app, &clip),
+    );
+    render_page(&app, name, "", &tags)
 }
 
 /// Footer line for viewers of a site behind Cloudflare (В-738), in the language the browser asks
@@ -200,14 +243,15 @@ before passing them on here. How Cloudflare handles this data is described in \
 <p>The site itself behaves as this page describes and does not keep your address. Your browser and this site \
 reach other SyrnykCast sites directly, not through Cloudflare.</p></section>";
 
-/// Fills a page template with the site's settings; `footer_note` follows the streamer's footer.
-fn render_page(app: &App, name: &str, footer_note: &str) -> Response {
+/// Fills a page template with the site's settings; `footer_note` follows the streamer's footer,
+/// `share_tags` describe the page to messengers.
+fn render_page(app: &App, name: &str, footer_note: &str, share_tags: &str) -> Response {
     let Some(template) = embedded_text(name) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let site = app.site();
     let html = template
-        .replace("{{SHARE_TAGS}}", &super::share::page_tags(app, name))
+        .replace("{{SHARE_TAGS}}", share_tags)
         .replace("{{SITE_NAME}}", &escape(site.site_name.as_str()))
         .replace("{{TAGLINE}}", &escape(site.tagline.as_str()))
         .replace("{{BOT_NAME}}", &escape(site.bot_name.as_str()))
@@ -465,7 +509,12 @@ async fn viewer_page(state: State<Arc<App>>, headers: HeaderMap) -> Response {
     if crate::latest::spotify_shown(&state).await.unwrap_or(false) {
         frames.push("https://open.spotify.com".into());
     }
-    let mut response = render_page(&state, "index.html", proxy_footer_note(&state, &headers));
+    let mut response = render_page(
+        &state,
+        "index.html",
+        proxy_footer_note(&state, &headers),
+        &super::share::page_tags(&state, "index.html"),
+    );
     if !frames.is_empty() {
         let policy = format!(
             "{}; frame-src {}",

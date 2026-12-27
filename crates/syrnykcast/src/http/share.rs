@@ -22,6 +22,9 @@ Disallow: /studio
 Disallow: /setup
 Disallow: /auth/
 Disallow: /api/
+Allow: /api/v1/recordings/*/cover
+Allow: /api/v1/kept-clips/*/frame
+Allow: /api/v1/kept-clips/*/video
 Disallow: /go
 Disallow: /alerts
 Disallow: /chat-overlay
@@ -125,20 +128,71 @@ fn tags(
         Some(minute) if path == "/" => (format!("/frame.jpg?{minute}"), true),
         _ => channel_picture(site),
     };
+    let url = format!("{origin}{path}");
+    let image = format!("{origin}{image}");
+    card(name, &title, &description, &url, &image, wide)
+}
+
+/// The tags themselves.
+fn card(name: &str, title: &str, description: &str, url: &str, image: &str, wide: bool) -> String {
     let mut out = String::new();
     tag(&mut out, "og:type", "website");
     tag(&mut out, "og:site_name", name);
-    tag(&mut out, "og:title", &title);
-    tag(&mut out, "og:description", &description);
-    tag(&mut out, "og:url", &format!("{origin}{path}"));
-    tag(&mut out, "og:image", &format!("{origin}{image}"));
+    tag(&mut out, "og:title", title);
+    tag(&mut out, "og:description", description);
+    tag(&mut out, "og:url", url);
+    tag(&mut out, "og:image", image);
     tag(&mut out, "og:image:alt", name);
-    let card = if wide {
+    let size = if wide {
         "summary_large_image"
     } else {
         "summary"
     };
-    tag(&mut out, "twitter:card", card);
+    tag(&mut out, "twitter:card", size);
+    out
+}
+
+/// The tags of a link that opens one recording.
+pub(super) fn recording_tags(app: &App, recording: &crate::recordings::Recording) -> String {
+    let site = app.site();
+    let name = site.site_name.trim();
+    let title = match recording.title.trim() {
+        "" => "Запис етеру",
+        title => title,
+    };
+    let (origin, id) = (app.config.origin(), recording.id);
+    card(
+        name,
+        &format!("{title} · {name}"),
+        &format!("Запис етеру. {}", site.tagline.trim()),
+        &format!("{origin}/recordings?id={id}"),
+        &format!("{origin}/api/v1/recordings/{id}/cover"),
+        true,
+    )
+}
+
+/// The tags of a link that opens one clip. A messenger that plays video plays it right there.
+pub(super) fn clip_tags(app: &App, clip: &crate::recordings::kept::GalleryClip) -> String {
+    let site = app.site();
+    let name = site.site_name.trim();
+    let (origin, id) = (app.config.origin(), clip.id);
+    let files = format!("{origin}/api/v1/kept-clips/{id}");
+    let (image, wide) = if clip.has_frame {
+        (format!("{files}/frame"), true)
+    } else {
+        let (own, wide) = channel_picture(&site);
+        (format!("{origin}{own}"), wide)
+    };
+    let mut out = card(
+        name,
+        &format!("{} · {name}", clip.title.trim()),
+        &format!("Кліп з етеру. Автор: {}.", clip.author),
+        &format!("{origin}/clips?id={id}"),
+        &image,
+        wide,
+    );
+    tag(&mut out, "og:video", &format!("{files}/video"));
+    tag(&mut out, "og:video:type", "video/mp4");
     out
 }
 

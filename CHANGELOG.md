@@ -16,4 +16,5 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.
 - **Your own account:** a viewer deletes it without asking anybody.
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
+- **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
 - **A new version:** the panel says when one is out.

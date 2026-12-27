@@ -872,6 +872,34 @@ async function helperPanel(session) {
   check(!problems.length, `the helper's panel:\n${problems.join('\n')}`);
 }
 
+/**
+ * Links to one recording and one clip: the recording's cover is in the list, and the page opens
+ * what the link names. The files are made here, because a real recording takes a broadcast.
+ */
+async function sharedLinks(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const video = (path) => spawnSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=10:d=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path]).status === 0;
+  const data = join(dataDir, 'data');
+  mkdirSync(join(data, 'recordings', '1700000000000'), { recursive: true });
+  if (!video(join(data, 'recordings', '1700000000000', 'part-00000.mp4'))) { console.log('webkit smoke: no FFmpeg, the links to recordings are skipped'); return; }
+  writeFileSync(join(data, 'recordings', '1700000000000', 'parts.csv'), 'part-00000.mp4,0,4\n');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(data, 'syrnykcast.db'));
+  db.exec("INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes) VALUES (900, '1700000000000', 'Перший бос', 1700000000000, 4000, 10)");
+  db.exec("INSERT INTO kept_clips (id, person_id, title, duration_ms, bytes, created_at) SELECT id + 900, (SELECT id FROM people LIMIT 1), title, 4000, 10, 1700000000000 FROM (SELECT 1 AS id, 'Стрибок' AS title UNION SELECT 2, 'Падіння')");
+  db.close();
+  let errors = await visit(session, '/recordings?id=900&t=2', '.recording-item', 'recording-link');
+  await until('the cover', async () => js('const cover = document.querySelector(".recording-cover"); return !!cover && cover.complete && cover.naturalWidth === 640;'));
+  const seen = await js('return { title: document.getElementById("watch-title").textContent, open: !document.getElementById("watch").hidden, buttons: [...document.querySelectorAll(".recording-controls button")].map((button) => button.textContent) };');
+  check(seen.open && seen.title === 'Перший бос' && seen.buttons.some((text) => /Поділитися|Share/.test(text)), `the recording's link: ${JSON.stringify(seen)}`);
+  writeFileSync(join(results, 'webkit-recording-link.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  errors = errors.concat(await visit(session, '/clips?id=901', '.clip-tile', 'clip-link'));
+  const tiles = await until('both clips', async () => js('const names = [...document.querySelectorAll(".clip-tile h2")].map((node) => node.textContent); return names.length === 2 ? names : null;'));
+  check(tiles[0] === 'Стрибок' && tiles[1] === 'Падіння', `the clip of the link stands first: ${tiles}`);
+  writeFileSync(join(results, 'webkit-clip-link.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -904,7 +932,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

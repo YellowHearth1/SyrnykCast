@@ -6,6 +6,7 @@ import { guardRegion } from './region-gate.js';
 import { $, api, el } from './common.js';
 import { language, t } from './i18n.js';
 import { clock } from './recording-player.js';
+import { shareButton } from './share-link.js';
 
 guardRegion();
 
@@ -14,6 +15,8 @@ const more = $('#more');
 const note = $('#note');
 const locale = language === 'en' ? 'en-GB' : language;
 let oldest = null;
+/** The clip the link names: it stands first and is not repeated in the list. */
+let opened = null;
 
 document.title = document.title.replace(/^[^·]+/, `${t('clipsTitle')} `);
 $('h1').textContent = t('clipsTitle');
@@ -30,14 +33,15 @@ function tile(clip) {
     play.replaceWith(video);
     video.focus();
   });
-  return el('li', { class: 'clip-tile' }, play, el('h2', { text: clip.title }), el('small', { text: `${clip.author} · ${when}` }));
+  return el('li', { class: 'clip-tile' }, play, el('h2', { text: clip.title }), el('small', { text: `${clip.author} · ${when}` }),
+    el('div', {}, shareButton(() => ({ title: clip.title, url: `${location.origin}/clips?id=${clip.id}` }))));
 }
 
 async function load() {
   more.disabled = true;
   try {
     const answer = await api(`/api/v1/kept-clips${oldest ? `?before=${oldest}` : ''}`);
-    list.append(...answer.clips.map(tile));
+    list.append(...answer.clips.filter((clip) => clip.id !== opened).map(tile));
     if (answer.clips.length) oldest = answer.clips[answer.clips.length - 1].id;
     more.hidden = !answer.more;
     note.textContent = list.children.length ? '' : t('clipsNone');
@@ -49,4 +53,15 @@ async function load() {
 }
 
 more.addEventListener('click', load);
+const wanted = Number(new URLSearchParams(location.search).get('id'));
+if (wanted) {
+  // A deleted clip opens the list without it.
+  const clip = await api(`/api/v1/kept-clips/${wanted}`).catch(() => null);
+  if (clip) {
+    opened = clip.id;
+    const first = tile(clip);
+    first.classList.add('clip-opened');
+    list.append(first);
+  }
+}
 await load();

@@ -4,6 +4,7 @@ import { guardRegion } from './region-gate.js';
 import { $, api, el } from './common.js';
 import { language, t } from './i18n.js';
 import { PartPlayer, clock } from './recording-player.js';
+import { shareButton } from './share-link.js';
 
 guardRegion();
 
@@ -67,7 +68,13 @@ async function setupUpscale() {
   apply();
 }
 
-async function watch(recording) {
+/** The link to a recording, at the moment on the screen once it is past the beginning. */
+function recordingLink() {
+  const at = Math.floor(player.time);
+  return { title: $('#watch-title').textContent, url: `${location.origin}/recordings?id=${currentRecording}${at > 5 ? `&t=${at}` : ''}` };
+}
+
+async function watch(recording, at = 0) {
   const error = $('#watch-error');
   error.hidden = true;
   const { parts, duration } = await api(`/api/v1/recordings/${recording.id}/parts`);
@@ -83,13 +90,17 @@ async function watch(recording) {
   seek.max = String(Math.ceil(duration));
   history.replaceState(null, '', `?id=${recording.id}`);
   await player.open(recording.id, parts);
+  if (at > 0 && at < duration) await player.seek(at);
   $('#watch').scrollIntoView({ block: 'start' });
 }
 
 function item(recording) {
   const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(recording.started_at));
   const length = recording.duration_ms ? clock(recording.duration_ms / 1000) : '';
-  return el('li', { class: 'recording-item' },
+  // A picture from the recording; without one the row is only words.
+  const cover = el('img', { class: 'recording-cover', src: `/api/v1/recordings/${recording.id}/cover`, alt: '', width: 160, height: 90, loading: 'lazy' });
+  cover.addEventListener('error', () => cover.remove());
+  return el('li', { class: 'recording-item' }, cover,
     el('div', { class: 'grow' },
       el('b', { text: recording.title || tr('untitled') }),
       el('small', { text: [when, length].filter(Boolean).join(' · ') })),
@@ -107,6 +118,7 @@ async function start() {
     after: $('.recording-controls'), end: player.time, height: video.videoHeight || 0, source: { recording: currentRecording },
   })));
   video.addEventListener('error', () => { $('#watch-error').textContent = tr('unplayable'); $('#watch-error').hidden = false; });
+  $('#clip').after(shareButton(recordingLink));
   let recordings;
   try {
     ({ recordings } = await api('/api/v1/recordings'));
@@ -117,9 +129,10 @@ async function start() {
   $('#list-note').textContent = recordings.length ? '' : tr('empty');
   $('#list-note').hidden = recordings.length > 0;
   $('#list').replaceChildren(...recordings.map(item));
-  const wanted = Number(new URLSearchParams(location.search).get('id'));
+  const query = new URLSearchParams(location.search);
+  const wanted = Number(query.get('id'));
   const chosen = recordings.find((recording) => recording.id === wanted);
-  if (chosen) await watch(chosen);
+  if (chosen) await watch(chosen, Number(query.get('t')) || 0);
 }
 
 start();

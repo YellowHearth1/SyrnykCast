@@ -7,6 +7,10 @@ and rewind them to any point (В-708). The recordings live on the disk of the co
 how long to keep them; the site removes old ones itself. You also choose the recording quality: for example, 360p with
 320 kbit/s sound to save space (В-711).
 
+Every recording has a cover: a frame of its own, which the server takes when somebody first opens the list. The «Share»
+button under the player gives a link to this recording and to the place where you stopped (`/recordings?id=12&t=95`). In
+a messenger it shows the recording's title and cover.
+
 Recordings are off by default.
 
 ## What you need
@@ -135,7 +139,8 @@ while the stream is on and the last minutes are kept in memory or the stream is 
 
 All clips viewers kept on the site are gathered on the `/clips` page (В-540), newest first. The **«Кліпи»** (Clips) link
 appears under the stream title as soon as there is at least one clip. A card shows a frame from the middle of the clip,
-and pressing it plays the clip in place. A clip whose chat card a moderator deleted, and the clips of a banned person, are
+and pressing it plays the clip in place. «Share» gives a link to that clip: it stands first on the page, and a messenger
+shows the frame and the title under the link. A clip whose chat card a moderator deleted, and the clips of a banned person, are
 not shown there.
 
 ### A clip in the site's chat

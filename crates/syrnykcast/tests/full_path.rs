@@ -6525,6 +6525,77 @@ async fn a_shared_link_shows_the_channel_and_search_engines_skip_the_panel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_recording_has_a_cover_and_a_card_for_its_link() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let root = h.app.config.data_dir.join("recordings");
+    let folder = |name: &str| {
+        let folder = root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("parts.csv"), "part-00000.mp4,0,4\n").unwrap();
+        folder
+    };
+    let whole = folder("1700000000000");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc=size=320x180:rate=10:duration=4", "-c:v", "libx264"])
+        .args(["-pix_fmt", "yuv420p", "-y"])
+        .arg(whole.join("part-00000.mp4"))
+        .status();
+    if !made.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let broken = folder("1700000100000");
+    std::fs::write(broken.join("part-00000.mp4"), "не відео").unwrap();
+    h.app
+        .db
+        .run(|db| {
+            db.execute_batch(
+                "INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes) VALUES
+                 (1, '1700000000000', 'Бос \"останній\"', 1700000000000, 4000, 10),
+                 (2, '1700000100000', '', 1700000100000, 4000, 10);",
+            )
+        })
+        .await
+        .unwrap();
+    let visitor = Browser::new(&h.base);
+    let get = |path: &'static str| {
+        let visitor = &visitor;
+        async move { visitor.raw(reqwest::Method::GET, path, None).await }
+    };
+    let cover = get("/api/v1/recordings/1/cover").await;
+    assert_eq!(cover.status(), 200);
+    assert_eq!(cover.headers()["content-type"], "image/jpeg");
+    assert!(cover.bytes().await.unwrap().starts_with(&[0xff, 0xd8]));
+    assert!(whole.join("cover.jpg").is_file());
+    // A recording no picture comes from is tried once, not for every visitor.
+    assert_eq!(get("/api/v1/recordings/2/cover").await.status(), 404);
+    let mark = std::fs::metadata(broken.join("cover.jpg")).unwrap();
+    assert_eq!(mark.len(), 0);
+    assert_eq!(get("/api/v1/recordings/2/cover").await.status(), 404);
+    assert_eq!(get("/api/v1/recordings/3/cover").await.status(), 404);
+    // The link to one recording is shared with its title and cover; a strange one opens the list.
+    let html = get("/recordings?id=1").await.text().await.unwrap();
+    assert!(html.contains("og:title\" content=\"Бос &quot;останній&quot; · "));
+    assert!(html.contains("/api/v1/recordings/1/cover\">"));
+    let list = get("/recordings?id=ні").await;
+    assert_eq!(list.status(), 200);
+    assert!(
+        list.text()
+            .await
+            .unwrap()
+            .contains("content=\"Записи етерів · ")
+    );
+    // Nothing of it for a stranger once the stream is for signed-in people alone.
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["members_only_stream"] = json!(true);
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    assert_eq!(get("/api/v1/recordings/1/cover").await.status(), 401);
+    let html = get("/recordings?id=1").await.text().await.unwrap();
+    assert!(!html.contains("останній"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn own_roles_open_only_their_part_of_the_panel_and_can_be_deleted() {
     let h = harness().await;
     let owner = owner(&h).await;
@@ -6604,10 +6675,26 @@ async fn kept_clips_keep_to_the_limits_and_go_away_for_their_author_or_a_moderat
         .unwrap();
     let path = |id: i64| format!("/api/v1/kept-clips/{id}");
     let delete = reqwest::Method::DELETE;
+    // The link to one clip opens it, and a messenger shows its title.
+    let (status, clip) = other.get(&path(ids[0])).await;
+    assert_eq!((status, &clip["title"]), (200, &json!("Перший")));
+    let link = format!("/clips?id={}", ids[0]);
+    let html = |link: String| {
+        let other = &other;
+        async move {
+            let page = other.raw(reqwest::Method::GET, &link, None).await;
+            page.text().await.unwrap()
+        }
+    };
+    let shown = html(link.clone()).await;
+    assert!(shown.contains("og:title\" content=\"Перший · "));
+    assert!(shown.contains(&format!("kept-clips/{}/video\">", ids[0])));
     // Another viewer may not delete it, the author may, a moderator may delete anyone's.
     assert_eq!(other.json(delete.clone(), &path(ids[0]), None).await.0, 403);
     assert_eq!(olena.json(delete.clone(), &path(ids[0]), None).await.0, 200);
     assert_eq!(olena.json(delete.clone(), &path(ids[0]), None).await.0, 404);
+    assert_eq!(other.get(&path(ids[0])).await.0, 404);
+    assert!(!html(link).await.contains("Перший"));
     assert_eq!(taras.json(delete, &path(ids[1]), None).await.0, 200);
     let left: i64 = h
         .app

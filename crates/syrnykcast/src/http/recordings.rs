@@ -39,10 +39,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/v1/clips/limits", get(clip_limits))
         .route("/api/v1/clips/{id}", get(clip_state))
         .route("/api/v1/clips/{id}/keep", axum::routing::post(keep_clip))
-        .route(
-            "/api/v1/kept-clips/{id}",
-            axum::routing::delete(remove_kept),
-        )
+        .route("/api/v1/kept-clips/{id}", get(one_kept).delete(remove_kept))
         .route("/api/v1/kept-clips", get(gallery))
         .route("/api/v1/admin/recordings", get(overview).put(save))
         .route("/api/v1/admin/recordings/{id}/keep", put(keep))
@@ -61,6 +58,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
 pub(super) fn file_routes(app: &Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/v1/recordings/{id}/parts/{part}", get(part_file))
+        .route("/api/v1/recordings/{id}/cover", get(cover))
         .route("/api/v1/rewind/parts/{part}", get(rewind_part))
         .route("/api/v1/rewind/window/{file}", get(rewind_window))
         .route("/api/v1/rewind/buffer/{file}", get(rewind_buffer))
@@ -265,6 +263,17 @@ async fn gallery(
     Ok(Json(json!({ "clips": clips, "more": more })))
 }
 
+/// One clip, for its own link.
+async fn one_kept(
+    State(app): State<Arc<App>>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<kept::GalleryClip>> {
+    kept::one(&app, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
 /// The frame on a kept clip's card.
 async fn kept_frame(
     State(app): State<Arc<App>>,
@@ -273,6 +282,22 @@ async fn kept_frame(
 ) -> ApiResult<Response> {
     let path = kept::frame(&app, id).ok_or(ApiError::NotFound)?;
     send_file(&path, &headers, "image/jpeg").await
+}
+
+/// A picture from the recording, for the list and for a shared link.
+async fn cover(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    let path = recordings::cover(&app, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let mut response = send_file(&path, &headers, "image/jpeg").await?;
+    // The picture of a finished recording never changes.
+    let kept = HeaderValue::from_static("private, max-age=86400");
+    response.headers_mut().insert(header::CACHE_CONTROL, kept);
+    Ok(response)
 }
 
 async fn rewind(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {

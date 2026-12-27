@@ -13,7 +13,7 @@ use crate::chat::{self, ChatRefusal};
 use crate::people::Viewer;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use syrnyk_bridge::now_ms;
@@ -296,6 +296,25 @@ pub const GALLERY_PAGE: u32 = 30;
 /// # Errors
 /// Fails when the database fails.
 pub async fn gallery(app: &App, before: Option<i64>) -> Result<Vec<GalleryClip>, AppError> {
+    listed(app, None, before, i64::from(GALLERY_PAGE)).await
+}
+
+/// One kept clip as its link shows it, under the same rules as the gallery.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn one(app: &App, id: i64) -> Result<Option<GalleryClip>, AppError> {
+    Ok(listed(app, Some(id), None, 1).await?.pop())
+}
+
+/// Clips anyone may see, newest first: not those whose chat card a moderator deleted, nor those of
+/// a banned author.
+async fn listed(
+    app: &App,
+    id: Option<i64>,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<GalleryClip>, AppError> {
     let now = now_ms();
     Ok(app
         .db
@@ -303,7 +322,7 @@ pub async fn gallery(app: &App, before: Option<i64>) -> Result<Vec<GalleryClip>,
             let mut statement = db.prepare(
                 "SELECT k.id, k.title, p.display_name, k.duration_ms, k.created_at, k.has_frame
                  FROM kept_clips k JOIN people p ON p.id = k.person_id
-                 WHERE (?1 IS NULL OR k.id < ?1)
+                 WHERE (?1 IS NULL OR k.id < ?1) AND (?4 IS NULL OR k.id = ?4)
                    AND NOT EXISTS (SELECT 1 FROM messages m
                                    WHERE m.clip IS NOT NULL AND json_extract(m.clip, '$.id') = k.id
                                      AND (m.deleted_at IS NOT NULL OR m.hidden = 1))
@@ -314,7 +333,7 @@ pub async fn gallery(app: &App, before: Option<i64>) -> Result<Vec<GalleryClip>,
                  ORDER BY k.id DESC LIMIT ?3",
             )?;
             let clips = statement
-                .query_map(params![before, now, GALLERY_PAGE], |row| {
+                .query_map(params![before, now, limit, id], |row| {
                     Ok(GalleryClip {
                         id: row.get(0)?,
                         title: row.get(1)?,
@@ -431,49 +450,38 @@ async fn forget(app: &App, id: i64) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Makes the card's frame from the middle of the clip, at the lowest priority. A clip without a
-/// frame still shows its card, with the title only.
+/// Makes the card's frame from the middle of the clip. A clip without a frame still shows its
+/// card, with the title only.
 async fn make_frame(app: &App, id: i64, seconds: f64) -> bool {
     let Some(input) = video(app, id) else {
         return false;
     };
     // Beside the video, on whichever disk it was kept.
     let output = input.with_extension("jpg");
-    let args: Vec<String> = [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-ss",
-        &format!("{:.3}", (seconds / 2.0).max(0.0)),
-        "-i",
-        &input.to_string_lossy(),
-        "-frames:v",
-        "1",
-        "-vf",
-        &format!("scale=-2:'min({FRAME_HEIGHT},ih)'"),
-        "-q:v",
-        "5",
-        "-y",
-        &output.to_string_lossy(),
-    ]
-    .iter()
-    .map(|arg| (*arg).to_owned())
-    .collect();
-    let ffmpeg = app.config.media.ffmpeg.clone();
+    still(app, &input, seconds / 2.0, FRAME_HEIGHT, &output).await
+}
+
+/// Writes the picture at `at` seconds of a video as a JPEG at most `height` pixels high, at the
+/// lowest priority. Returns whether the file is there.
+pub(super) async fn still(app: &App, input: &Path, at: f64, height: u32, output: &Path) -> bool {
+    let ffmpeg = &app.config.media.ffmpeg;
     let mut command = match low_priority() {
         Some(nice) => {
             let mut command = tokio::process::Command::new(nice);
-            command.args(["-n", "19"]).arg(&ffmpeg).args(&args);
+            command.args(["-n", "19"]).arg(ffmpeg);
             command
         }
-        None => {
-            let mut command = tokio::process::Command::new(&ffmpeg);
-            command.args(&args);
-            command
-        }
+        None => tokio::process::Command::new(ffmpeg),
     };
     command
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss"])
+        .arg(format!("{:.3}", at.max(0.0)))
+        .arg("-i")
+        .arg(input)
+        .args(["-frames:v", "1", "-vf"])
+        .arg(format!("scale=-2:'min({height},ih)'"))
+        .args(["-q:v", "5", "-y"])
+        .arg(output)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

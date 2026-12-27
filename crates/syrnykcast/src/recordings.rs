@@ -28,6 +28,10 @@ use syrnyk_media::record::{
 const SETTING: &str = "recordings";
 /// Folder inside the data folder.
 const FOLDER: &str = "recordings";
+/// A recording's cover inside its folder.
+const COVER: &str = "cover.jpg";
+/// Height of a cover: enough for a card in a messenger.
+const COVER_HEIGHT: u32 = 540;
 const GB: u64 = 1_000_000_000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How often old recordings are removed while the server runs.
@@ -128,6 +132,8 @@ pub struct RecordingControl {
     buffer: Mutex<Option<ClipBuffer>>,
     /// Clips being cut from recordings (requirements В-733, В-734).
     pub(crate) clips: clips::ClipJobs,
+    /// Held while a recording's cover is made, one at a time.
+    covers: tokio::sync::Mutex<()>,
 }
 
 /// One recording as the pages list it.
@@ -723,6 +729,44 @@ pub async fn parts(app: &App, id: i64) -> Result<Option<(PathBuf, Vec<Part>)>, A
         .await
         .unwrap_or_default();
     Ok(Some((path, parts)))
+}
+
+/// Where in a recording its cover is taken: past the waiting screen most broadcasts begin with, and
+/// not deep into a long one.
+fn cover_moment(duration: f64) -> f64 {
+    (duration * 0.1).clamp(0.0, 600.0)
+}
+
+/// The recording's cover: a picture from it, made when somebody first asks and kept in its folder.
+/// `None` when there is no such recording or no picture could be taken.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn cover(app: &App, id: i64) -> Result<Option<PathBuf>, AppError> {
+    let Some((folder, parts)) = parts(app, id).await? else {
+        return Ok(None);
+    };
+    let file = folder.join(COVER);
+    // An empty file remembers that no picture could be taken, so it is not tried for every visitor.
+    let ready = || std::fs::metadata(&file).ok().map(|info| info.len() > 0);
+    if let Some(good) = ready() {
+        return Ok(good.then_some(file));
+    }
+    let _turn = app.recordings.covers.lock().await;
+    if let Some(good) = ready() {
+        return Ok(good.then_some(file));
+    }
+    let moment = cover_moment(parts.last().map_or(0.0, |part| part.end));
+    let Some(part) = parts.iter().find(|part| part.end > moment) else {
+        return Ok(None);
+    };
+    let input = folder.join(&part.file);
+    let made = kept::still(app, &input, moment - part.start, COVER_HEIGHT, &file).await;
+    if !made {
+        // Nothing to clean up when the folder went away meanwhile.
+        let _ = tokio::fs::write(&file, b"").await;
+    }
+    Ok(made.then_some(file))
 }
 
 /// Marks a recording «Keep» or takes the mark off. Returns whether it exists.
