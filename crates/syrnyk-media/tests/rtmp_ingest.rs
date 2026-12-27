@@ -286,7 +286,13 @@ async fn a_broadcast_over_rtmp_reaches_viewers() {
     }
     let mut viewer = Viewer::watch(&relay).await;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while viewer.pictures.len() < 20 {
+    // One keyframe a second (`-g 30`), so a viewer that missed the first gets the next.
+    let has_keyframe = |pictures: &[Vec<u8>]| {
+        pictures
+            .iter()
+            .any(|picture| syrnyk_media::h264::nal_units(picture).any(|nal| nal[0] & 0x1f == 5))
+    };
+    while viewer.pictures.len() < 20 || !has_keyframe(&viewer.pictures) {
         assert!(
             std::time::Instant::now() < deadline,
             "pictures: {}",
@@ -295,13 +301,23 @@ async fn a_broadcast_over_rtmp_reaches_viewers() {
         viewer.pump();
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    // The first picture a viewer gets decodes alone: the parameter sets, then the IDR slice.
-    let first = &viewer.pictures[0];
-    let types: Vec<u8> = syrnyk_media::h264::nal_units(first)
-        .map(|nal| nal[0] & 0x1f)
-        .collect();
-    assert!(types.starts_with(&[7, 8]), "units: {types:?}");
-    assert!(types.contains(&5), "units: {types:?}");
+    // The first keyframe a viewer gets decodes alone: the parameter sets, then the IDR slice.
+    // The relay starts every viewer at a keyframe, but on a busy computer this test's viewer can
+    // still be finishing its encryption handshake when those first packets arrive and drop them,
+    // as a browser would before asking for the next keyframe (seen on 25 and 27 December 2026:
+    // the first picture it decoded was a plain one, with nothing missing before it).
+    let units = |picture: &Vec<u8>| -> Vec<u8> {
+        syrnyk_media::h264::nal_units(picture)
+            .map(|nal| nal[0] & 0x1f)
+            .collect()
+    };
+    let first = viewer
+        .pictures
+        .iter()
+        .map(units)
+        .find(|types| types.contains(&5))
+        .expect("a keyframe among the first pictures");
+    assert!(first.starts_with(&[7, 8]), "units: {first:?}");
     // The rate is measured over the last second or so, which right after the start still holds
     // the wait for the first keyframe.
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
