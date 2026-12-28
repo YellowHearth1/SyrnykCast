@@ -5,7 +5,7 @@
 // Run after `cargo build -p syrnykcast` (and `cargo build -p syrnyk-media --example test_broadcaster`
 // for the checks during a stream; gstreamer1.0-libav and gstreamer1.0-plugins-bad for the backup way),
 // with a display: xvfb-run -a node webkit-smoke.mjs
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -35,10 +35,10 @@ async function wd(method, path, body) {
   return answer.value;
 }
 
-async function createOwner() {
-  const code = readFileSync(join(dataDir, 'data', 'setup-code'), 'utf8');
-  const headers = { 'Content-Type': 'application/json', Origin: base };
-  const setup = await fetch(`${base}/api/v1/setup`, { method: 'POST', headers, body: JSON.stringify({ code, display_name: 'Олена', password }) });
+async function createOwner(site = base, folder = dataDir) {
+  const code = readFileSync(join(folder, 'data', 'setup-code'), 'utf8');
+  const headers = { 'Content-Type': 'application/json', Origin: site };
+  const setup = await fetch(`${site}/api/v1/setup`, { method: 'POST', headers, body: JSON.stringify({ code, display_name: 'Олена', password }) });
   check(setup.ok, `setup failed: ${setup.status}`);
 }
 
@@ -56,7 +56,7 @@ const WATCH = `
 
 /** Opens `path`, waits for `selector` and returns the script errors seen after the page settled. */
 async function visit(session, path, selector, label) {
-  await wd('POST', `/session/${session}/url`, { url: `${base}${path}` });
+  await wd('POST', `/session/${session}/url`, { url: path.startsWith('http') ? path : `${base}${path}` });
   await wd('POST', `/session/${session}/execute/sync`, { script: WATCH, args: [] });
   await until(`${label}: ${selector}`, async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(arguments[0]);', args: [selector] }));
   // Lazy modules load after the first paint; give them a moment.
@@ -681,6 +681,69 @@ async function donationSources(session) {
   if (errors.length) throw new Error(`donation sources: ${errors.join('; ')}`);
 }
 
+/**
+ * Donations to a monobank jar from a file (В-626), on a site of its own because the file is named in
+ * the settings: a row written into the file becomes one alert on the page for OBS, however often the
+ * file is written again, its HTML stays text, and the panel shows the file and how it goes.
+ */
+async function monobankFile(session) {
+  // Another host than the main site, so its session cookie does not replace the main one.
+  const site = `http://127.0.0.1:${port + 20}`;
+  const folder = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-jar-'));
+  const file = join(folder, 'jar', 'donations.json');
+  mkdirSync(join(folder, 'jar'));
+  const settings = join(folder, 'config.toml');
+  writeFileSync(settings, `base_url = "${site}"\nbind = "127.0.0.1:${port + 20}"\ndata_dir = "${join(folder, 'data')}"\ntrusted_proxy = false\nmonobank_file = "${file}"\n[media]\nudp_bind = "127.0.0.1:${port + 129}"\n`);
+  const now = Math.floor(Date.now() / 1000);
+  const rows = [{ id: '0000000000a1', at: now - 86_400, sum: 10_000, text: 'давній' }];
+  const write = () => {
+    writeFileSync(`${file}.next`, JSON.stringify({ rows }));
+    renameSync(`${file}.next`, file);
+  };
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  write();
+  const server = startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', settings], { env: { ...process.env, RUST_LOG: 'warn' } });
+  try {
+    await until('the site with a file', async () => (await fetch(`${site}/healthz`).catch(() => null))?.ok);
+    await createOwner(site, folder);
+    const errors = await visit(session, `${site}/alerts?duration=2`, '#alerts', 'alerts-monobank-empty');
+    await js(`window.__cards = [];
+      new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => window.__cards.push(node.textContent)))).observe(document.getElementById('alerts'), { childList: true });`);
+    const cards = () => js('return window.__cards;');
+    rows.push({ id: '0000000000a2', at: Math.floor(Date.now() / 1000), sum: 5_050, text: '<b id="injected">на мікрофон</b>' });
+    write();
+    await until('the alert for the donation', async () => (await cards()).length === 1);
+    const shot = await wd('GET', `/session/${session}/screenshot`);
+    writeFileSync(join(results, 'webkit-alerts-monobank.png'), Buffer.from(shot, 'base64'));
+    const [first] = await cards();
+    check(first.includes('50,50') && first.includes('<b id="injected">на мікрофон</b>'), `the alert of a donation from the file: ${first}`);
+    check(!(await js('return !!document.getElementById("injected");')), 'the comment of a donation became HTML');
+    // The same rows in a new file, read again; the next alert is the next donation.
+    write();
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    rows.push({ id: '0000000000a3', at: Math.floor(Date.now() / 1000), sum: 100, text: 'друга' });
+    write();
+    await until('the alert for the next donation', async () => (await cards()).length > 1);
+    const all = await cards();
+    check(all.length === 2 && all[1].includes('друга'), `one alert for each donation: ${JSON.stringify(all)}`);
+
+    const signedIn = await inPage(session, 'fetch("/api/v1/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: arguments[0] }) }).then((r) => arguments[1](r.status));', [password]);
+    check(signedIn === 200, `the owner's sign-in on the site with a file: ${signedIn}`);
+    rows.push({ id: 'wrong' });
+    write();
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    errors.push(...await visit(session, `${site}/admin#monobank`, '.monobank-file', 'admin-monobank-file'));
+    const panel = await js('return { pill: document.querySelector(".monobank-file .pill")?.textContent, text: document.querySelector("#panel, main")?.textContent || "", token: !!document.querySelector("#panel input[type=password], main input[type=password]") };');
+    check(panel.pill === 'працює' && panel.text.includes('donations.json') && /пропущено через помилки: 1/.test(panel.text) && !panel.token && !panel.text.includes(folder), `the panel with a file: ${JSON.stringify(panel)}`);
+    if (errors.length) throw new Error(`monobank file: ${errors.join('; ')}`);
+    // The checks after this one ask the page they find open for the main site.
+    await visit(session, '/', 'main', 'after-monobank-file');
+  } finally {
+    server.kill('SIGKILL');
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 async function tomatoes(session) {
   // Off by default, so the page does not even load their code (В-706).
   const loaded = 'return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith("/assets/tomatoes.js"));';
@@ -932,7 +995,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

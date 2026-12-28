@@ -28,6 +28,9 @@ services:
       - syrnykcast_data:/data
       # Backups on another disk: name its folder here and set SYRNYKCAST_BACKUP_DIR: /backups above.
       # - /srv/backup-disk/syrnykcast:/backups
+      # Donations to a monobank jar from a file another program writes: name its folder here and set
+      # SYRNYKCAST_MONOBANK_FILE: /jar/donations.json above (docs/guide/monobank.md).
+      # - /var/lib/jar-reader/public:/jar:ro
     networks:
       - internal
     read_only: true

@@ -78,6 +78,8 @@ pub struct Endpoints {
     pub monobank_api: String,
     /// How often the jar is read: monobank answers once a minute; tests shorten it.
     pub monobank_poll: std::time::Duration,
+    /// How often the server looks whether the file with monobank donations changed; tests shorten it.
+    pub monobank_file_poll: std::time::Duration,
     /// Ask monobank to push movements even to a site without HTTPS. Only tests set this.
     pub monobank_hook_anywhere: bool,
     /// Fluxer's API for the subscribers' community bot, without `/v1`.
@@ -134,6 +136,7 @@ impl Default for Endpoints {
             donatello_poll: std::time::Duration::from_secs(10),
             monobank_api: "https://api.monobank.ua".into(),
             monobank_poll: std::time::Duration::from_secs(61),
+            monobank_file_poll: std::time::Duration::from_secs(5),
             monobank_hook_anywhere: false,
             fluxer_api: "https://api.fluxer.app".into(),
             fluxer_invite: "https://fluxer.gg".into(),

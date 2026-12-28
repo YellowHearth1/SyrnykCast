@@ -172,6 +172,12 @@ pub struct Config {
     /// `<data_dir>/backups`. Set here, on the server's own computer, never from the panel.
     #[serde(default)]
     pub backup_dir: Option<PathBuf>,
+    /// A file with donations to the streamer's monobank jar, written by a separate program on this
+    /// computer that keeps the bank's token to itself (requirement В-626, [`crate::monobank_file`]).
+    /// While it is set, the site asks for no token and never contacts monobank. Set here, on the
+    /// server's own computer, never from the panel.
+    #[serde(default)]
+    pub monobank_file: Option<PathBuf>,
     /// Trust `X-Forwarded-For` from the reverse proxy.
     #[serde(default = "default_trusted_proxy")]
     pub trusted_proxy: bool,
@@ -213,6 +219,43 @@ const fn default_trusted_proxy() -> bool {
     true
 }
 
+/// The isolated server may read the whole folder of the monobank file: the file is replaced by a new
+/// one on every write, and Landlock follows folders, not names. So the folder has to be one of its
+/// own, never the root, a top folder such as `/home` or `/etc`, or somebody's home folder.
+fn check_monobank_file(file: &Path) -> Result<(), ConfigError> {
+    use std::path::Component;
+    let plain = file.is_absolute()
+        && file
+            .components()
+            .all(|part| matches!(part, Component::RootDir | Component::Normal(_)));
+    let (Some(folder), Some(_), true) = (file.parent(), file.file_name(), plain) else {
+        return Err(ConfigError::Invalid(
+            "monobank_file must be a full path without `..`",
+        ));
+    };
+    // Folders that hold other people's folders: `/home/user` or `/var/lib` is not one's own yet.
+    let shared = [
+        ("/var/home", 4),
+        ("/run/media", 5),
+        ("/run/user", 4),
+        ("/home", 3),
+        ("/var", 3),
+        ("/run", 3),
+        ("/mnt", 3),
+        ("/media", 3),
+    ];
+    let least = shared
+        .iter()
+        .find(|(top, _)| folder.starts_with(top))
+        .map_or(2, |(_, least)| *least);
+    if folder.components().count() - 1 < least {
+        return Err(ConfigError::Invalid(
+            "monobank_file must lie in a folder of its own, not in a home or system folder",
+        ));
+    }
+    Ok(())
+}
+
 impl Config {
     /// Parses and validates configuration text.
     ///
@@ -252,6 +295,9 @@ impl Config {
             return Err(ConfigError::Invalid(
                 "base_url must use https unless it is localhost",
             ));
+        }
+        if let Some(file) = &config.monobank_file {
+            check_monobank_file(file)?;
         }
         Ok(config)
     }
@@ -303,6 +349,12 @@ impl Config {
             .filter(|value| !value.is_empty())
         {
             table.insert("backup_dir".into(), folder.clone().into());
+        }
+        if let Some(file) = values
+            .get("SYRNYKCAST_MONOBANK_FILE")
+            .filter(|value| !value.is_empty())
+        {
+            table.insert("monobank_file".into(), file.clone().into());
         }
         table.insert("base_url".into(), base_url.clone().into());
         table.insert("bind".into(), get("SYRNYKCAST_BIND", "0.0.0.0:8080").into());
@@ -488,6 +540,40 @@ mod tests {
             other.clips_dir,
             Some(PathBuf::from("/srv/stream disk/clips"))
         );
+    }
+
+    #[test]
+    fn the_monobank_file_needs_a_full_path_in_a_folder_of_its_own() {
+        let with = |path: &str| {
+            Config::parse(&format!(
+                "base_url = 'https://stream.example.ua'\nmonobank_file = '{path}'"
+            ))
+        };
+        assert_eq!(
+            with("/var/lib/jar-reader/donations.json")
+                .unwrap()
+                .monobank_file,
+            Some(PathBuf::from("/var/lib/jar-reader/donations.json"))
+        );
+        assert!(with("/home/user/jar/donations.json").is_ok());
+        assert!(with("/srv/jar/donations.json").is_ok());
+        for wrong in [
+            "donations.json",
+            "/donations.json",
+            "/etc/donations.json",
+            "/home/user/donations.json",
+            "/root/donations.json",
+            "/var/lib/donations.json",
+            "/var/home/user/donations.json",
+            "/mnt/disk/donations.json",
+            "/srv/jar/../../etc/ssh/key",
+            "/",
+            "",
+        ] {
+            assert!(with(wrong).is_err(), "{wrong}");
+        }
+        let plain = Config::parse("base_url = 'https://stream.example.ua'").unwrap();
+        assert_eq!(plain.monobank_file, None);
     }
 
     #[test]

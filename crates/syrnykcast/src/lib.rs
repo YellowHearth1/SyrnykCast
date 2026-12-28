@@ -60,6 +60,7 @@ pub mod memorial;
 pub mod menu_usage;
 pub mod moderation;
 pub mod monobank;
+pub mod monobank_file;
 pub mod moving;
 pub mod msg_relay;
 pub mod my_data;

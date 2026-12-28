@@ -127,7 +127,7 @@ Version 0.0.1 is ready for testing, not for public use.
 | YouTube | Logic partly tested, not on a real account yet |
 | Themes and appearance | 36 themes with checked contrast («Syrnyk with blueberries» by default and its light pair «Sour cream», in the style of BuffyHunter21's drawings; «Embroidery», «Blue and yellow», «Newspaper», «Terminal» among them), Ubuntu Sans and other fonts, an Appearance window for viewers with chat positions and shareable designs, a theme editor for the streamer |
 | Donatello, subscriptions, channel wallet | Covered by automated tests against an imitation of the Donatello API; not tried on a real account yet |
-| monobank jar | Covered by automated tests against an imitation of the monobank API; not tried with a real token yet |
+| monobank jar | Covered by automated tests against an imitation of the monobank API, and with files of donations made for the tests; not tried with a real token or a real bank yet |
 | ПриватБанк sole-trader account, envelope | Covered by automated tests against an imitation of the bank's API; not tried on a real account yet |
 | Fluxer community for subscribers | Covered by automated tests against an imitation of the Fluxer API; not tried on a real community yet |
 | Phone width | The viewer page, the owner's panel and the studio are checked in WebKitGTK at a narrow width, in both languages |

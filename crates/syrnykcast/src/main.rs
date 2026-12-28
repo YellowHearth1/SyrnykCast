@@ -67,7 +67,20 @@ fn isolate(config: &Config) -> Result<SandboxState, String> {
             tracing::warn!(%error, folder = %folder.display(), "the folder could not be made");
         }
     }
-    sandbox::restrict(&config.data_dir, &others)
+    // The whole folder, because the file is replaced by a new one on every write.
+    let inboxes: Vec<&Path> = config
+        .monobank_file
+        .iter()
+        .filter_map(|file| file.parent())
+        .collect();
+    for folder in &inboxes {
+        if !folder.is_dir() {
+            tracing::warn!(
+                "the folder of monobank_file is missing or closed; start the server again once it is there"
+            );
+        }
+    }
+    sandbox::restrict(&config.data_dir, &others, &inboxes)
         .map_err(|error| format!("не вдалося ввімкнути ізоляцію: {error}"))
 }
 

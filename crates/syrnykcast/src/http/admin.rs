@@ -1477,7 +1477,9 @@ async fn monobank_disconnect(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let owner = require_owner(&app, &headers).await?;
-    crate::monobank::disconnect(&app, &owner.display_name).await?;
+    crate::monobank::disconnect(&app, &owner.display_name)
+        .await
+        .map_err(monobank_refusal)?;
     Ok(Json(json!({ "ok": true })))
 }
 

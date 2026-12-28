@@ -1,8 +1,71 @@
 // «monobank» in the creator's panel (В-626): the owner pastes a personal token from api.monobank.ua,
 // picks one of their jars, and each top-up of it shows in chat, tops up wallets by code and counts
-// towards the goal.
+// towards the goal. The other way is a file with ready donations, written by a separate program that
+// keeps the token away from the site: its path is in the server's settings file, so here the owner
+// only sees how it goes.
 import { api, el, formatTime } from './common.js';
+import { aiReportButton } from './ai-report.js';
 import { card, field, flash, input, outsideLink, run } from './admin-ui.js';
+import { codeLine, manualPanel } from './manual-setup.js';
+
+/** The line of the settings file, with an example path. */
+const FILE_SETTING = 'monobank_file = "/var/lib/jar-reader/public/donations.json"';
+
+/** Shows a made-up «Підтримка» on the pages for OBS, so the owner sees that the way to the screen works. */
+function testAlert() {
+  return el('button', { type: 'button', text: 'Пробне сповіщення', onclick: () => run(() => api('/api/v1/admin/alerts/test', { method: 'POST', body: { kind: 'support', variant: null } }), 'Пробне сповіщення надіслано в OBS і на відкриті сторінки сповіщень.') });
+}
+
+/** How to name the file in the server's settings, the same for both ways. */
+function fileSteps() {
+  return [
+    'Файл пише окрема програма на комп\'ютері сервера: вона зберігає токен monobank у себе й передає сайту лише готові донати. Формат файлу описано в посібнику «Банка monobank».',
+    'Допишіть у файл налаштувань сервера (config.toml) такий рядок зі своїм шляхом, перед першим розділом у квадратних дужках, і перезапустіть сервер:',
+    codeLine(FILE_SETTING),
+    'У Docker замість рядка вкажіть змінну SYRNYKCAST_MONOBANK_FILE і підключіть теку з файлом до контейнера лише для читання.',
+    'Сервер отримує право читати всю теку з цим файлом, тому тримайте в ній лише його, а токен зберігайте в іншому місці.',
+    'Поки вказано файл, сайт не просить токена, видаляє збережений раніше й не звертається до monobank.',
+  ];
+}
+
+/** The section while the donations come from a file. */
+function filePanel(status, reload) {
+  const { file } = status;
+  const times = [
+    ['Остання вдала перевірка файлу', status.checked_at ? formatTime(status.checked_at) : null],
+    ['Файл востаннє записано', file.written_at ? formatTime(file.written_at) : null],
+    ['Рядків пропущено через помилки', file.skipped || null],
+  ];
+  const report = status.error ? aiReportButton({
+    problem: () => ({
+      place: 'Панель автора → Підключення → monobank',
+      doing: 'Сервер SyrnykCast раз на 5 секунд перевіряє файл з донатами monobank, який пише окрема програма.',
+      expected: 'Нові донати з\'являються в чаті й сповіщеннях.',
+      happened: status.error,
+      checks: [{ level: 'error', title: status.error, detail: '' }],
+      log: '',
+    }),
+    send: (body) => api('/api/v1/admin/ai-report', { method: 'POST', body }),
+  }) : null;
+  return [
+    card('Банка monobank: донати з файлу',
+      el('p', { class: 'note', text: 'Токен monobank зберігає окрема програма на комп\'ютері сервера, а сайт лише читає файл з готовими донатами. Кожен новий донат з\'являється в чаті рядком «Підтримка» від «Аноніма», у сповіщеннях для OBS і в цілі збору.' }),
+      el('div', { class: 'list-row monobank-file' }, el('b', { class: 'grow', text: `Файл: ${file.name}` }),
+        status.connected ? el('span', { class: 'note', text: 'раз на 5 секунд' }) : null,
+        el('span', { class: `pill ${status.connected ? 'ok' : status.error ? 'bad' : ''}`, text: status.connected ? 'працює' : status.error ? 'помилка' : 'перевіряю…' })),
+      status.error ? el('p', { class: 'err', text: status.error }) : null,
+      report,
+      ...times.filter(([, value]) => value).map(([label, value]) => el('p', { class: 'note', text: `${label}: ${value}.` })),
+      el('div', { class: 'row' }, testAlert(), el('button', { type: 'button', text: 'Оновити стан', onclick: () => reload() })),
+      manualPanel({
+        did: [['Файл', file.name], ['Де вказано шлях', 'рядок monobank_file у файлі налаштувань сервера або змінна SYRNYKCAST_MONOBANK_FILE у Docker']],
+        services: ['syrnykcast', 'програма, яка пише файл'],
+        state: times,
+        checks: [status.connected ? { level: 'ok', title: 'Файл читається.', detail: '' } : { level: status.error ? 'error' : 'info', title: status.error || 'Перша перевірка ще не закінчилася.', detail: '' }],
+        change: [...fileSteps(), 'Щоб перейти на токен, приберіть цей рядок і перезапустіть сервер.'],
+      })),
+  ];
+}
 
 /** Whether viewers see how full the jar is, under the stream and at /goals-overlay?kind=jar. */
 function jarShownChoice(shown) {
@@ -15,6 +78,7 @@ function jarShownChoice(shown) {
 /** The monobank section; `reload` draws it again after a change. */
 export async function monobankPanel(reload) {
   const status = await api('/api/v1/admin/monobank');
+  if (status?.file) return filePanel(status, reload);
   const li = (...parts) => el('li', {}, ...parts);
   const token = input('', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: status ? 'Збережено. Вставте новий, щоб замінити' : '' });
   const choice = el('div', { class: 'stack-tight' });
@@ -46,6 +110,7 @@ export async function monobankPanel(reload) {
       el('p', { class: 'note', text: 'Якщо сайт доступний з інтернету за HTTPS, monobank надсилає кожне поповнення одразу. Інакше сервер читає банку раз на хвилину, частіше monobank не дозволяє. Поки сайт вимкнений, нічого не губиться: після запуску сервер дочитує пропущене за останній місяць, поповнює гаманці й ціль, але старих рядків у чат не пише.' }),
       state, status?.error ? el('p', { class: 'err', text: status.error }) : null,
       status?.checked_at ? el('p', { class: 'note', text: `Остання вдала перевірка: ${formatTime(status.checked_at)}.` }) : null,
+      status ? el('div', { class: 'row' }, testAlert()) : null,
       status ? jarShownChoice(status.jar_shown) : null),
     card('Токен і банка',
       el('ol', {},
@@ -54,5 +119,8 @@ export async function monobankPanel(reload) {
         li('Вставте токен сюди й натисніть «Показати мої банки», потім «Вибрати» біля потрібної банки. Поповнення, зроблені до цього, не з\'являться.')),
       field('Особистий токен monobank', token, 'Сервер зберігає його зашифрованим і більше ніде не показує. Токен бачить усі ваші рахунки й виписки, тож не показуйте його на етері й нікому не надсилайте.'),
       el('div', { class: 'row' }, list, remove), choice),
+    card('Файл замість токена',
+      el('p', { class: 'note', text: 'Якщо не хочете давати сайту токен, який бачить усі ваші рахунки, донати може передавати файл на комп\'ютері сервера. Працює щось одне: або токен, або файл.' }),
+      manualPanel({ change: fileSteps() })),
   ];
 }
