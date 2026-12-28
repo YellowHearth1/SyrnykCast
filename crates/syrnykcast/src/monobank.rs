@@ -20,6 +20,10 @@
 //! The API (`docs/RESEARCH.md`): `GET /personal/client-info` lists the jars, and
 //! `GET /personal/statement/{jar}/{from}` lists the jar's movements since `from` (Unix seconds),
 //! with the token in the `X-Token` header. Both answer once a minute per token.
+//!
+//! The other way is a file with ready donations, for an owner who keeps the token away from the
+//! server ([`crate::monobank_file`]). Only one of the two works at a time: with a file named in the
+//! server's settings nothing here takes a token or contacts monobank.
 
 use crate::app::{App, AppError};
 use crate::donatello::{ANONYMOUS, MAX_MESSAGE_CHARS, shorten, without_code};
@@ -46,7 +50,7 @@ const LONGEST_HISTORY_S: i64 = 2_682_000 - 3_600;
 /// Seconds read again before the last read, so a movement booked a moment late is not missed.
 const OVERLAP_S: i64 = 120;
 /// A top-up older than this when it is read is credited without a chat line.
-const FRESH_MS: i64 = 10 * 60_000;
+pub(crate) const FRESH_MS: i64 = 10 * 60_000;
 /// Longest pause between reads after errors.
 const LONGEST_PAUSE: Duration = Duration::from_secs(600);
 /// Longest token accepted; monobank's are 44 characters.
@@ -54,7 +58,7 @@ const MAX_TOKEN_CHARS: usize = 100;
 /// The jars a token sees stay known this long, so picking one needs no second call.
 const JARS_KEPT: Duration = Duration::from_secs(600);
 /// monobank's code of the hryvnia.
-const HRYVNIA: u16 = 980;
+pub(crate) const HRYVNIA: u16 = 980;
 /// Where monobank pushes movements; the secret follows as the last part of the address.
 pub const HOOK_PATH: &str = "/api/v1/monobank/hook";
 /// Reads of the statement between two reads of the jar's total: about every five minutes.
@@ -79,6 +83,11 @@ pub enum MonobankError {
     /// The chosen jar is not among the token's jars.
     #[error("Цієї банки немає серед банок вашого акаунта monobank. Виберіть банку зі списку.")]
     NoSuchJar,
+    /// The donations come from a file, so there is no place for a token.
+    #[error(
+        "Донати monobank читаються з файлу, вказаного в налаштуваннях сервера, тож токен тут не потрібен. Щоб перейти на токен, приберіть рядок monobank_file з файлу налаштувань і перезапустіть сервер."
+    )]
+    FromFile,
     /// monobank answered in an unknown way.
     #[error(
         "monobank відповів не так, як очікувалося ({0}). Можливо, вони змінили API: напишіть про це розробникам SyrnykCast."
@@ -135,6 +144,19 @@ pub struct MonobankStatus {
     pub error: String,
     /// monobank pushes each movement the same second.
     pub instant: bool,
+    /// The file the donations come from; none when they come through the token.
+    pub file: Option<FileStatus>,
+}
+
+/// What the creator's panel shows about the file with donations ([`crate::monobank_file`]).
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct FileStatus {
+    /// The file's name without its folders: the panel may be open on a stream.
+    pub name: String,
+    /// When the other program last wrote it, Unix milliseconds.
+    pub written_at: i64,
+    /// Rows left out because something in them was wrong.
+    pub skipped: usize,
 }
 
 /// One jar the token sees.
@@ -205,11 +227,11 @@ pub struct MonobankState {
 }
 
 impl MonobankState {
-    fn set_status(&self, status: Option<MonobankStatus>) {
+    pub(crate) fn set_status(&self, status: Option<MonobankStatus>) {
         *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     }
 
-    fn update(&self, change: impl FnOnce(&mut MonobankStatus)) {
+    pub(crate) fn update(&self, change: impl FnOnce(&mut MonobankStatus)) {
         if let Some(status) = self
             .status
             .lock()
@@ -220,7 +242,7 @@ impl MonobankState {
         }
     }
 
-    fn replace_task(&self, task: Option<JoinHandle<()>>) {
+    pub(crate) fn replace_task(&self, task: Option<JoinHandle<()>>) {
         let old = std::mem::replace(
             &mut *self.task.lock().unwrap_or_else(PoisonError::into_inner),
             task,
@@ -285,7 +307,7 @@ struct Movement {
     comment: String,
 }
 
-/// Where monobank stands, or `None` when no token is saved.
+/// Where monobank stands, or `None` when no token is saved and no file is named.
 #[must_use]
 pub fn status(app: &App) -> Option<MonobankStatus> {
     app.monobank
@@ -298,8 +320,10 @@ pub fn status(app: &App) -> Option<MonobankStatus> {
 /// The jars `token` sees, newest answer kept for picking one.
 ///
 /// # Errors
-/// Fails when the token is malformed or refused, or monobank answers in an unknown way.
+/// Fails when the token is malformed or refused, monobank answers in an unknown way, or the
+/// donations come from a file.
 pub async fn jars(app: &App, token: &str) -> Result<Vec<Jar>, MonobankError> {
+    refuse_beside_file(app)?;
     let token = clean_token(token)?;
     let answer = get(app, &token, "/personal/client-info").await?;
     let info: ClientInfo = serde_json::from_value(answer)
@@ -327,13 +351,14 @@ pub async fn jars(app: &App, token: &str) -> Result<Vec<Jar>, MonobankError> {
 /// not announced.
 ///
 /// # Errors
-/// Fails when the token is refused or the jar is not the token's.
+/// Fails when the token is refused, the jar is not the token's, or the donations come from a file.
 pub async fn connect(
     app: &Arc<App>,
     token: &str,
     jar_id: &str,
     actor: &str,
 ) -> Result<MonobankStatus, MonobankError> {
+    refuse_beside_file(app)?;
     let token = clean_token(token)?;
     let known = app
         .monobank
@@ -377,6 +402,7 @@ pub async fn connect(
         checked_at: now_ms(),
         error: String::new(),
         instant: false,
+        file: None,
     };
     app.monobank.set_status(Some(status.clone()));
     let task = tokio::spawn(watch(Arc::clone(app), stored));
@@ -384,11 +410,39 @@ pub async fn connect(
     Ok(status)
 }
 
+/// Only one way of reading donations works at a time, and the file in the server's settings wins.
+fn refuse_beside_file(app: &App) -> Result<(), MonobankError> {
+    if app.config.monobank_file.is_some() {
+        return Err(MonobankError::FromFile);
+    }
+    Ok(())
+}
+
+/// Forgets a token saved before, when the donations come from a file; tells whether there was one.
+/// monobank stops pushing to the hook address by itself after three refusals.
+///
+/// # Errors
+/// Fails when the database fails.
+pub(crate) async fn forget_token(app: &App) -> Result<bool, AppError> {
+    let removed = app
+        .db
+        .run(|db| db.execute("DELETE FROM secrets WHERE key = ?1", [SECRET_KEY]))
+        .await?
+        > 0;
+    if removed {
+        app.audit("system", "monobank_token_removed", "", "")
+            .await?;
+    }
+    Ok(removed)
+}
+
 /// Forgets the token and stops reading.
 ///
 /// # Errors
-/// Fails when the database cannot be written.
-pub async fn disconnect(app: &App, actor: &str) -> Result<(), AppError> {
+/// Fails when the database cannot be written, or the donations come from a file, which only the
+/// server's settings file turns off.
+pub async fn disconnect(app: &App, actor: &str) -> Result<(), MonobankError> {
+    refuse_beside_file(app)?;
     app.monobank.replace_task(None);
     app.monobank.set_status(None);
     *app.monobank
@@ -397,14 +451,20 @@ pub async fn disconnect(app: &App, actor: &str) -> Result<(), AppError> {
         .unwrap_or_else(PoisonError::into_inner) = None;
     app.publish(crate::app::ServerEvent::FundGoalChanged);
     app.delete_secret(SECRET_KEY.into()).await?;
-    app.audit(actor, "monobank_disconnected", "", "").await
+    app.audit(actor, "monobank_disconnected", "", "").await?;
+    Ok(())
 }
 
-/// Starts reading at server start when a token is saved; the reader first catches up.
+/// Starts reading at server start when a file is named or a token is saved; the reader first
+/// catches up.
 ///
 /// # Errors
 /// Fails when the stored token cannot be read.
 pub async fn resume(app: &Arc<App>) -> Result<(), AppError> {
+    if let Some(path) = &app.config.monobank_file {
+        return crate::monobank_file::resume(app, path).await;
+    }
+    crate::monobank_file::forget(app).await?;
     let Some(stored) = app.load_secret::<StoredKey>(SECRET_KEY.into()).await? else {
         return Ok(());
     };
@@ -634,7 +694,10 @@ async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
     if movement.amount <= 0 || seen().contains(&movement.id) {
         return Ok(());
     }
-    credit(app, movement).await?;
+    // Only a top-up in hryvnias counts, since the rate is set per hryvnia.
+    if movement.currency_code == HRYVNIA {
+        credit(app, &movement.id, movement.amount, &movement.comment).await?;
+    }
     let remembered = {
         let mut seen = seen();
         // The hook and the reader may bring it at the same moment.
@@ -649,7 +712,15 @@ async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
     };
     app.save_setting(SEEN_KEY, &remembered).await?;
     if now_ms() - movement.time * 1000 <= FRESH_MS {
-        announce(app, movement).await?;
+        let words = shorten(&without_code(&movement.comment), MAX_MESSAGE_CHARS);
+        announce(
+            app,
+            &movement.id,
+            movement.amount,
+            movement.currency_code,
+            words,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -671,29 +742,42 @@ async fn check(app: &App, stored: &StoredKey) -> Result<(), MonobankError> {
     Ok(())
 }
 
-/// Tops up the wallet whose code the comment carries and counts towards a running goal; only a
-/// top-up in hryvnias does, since the rate is set per hryvnia.
-async fn credit(app: &App, movement: &Movement) -> Result<(), AppError> {
-    if app.site().free_site || movement.currency_code != HRYVNIA {
+/// Counts a donation of `kopiyky` towards a running goal and tops up the wallet whose code
+/// `words` carry. Doing it again for the same `id` changes nothing.
+///
+/// # Errors
+/// Fails when the database fails.
+pub(crate) async fn credit(app: &App, id: &str, kopiyky: i64, words: &str) -> Result<(), AppError> {
+    if app.site().free_site {
         return Ok(());
     }
-    let Ok(hryvnias) = u32::try_from(movement.amount / 100) else {
+    let Ok(hryvnias) = u32::try_from(kopiyky / 100) else {
         return Ok(());
     };
-    let reference = format!("mono-{}", movement.id);
+    let reference = format!("mono-{id}");
     crate::fund_goal::count_donation(app, reference.clone(), hryvnias, "").await?;
-    crate::wallet::credit_donation(app, reference, &movement.comment, hryvnias).await?;
+    crate::wallet::credit_donation(app, reference, words, hryvnias).await?;
     Ok(())
 }
 
-async fn announce(app: &App, movement: &Movement) -> Result<(), AppError> {
+/// The «Підтримка» line of a donation, which the alerts in OBS show too.
+///
+/// # Errors
+/// Fails when the message cannot be stored.
+pub(crate) async fn announce(
+    app: &App,
+    id: &str,
+    kopiyky: i64,
+    currency: u16,
+    message: String,
+) -> Result<(), AppError> {
     crate::chat::announce_donation(
         app,
         crate::chat::Donation {
-            id: format!("mono-{}", movement.id),
+            id: format!("mono-{id}"),
             name: ANONYMOUS.to_owned(),
-            amount: amount_text(movement.amount, movement.currency_code),
-            message: shorten(&without_code(&movement.comment), MAX_MESSAGE_CHARS),
+            amount: amount_text(kopiyky, currency),
+            message,
             source: "monobank",
         },
     )

@@ -1091,6 +1091,17 @@ async fn harness_blocking(
     local_instances: bool,
     blocked_sites: Option<syrnyk_core::blocked_sites::BlockedSites>,
 ) -> Harness {
+    harness_configured(public_site, catalog, local_instances, blocked_sites, "").await
+}
+
+/// `settings` are more lines of the settings file, before its sections.
+async fn harness_configured(
+    public_site: Option<&str>,
+    catalog: Option<&str>,
+    local_instances: bool,
+    blocked_sites: Option<syrnyk_core::blocked_sites::BlockedSites>,
+    settings: &str,
+) -> Harness {
     let (twitch_events, events) = mpsc::unbounded_channel();
     let mock = Arc::new(Mutex::new(Mock {
         events: Some(events),
@@ -1189,7 +1200,7 @@ async fn harness_blocking(
     ));
     let udp = free_udp();
     let text = format!(
-        "base_url = '{}'\ndata_dir = '{}'\ntrusted_proxy = false\nlanguage = 'uk'\n[media]\nudp_bind = '{udp}'\nannounce = '{udp}'\n[geo]\ncountry_header = 'x-country'\n",
+        "base_url = '{}'\ndata_dir = '{}'\ntrusted_proxy = false\nlanguage = 'uk'\n{settings}\n[media]\nudp_bind = '{udp}'\nannounce = '{udp}'\n[geo]\ncountry_header = 'x-country'\n",
         public_site.map_or_else(
             || format!("http://127.0.0.1:{}", address.port()),
             str::to_owned
@@ -1215,6 +1226,7 @@ async fn harness_blocking(
         donatello_poll: Duration::from_millis(200),
         monobank_api: format!("{mock_base}/monobank"),
         monobank_poll: Duration::from_millis(200),
+        monobank_file_poll: Duration::from_millis(50),
         monobank_hook_anywhere: true,
         fluxer_api: format!("{mock_base}/fluxer"),
         fluxer_invite: "https://fluxer.example".to_owned(),
@@ -2290,7 +2302,7 @@ async fn donatello_donations_become_support_notices_once() {
     {
         let mut mock = h.mock.lock().unwrap();
         mock.donations
-            .insert(0, donation("NEW1", "Оля", "Дякую за етер!", 150, true));
+            .insert(0, donation("NEW1", "Оля", "На мікрофон!", 150, true));
         mock.donations
             .insert(0, donation("NEW2", "Справжнє ім'я", "особисте", 20, false));
     }
@@ -2299,7 +2311,7 @@ async fn donatello_donations_become_support_notices_once() {
     })
     .await;
     assert_eq!(shown["message"]["author"], "Оля");
-    assert_eq!(shown["message"]["text"], "Дякую за етер!");
+    assert_eq!(shown["message"]["text"], "На мікрофон!");
     assert_eq!(shown["message"]["notice"]["amount"], "150\u{a0}₴");
     assert_eq!(shown["message"]["notice"]["detail"], "Donatello");
     let hidden = expect(&mut staff, |frame| {
@@ -2312,7 +2324,7 @@ async fn donatello_donations_become_support_notices_once() {
     // Later checks announce nothing twice, and the old donation never appears.
     tokio::time::sleep(Duration::from_millis(700)).await;
     let messages = owner.get("/api/v1/chat/history").await.1.to_string();
-    assert_eq!(messages.matches("Дякую за етер!").count(), 1, "{messages}");
+    assert_eq!(messages.matches("На мікрофон!").count(), 1, "{messages}");
     assert!(!messages.contains("давній донат"));
 
     let (_, state) = owner.get("/api/v1/admin/donatello").await;
@@ -7325,6 +7337,136 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
         200
     );
     assert_eq!(owner.get("/api/v1/admin/monobank").await.1, Value::Null);
+}
+
+/// A donation written into the file by the other program reaches the pages for OBS exactly once,
+/// and with a file named in the settings the site takes no monobank token (В-626).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monobank_file_brings_each_donation_to_the_alerts_once() {
+    let folder = std::env::temp_dir().join(format!(
+        "syrnyk-jar-{}",
+        syrnykcast::crypto::random_id().unwrap()
+    ));
+    let file = folder.join("own/donations.json");
+    std::fs::create_dir_all(folder.join("own")).unwrap();
+    let write = |rows: &[Value]| {
+        let next = file.with_extension("next");
+        let content = json!({"account": "ПОТАЄМНЕ", "rows": rows}).to_string();
+        std::fs::write(&next, content).unwrap();
+        std::fs::rename(&next, &file).unwrap();
+    };
+    let settings = format!("monobank_file = '{}'", file.display());
+    let h = harness_configured(None, None, true, None, &settings).await;
+    let owner = owner(&h).await;
+    let state = async |wanted: &str| {
+        for _ in 0..100 {
+            let state = owner.get("/api/v1/admin/monobank").await.1;
+            if state.to_string().contains(wanted) {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the panel never said {wanted}");
+    };
+
+    // No file yet: the panel says so, and the site works.
+    let missing = state("ще немає").await;
+    assert_eq!(missing["connected"], false, "{missing}");
+    assert_eq!(missing["file"]["name"], "donations.json");
+    let viewer = Browser::new(&h.base);
+    assert_eq!(viewer.get("/api/v1/goal").await.0, 200);
+    assert_eq!(viewer.get("/api/v1/admin/monobank").await.0, 401);
+
+    // No token is taken, and only the settings file turns this way off.
+    let token = json!({"token": MONO_TOKEN, "jar_id": "jar-drone"});
+    for (status, answer) in [
+        owner
+            .post("/api/v1/admin/monobank/jars", token.clone())
+            .await,
+        owner.put("/api/v1/admin/monobank", token).await,
+        owner
+            .json(reqwest::Method::DELETE, "/api/v1/admin/monobank", None)
+            .await,
+    ] {
+        assert_eq!(status, 400, "{answer}");
+        assert!(answer.to_string().contains("monobank_file"), "{answer}");
+    }
+
+    // The page for OBS listens without signing in. The donation is made after the site started.
+    let mut obs = viewer.socket().await;
+    let now_s = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let old = json!({"id": "00000000000a", "at": now_s - 86_400, "sum": 100_000, "text": "давно"});
+    let fresh = json!({"id": "5f0c1a2b3d4e", "at": now_s, "sum": 5_050,
+        "text": "<img src=x onerror=alert(1)> дякую"});
+    let broken = json!({"id": "5f0c1a2b3d4e", "at": "зараз", "sum": 5_000, "text": "ПОТАЄМНЕ"});
+    write(&[old.clone(), broken.clone(), fresh.clone()]);
+    let line = expect(&mut obs, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+    })
+    .await;
+    assert_eq!(line["message"]["id"], "mono-5f0c1a2b3d4e", "{line}");
+    assert_eq!(line["message"]["author"], "Анонім");
+    assert_eq!(
+        line["message"]["text"],
+        "<img src=x onerror=alert(1)> дякую"
+    );
+    assert_eq!(line["message"]["notice"]["amount"], "50,50\u{a0}₴");
+    assert_eq!(line["message"]["notice"]["detail"], "monobank");
+
+    // The same rows in new files, a damaged file in between and a restart of the reader: whatever
+    // the page for OBS hears next is the next donation.
+    for _ in 0..3 {
+        write(&[old.clone(), broken.clone(), fresh.clone()]);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    std::fs::write(&file, "{\"rows\": [ПОТАЄМНЕ").unwrap();
+    let damaged = state("пошкоджено").await;
+    assert!(!damaged.to_string().contains("ПОТАЄМНЕ"), "{damaged}");
+    write(&[old.clone(), broken.clone(), fresh.clone()]);
+    let working = state("\"connected\":true").await;
+    assert_eq!(working["file"]["skipped"], 1, "{working}");
+    assert!(working["checked_at"].as_i64().unwrap() >= now_s * 1000);
+    assert!(working["file"]["written_at"].as_i64().unwrap() >= now_s * 1000 - 2000);
+    assert!(!working.to_string().contains("own/"), "{working}");
+    syrnykcast::monobank::resume(&h.app).await.unwrap();
+    let next = json!({"id": "5f0c1a2b3d4f", "at": now_s, "sum": 100, "text": "ще"});
+    write(&[old, broken, fresh, next]);
+    let line = expect(&mut obs, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+    })
+    .await;
+    assert_eq!(line["message"]["id"], "mono-5f0c1a2b3d4f", "{line}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Naming a file forgets the token saved before, and its secret address stops working.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monobank_file_replaces_the_saved_token() {
+    let folder = std::env::temp_dir().join(format!(
+        "syrnyk-jar-{}",
+        syrnykcast::crypto::random_id().unwrap()
+    ));
+    std::fs::create_dir_all(folder.join("own")).unwrap();
+    let settings = format!("monobank_file = '{}/own/donations.json'", folder.display());
+    let h = harness_configured(None, None, true, None, &settings).await;
+    let owner = owner(&h).await;
+    let secret = json!({"token": MONO_TOKEN, "jar_id": "jar-drone", "jar_title": "На дрон", "hook": "address"});
+    h.app.save_secret("monobank".into(), &secret).await.unwrap();
+    syrnykcast::monobank::resume(&h.app).await.unwrap();
+    let kept: Option<Value> = h.app.load_secret("monobank".into()).await.unwrap();
+    assert_eq!(kept, None);
+    let bank = Browser::new(&h.base);
+    assert_eq!(bank.get("/api/v1/monobank/hook/address").await.0, 404);
+    assert_eq!(h.mock.lock().unwrap().mono_info_calls, 0);
+    let state = owner.get("/api/v1/admin/monobank").await.1;
+    assert_eq!(state["file"]["name"], "donations.json", "{state}");
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -18,3 +18,4 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
 - **A new version:** the panel says when one is out.
+- **Donations to a monobank jar without a token on the server:** the site reads them from a file another program writes.
