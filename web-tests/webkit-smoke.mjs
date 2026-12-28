@@ -915,10 +915,19 @@ async function playerElsewhere(session) {
   await until('the player card', async () => js(`return !!${card};`));
   await save('example.ua');
   await until('a wrong address refused', async () => js('return /Не схоже на адресу сайту: example.ua/.test(document.getElementById("failed").textContent);'));
+  // Something saved elsewhere since this page opened stays: an old tab does not put old settings back.
+  const titled = await inPage(session, `(async () => {
+    const { settings } = await (await fetch('/api/v1/admin/overview')).json();
+    settings.tagline = 'Змінено деінде';
+    return (await fetch('/api/v1/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) })).status;
+  })().then(arguments[0]);`, []);
+  check(titled === 200, `the settings changed elsewhere: ${titled}`);
   await save('https://blog.example.ua/post');
   await until('the code to paste', async () => js(`const card = ${card}; const box = card.querySelector('input[readonly]'); return card.querySelector('textarea').value === 'https://blog.example.ua' && box.checkVisibility() && box.value.includes('/embed"');`));
   await js(`${card}.scrollIntoView();`);
   writeFileSync(join(results, 'webkit-embed-card.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  const kept = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.settings.tagline));', []);
+  check(kept === 'Змінено деінде', `an old tab put the old settings back: ${kept}`);
   errors = errors.concat(await visit(session, '/embed', '#site', 'embed'));
   await until('the player saying the channel is offline', async () => js('const text = document.getElementById("player-message"); return !text.hidden && text.textContent.length > 10 && document.getElementById("site").textContent.length > 5;'));
   // A page of another site: localhost and 127.0.0.1 are different sites for the browser.

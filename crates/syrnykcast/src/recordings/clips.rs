@@ -374,3 +374,26 @@ pub fn mark_kept(app: &App, id: u64, person: &str) -> Option<(PathBuf, u64, f64)
     job.kept = true;
     Some((job.dir.join("clip.mp4"), bytes, job.seconds))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_working_folders_go_after_a_restart() {
+        let data = std::env::temp_dir().join(format!("syrnyk-clip-rest-{}", std::process::id()));
+        let clips = data.join(super::FOLDER);
+        for folder in ["1", "27", "kept"] {
+            std::fs::create_dir_all(clips.join(folder)).unwrap();
+            std::fs::write(clips.join(folder).join("clip.mp4"), b"x").unwrap();
+        }
+        super::remove_leftovers(&data);
+        let left: Vec<_> = std::fs::read_dir(&clips)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["kept"]);
+        assert!(clips.join("kept/clip.mp4").exists());
+        std::fs::remove_dir_all(&data).unwrap();
+        // A site that never made a clip has no such folder.
+        super::remove_leftovers(&data);
+    }
+}

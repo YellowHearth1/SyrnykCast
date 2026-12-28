@@ -2250,6 +2250,60 @@ async fn twitch_bot_and_channel_link_with_a_code_without_the_sites_own_keys() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_donation_is_not_lost_when_the_wallet_fails_or_the_key_changes() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let olena = Browser::new(&h.base);
+    olena.oauth("/auth/start/github", "github", "olena").await;
+    let code = olena.get("/api/v1/me/subscription").await.1["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let balance = || async { olena.get("/api/v1/me/subscription").await.1["balance"].clone() };
+    let donate = |id: &str, amount: u32| {
+        let made = donation(id, "Оля", &format!("тримай {code}"), amount, true);
+        h.mock.lock().unwrap().donations.insert(0, made);
+    };
+    let key = || owner.put("/api/v1/admin/donatello", json!({"token": DONATELLO_KEY}));
+    h.mock
+        .lock()
+        .unwrap()
+        .donations
+        .push(donation("OLD", "Тарас", "давній донат", 50, true));
+    assert_eq!(key().await.0, 200);
+
+    // The database refuses the wallet for a while: the donation waits and is counted later, once.
+    let db = rusqlite::Connection::open(h.data_dir.join("syrnykcast.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER broken BEFORE INSERT ON wallet_entries BEGIN SELECT RAISE(ABORT, 'x'); END",
+    )
+    .unwrap();
+    donate("D1", 100);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(balance().await, 0);
+    db.execute_batch("DROP TRIGGER broken").unwrap();
+    for _ in 0..100 {
+        if balance().await == 100 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(balance().await, 100);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(balance().await, 100, "counted once");
+
+    // A donation made while the key was being changed still tops the wallet up.
+    let (status, _) = owner
+        .json(reqwest::Method::DELETE, "/api/v1/admin/donatello", None)
+        .await;
+    assert_eq!(status, 200);
+    donate("D2", 70);
+    assert_eq!(key().await.0, 200);
+    assert_eq!(balance().await, 170);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn donatello_donations_become_support_notices_once() {
     let h = harness().await;
     let owner = owner(&h).await;
