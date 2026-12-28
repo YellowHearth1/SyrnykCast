@@ -77,6 +77,9 @@ pub struct RecordingSettings {
     pub clips_per_day: u32,
     /// The longest clip viewers may make, in seconds: from a minute to five (requirement В-119).
     pub max_clip_seconds: u32,
+    /// The chat of the broadcast shows beside its recording. Off until the owner turns it on: the
+    /// site's chat alone shows a newcomer only its last messages.
+    pub show_chat: bool,
 }
 
 impl Default for RecordingSettings {
@@ -92,6 +95,7 @@ impl Default for RecordingSettings {
             clips_gb: 20,
             clips_per_day: 5,
             max_clip_seconds: 60,
+            show_chat: false,
         }
     }
 }
@@ -119,6 +123,7 @@ impl RecordingSettings {
             clips_gb: other.clips_gb,
             clips_per_day: other.clips_per_day,
             max_clip_seconds: other.max_clip_seconds,
+            show_chat: other.show_chat,
             ..self.clone()
         } == *other
     }

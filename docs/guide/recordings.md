@@ -11,6 +11,12 @@ Every recording has a cover: a frame of its own, which the server takes when som
 button under the player gives a link to this recording and to the place where you stopped (`/recordings?id=12&t=95`). In
 a messenger it shows the recording's title and cover.
 
+The **stream chat** can run beside a recording: messages appear at the moment of the recording when they were written, and
+moving in the recording moves the chat too. Turn it on in the recordings card: «Show the stream chat beside the
+recording». It is off by default, because on the site a new viewer sees only the last messages, and here the whole chat of
+the stream. Deleted and hidden messages are not there. The chat stays beside the recording for as long as the site keeps
+it («Налаштування» (Settings) → «Скільки зберігати чат» (How long to keep the chat)).
+
 Recordings are off by default.
 
 ## What you need

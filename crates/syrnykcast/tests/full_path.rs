@@ -6679,6 +6679,103 @@ async fn a_recording_has_a_cover_and_a_card_for_its_link() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_chat_shows_beside_a_recording_only_when_the_owner_wants() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let folder = h.app.config.data_dir.join("recordings/1700000000000");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("parts.csv"),
+        "part-00000.mp4,0,900\npart-00001.mp4,900,1500\n",
+    )
+    .unwrap();
+    for part in ["part-00000.mp4", "part-00001.mp4"] {
+        std::fs::write(folder.join(part), "x").unwrap();
+    }
+    h.app
+        .db
+        .run(|db| {
+            // Cut short by a power cut: its length is known only from its parts.
+            db.execute(
+                "INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes, keep)
+                 VALUES (1, '1700000000000', 'Етер', 1700000000000, 0, 10, 1)",
+                [],
+            )?;
+            let say = |id: &str, second: i64, hidden: bool, deleted: Option<i64>| {
+                db.execute(
+                    "INSERT INTO messages (id, platform, author_id, author_name, text, hidden, deleted_at, sent_at)
+                     VALUES (?1, 'syrnykcast', 'olena', 'Олена', ?1, ?2, ?3, ?4)",
+                    rusqlite::params![id, hidden, deleted, 1_700_000_000_000 + second * 1000],
+                )
+            };
+            say("до етеру", -5, false, None)?;
+            say("привіт", 10, false, None)?;
+            say("приховане", 11, true, None)?;
+            say("видалене", 12, false, Some(1))?;
+            say("пізніше", 700, false, None)?;
+            say("після етеру", 1600, false, None)?;
+            // Six hundred in the last minutes: more than one answer holds.
+            for index in 0..600 {
+                say(&format!("n{index:03}"), 1300 + index / 10, false, None)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let visitor = Browser::new(&h.base);
+    let chat = |from: f64| {
+        let visitor = &visitor;
+        async move {
+            visitor
+                .get(&format!("/api/v1/recordings/1/chat?from={from}"))
+                .await
+        }
+    };
+    // Off until the owner turns it on.
+    assert_eq!(chat(0.0).await.0, 404);
+    assert_eq!(
+        visitor.get("/api/v1/recordings/1/parts").await.1["chat"],
+        false
+    );
+    let mut chosen = owner.get("/api/v1/admin/recordings").await.1["settings"].clone();
+    assert_eq!(chosen["show_chat"], false);
+    chosen["show_chat"] = json!(true);
+    assert_eq!(owner.put("/api/v1/admin/recordings", chosen).await.0, 200);
+    assert_eq!(
+        visitor.get("/api/v1/recordings/1/parts").await.1["chat"],
+        true
+    );
+
+    let texts = |answer: &Value| -> Vec<String> {
+        let messages = answer["messages"].as_array().unwrap();
+        let text = |message: &Value| message["text"].as_str().unwrap().to_owned();
+        messages.iter().map(text).collect()
+    };
+    let (status, first) = chat(0.0).await;
+    assert_eq!((status, &first["until"]), (200, &json!(600.0)));
+    assert_eq!(texts(&first), ["привіт"]);
+    assert_eq!(first["messages"][0]["at"], 10.0);
+    // Going on from where each answer ended brings everything once, up to the recording's end.
+    let mut from = 600.0;
+    let mut seen = Vec::new();
+    while from < 1500.0 {
+        let answer = chat(from).await.1;
+        seen.extend(texts(&answer));
+        let until = answer["until"].as_f64().unwrap();
+        assert!(until > from);
+        from = until;
+    }
+    assert_eq!(seen.len(), 601);
+    assert_eq!((&*seen[0], &*seen[600]), ("пізніше", "n599"));
+    assert_eq!(chat(1500.0).await.1["until"], 1500.0);
+    for strange in ["-1", "NaN", "99999"] {
+        let path = format!("/api/v1/recordings/1/chat?from={strange}");
+        assert_eq!(visitor.get(&path).await.1["messages"], json!([]));
+    }
+    assert_eq!(visitor.get("/api/v1/recordings/2/chat").await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn own_roles_open_only_their_part_of_the_panel_and_can_be_deleted() {
     let h = harness().await;
     let owner = owner(&h).await;

@@ -12,4 +12,9 @@
 @media (max-width: 480px) { .recording-cover { width: 104px; } }
 .recording-item .grow { flex: 1; min-width: 0; }
 .recording-item b, .recording-item small { display: block; overflow-wrap: anywhere; }
+.recording-chat summary { cursor: pointer; font-weight: 600; }
+.recording-chat-list { height: 300px; margin-top: 8px; padding: 8px 12px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line, #8884); border-radius: var(--radius, 8px); }
+.recording-line { margin: 0; padding: 2px 0; overflow-wrap: anywhere; }
+.recording-line.notice { color: var(--muted); }
+.recording-line .emote { height: 26px; vertical-align: middle; }
 .upscale-canvas { position: absolute; pointer-events: none; }

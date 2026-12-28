@@ -1339,6 +1339,7 @@ export default {
   recUntitled: 'Untitled stream',
   recUpscale: 'Sharper enlargement',
   recClip: 'Clip',
+  recChat: 'Stream chat',
   recUpscaleNote: "Sharper enlargement: a smaller recording is enlarged to the size of the screen with sharpening on your device's graphics card (the AMD FSR 1 approach). It adds no real detail: the recording does not have it.",
 
   // ── Creator's panel: «Stream recordings» card (recordings, the last minutes in memory, clips in the chat) ──
@@ -1348,6 +1349,8 @@ export default {
   recAdminOpen: 'Open the recordings page',
   recAdminNoFfmpeg: 'Recordings need FFmpeg, which was not found on this computer. Install it with one of these commands and reload the page (the SyrnykCast container already has FFmpeg):',
   recAdminEnabled: 'Record every stream',
+  recAdminShowChat: 'Show the stream chat beside the recording',
+  recAdminShowChatHint: 'Messages appear at the moment of the recording when they were written, and everybody who sees the recording sees them. Deleted and hidden ones are not there. When the chat gets older than the time you keep it, it is gone beside the recording too.',
   recAdminDays: 'Keep for days',
   recAdminDaysHint: '0 keeps them while there is space.',
   recAdminMaxGb: 'All recordings together, at most GB',

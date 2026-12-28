@@ -19,11 +19,14 @@ const play = $('#play');
 const mute = $('#mute');
 let dragging = false;
 let currentRecording = 0;
+/** The chat of the broadcast beside its recording; its code loads only where the owner shows it. */
+let chat = null;
 
 const player = new PartPlayer(video, () => {
   if (!dragging) seek.value = String(Math.floor(player.time));
   time.textContent = `${clock(player.time)} / ${clock(player.duration)}`;
   play.textContent = player.playing ? tr('pause') : tr('play');
+  chat?.show(player.time);
 });
 
 function texts() {
@@ -68,6 +71,16 @@ async function setupUpscale() {
   apply();
 }
 
+async function openChat(id, shown) {
+  $('#chat').hidden = !shown;
+  if (!shown) { chat = null; return; }
+  const { RecordingChat, chatTitle } = await import('./recording-chat.js');
+  $('#chat-title').textContent = chatTitle();
+  const opened = new RecordingChat($('#chat-list'));
+  await opened.open(id);
+  if (id === currentRecording) { chat = opened; chat.show(player.time); }
+}
+
 /** The link to a recording, at the moment on the screen once it is past the beginning. */
 function recordingLink() {
   const at = Math.floor(player.time);
@@ -77,7 +90,7 @@ function recordingLink() {
 async function watch(recording, at = 0) {
   const error = $('#watch-error');
   error.hidden = true;
-  const { parts, duration } = await api(`/api/v1/recordings/${recording.id}/parts`);
+  const { parts, duration, chat: withChat } = await api(`/api/v1/recordings/${recording.id}/parts`);
   $('#watch').hidden = false;
   $('#watch-title').textContent = recording.title || tr('untitled');
   currentRecording = recording.id;
@@ -89,6 +102,7 @@ async function watch(recording, at = 0) {
   }
   seek.max = String(Math.ceil(duration));
   history.replaceState(null, '', `?id=${recording.id}`);
+  openChat(recording.id, withChat).catch(() => { $('#chat').hidden = true; });
   await player.open(recording.id, parts);
   if (at > 0 && at < duration) await player.seek(at);
   $('#watch').scrollIntoView({ block: 'start' });

@@ -886,13 +886,29 @@ async function sharedLinks(session) {
   writeFileSync(join(data, 'recordings', '1700000000000', 'parts.csv'), 'part-00000.mp4,0,4\n');
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(join(data, 'syrnykcast.db'));
-  db.exec("INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes) VALUES (900, '1700000000000', 'Перший бос', 1700000000000, 4000, 10)");
+  db.exec("INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes, keep) VALUES (900, '1700000000000', 'Перший бос', 1700000000000, 4000, 10, 1)");
+  db.exec("INSERT INTO messages (id, platform, author_id, author_name, text, sent_at) VALUES ('rc-1', 'syrnykcast', 'taras', 'Тарас', 'початок', 1700000001000), ('rc-2', 'syrnykcast', 'taras', 'Тарас', 'кінець', 1700000003500)");
   db.exec("INSERT INTO kept_clips (id, person_id, title, duration_ms, bytes, created_at) SELECT id + 900, (SELECT id FROM people LIMIT 1), title, 4000, 10, 1700000000000 FROM (SELECT 1 AS id, 'Стрибок' AS title UNION SELECT 2, 'Падіння')");
   db.close();
+  const shown = await inPage(session, `(async () => {
+    const { settings } = await (await fetch('/api/v1/admin/recordings')).json();
+    return (await fetch('/api/v1/admin/recordings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...settings, show_chat: true }) })).status;
+  })().then(arguments[0]);`, []);
+  check(shown === 200, `the chat beside recordings: ${shown}`);
   let errors = await visit(session, '/recordings?id=900&t=2', '.recording-item', 'recording-link');
   await until('the cover', async () => js('const cover = document.querySelector(".recording-cover"); return !!cover && cover.complete && cover.naturalWidth === 640;'));
   const seen = await js('return { title: document.getElementById("watch-title").textContent, open: !document.getElementById("watch").hidden, buttons: [...document.querySelectorAll(".recording-controls button")].map((button) => button.textContent) };');
   check(seen.open && seen.title === 'Перший бос' && seen.buttons.some((text) => /Поділитися|Share/.test(text)), `the recording's link: ${JSON.stringify(seen)}`);
+  // This WebKitGTK plays no H.264, so the module itself is asked for two moments of the recording.
+  const lines = await inPage(session, `(async () => {
+    const { RecordingChat } = await import('/assets/recording-chat.js');
+    const list = document.getElementById('chat-list');
+    const chat = new RecordingChat(list);
+    await chat.open(900);
+    const words = async (time) => { chat.show(time); await new Promise((next) => setTimeout(next, 600)); chat.show(time); return [...list.children].map((node) => node.textContent); };
+    return [document.getElementById('chat').hidden, await words(2), await words(3.9), await words(1.5), await words(0.5)];
+  })().then(arguments[0]);`, []);
+  check(JSON.stringify(lines) === JSON.stringify([false, ['Тарас: початок'], ['Тарас: початок', 'Тарас: кінець'], ['Тарас: початок'], []]), `the chat beside the recording: ${JSON.stringify(lines)}`);
   writeFileSync(join(results, 'webkit-recording-link.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   errors = errors.concat(await visit(session, '/clips?id=901', '.clip-tile', 'clip-link'));
   const tiles = await until('both clips', async () => js('const names = [...document.querySelectorAll(".clip-tile h2")].map((node) => node.textContent); return names.length === 2 ? names : null;'));
