@@ -24,6 +24,7 @@ Files in the home folder, browser cookies and passwords, platform keys, the owne
 | The owner's GitHub or Twitch account is stolen | The owner signs in only with a password; an outside account does not open the admin panel |
 | Impersonating another person | Identity by a permanent ID, proofs of profile ownership, protection against similar names |
 | Cross-site request forgery | An `Origin` check, SameSite cookies, a CSP without inline scripts |
+| A page of the site in an invisible frame of another site (clickjacking) | `frame-ancestors 'none'` and `X-Frame-Options: DENY` on every page. One exception: the `/embed` player with no chat, sign-in or panel, and only on the sites the owner named; without them there is no such page |
 | XSS in the chat | Text only through `textContent`, the owner's HTML goes through `ammonia` |
 | Requests to the internal network (SSRF) | `GuardedClient` rejects private addresses, also after DNS and redirects |
 | A leak from a database backup | Tokens and keys are encrypted with XChaCha20-Poly1305, sessions are stored as hashes |

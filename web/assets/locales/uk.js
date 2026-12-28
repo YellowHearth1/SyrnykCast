@@ -60,6 +60,8 @@ export default {
   connecting: 'Підключення…',
   signInToWatch: 'Цей етер бачать лише ті, хто ввійшов. Увійдіть, щоб дивитися.',
   noWebrtc: 'Цей браузер не вміє WebRTC, тож етер тут не показати. Відкрийте сторінку у Firefox, Chrome чи Safari. Записи етерів працюють і тут.',
+  // Shown in: the player on other sites (/embed).
+  embedOpenSite: 'Дивитися на сайті каналу',
   // Shown in: player, viewer page.
   high: 'Висока',
   // Shown in: «Cinema» window, player, «Subscribe» window, viewer page.

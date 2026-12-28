@@ -6525,6 +6525,35 @@ async fn a_shared_link_shows_the_channel_and_search_engines_skip_the_panel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_player_page_opens_only_in_frames_of_the_named_sites() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let visitor = Browser::new(&h.base);
+    let get = |path: &'static str| {
+        let visitor = &visitor;
+        async move { visitor.raw(reqwest::Method::GET, path, None).await }
+    };
+    assert_eq!(get("/embed").await.status(), 404);
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["embed_sites"] = json!(["https://Blog.example.ua/page", "not a site"]);
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    let player = get("/embed").await;
+    assert_eq!(player.status(), 200);
+    assert!(player.headers().get("x-frame-options").is_none());
+    let policy = player.headers()["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(policy.ends_with("frame-ancestors 'self' https://blog.example.ua"));
+    // Everything else, the panel above all, stays closed to frames.
+    for path in ["/", "/admin", "/studio", "/chat"] {
+        let page = get(path).await;
+        assert_eq!(page.headers()["x-frame-options"], "DENY", "{path}");
+        let policy = page.headers()["content-security-policy"].to_str().unwrap();
+        assert!(policy.contains("frame-ancestors 'none'"), "{path}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_recording_has_a_cover_and_a_card_for_its_link() {
     let h = harness().await;
     let owner = owner(&h).await;

@@ -865,7 +865,7 @@ function sitePanel() {
   const relay = { to_twitch: check('Пересилати чат у Twitch', s.relay.to_twitch), to_youtube: check('Пересилати чат у YouTube', s.relay.to_youtube), to_syrnykcast: check('Показувати чат платформ на сайті', s.relay.to_syrnykcast), notices: check('Розповідати іншим платформам про підписки, рейди й підтримку', s.relay.notices) };
   const catalogUrl = input(s.game_catalog_url, { type: 'url', inputMode: 'url', placeholder: 'https://' });
   const catalogName = input(s.game_catalog_name, { maxLength: 60 });
-  return [channelCard(), watchersCard(s), reconnectCard(s), linkCard(s), freeSiteCard(), siteLanguageCard(), spellingCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
+  return [channelCard(), watchersCard(s), reconnectCard(s), linkCard(s), embedCard(s), freeSiteCard(), siteLanguageCard(), spellingCard(), supportUkraineCard(), ownSiteCard(), latestCard(),
     directoryCard(), pushCard(), versionCard(),
     card('Каталог ігор', field('Адреса каталогу', catalogUrl, 'Сторінки ігор і попередження беруться з цього сайту. На ваш сервер каталог не завантажується. Порожнє поле вимикає його.'), field('Назва джерела', catalogName),
       el('button', { type: 'button', text: 'Зберегти каталог', onclick: () => saveSettings((next) => Object.assign(next, { game_catalog_url: catalogUrl.value, game_catalog_name: catalogName.value })) })),
@@ -908,6 +908,27 @@ function linkCard(s) {
     el('p', { class: 'note', text: 'Коли хтось надсилає посилання на ваш сайт у Fluxer, Discord чи Telegram, під ним з\'являється картка: назва каналу, а під час етеру його назва й гра. Картинка в ній — банер каналу, а якщо його немає, аватарка.' }),
     frame,
     el('p', { class: 'note', text: 'Кадр оновлюється щонайбільше раз на хвилину й видно його всім. У «Режимі фільму» та коли етер лише для тих, хто ввійшов, кадру немає.' }));
+}
+
+/** The player on other sites: the owner names them, and the browser refuses every other one. */
+function embedCard(s) {
+  const sites = el('textarea', { rows: 3, spellcheck: false, placeholder: 'https://example.ua' });
+  const title = s.site_name.replace(/[&"<>]/g, (sign) => `&#${sign.charCodeAt(0)};`);
+  const code = copyRow('Код для вставлення в HTML сторінки', `<iframe src="${location.origin}/embed" width="640" height="360" title="${title}" allow="autoplay; fullscreen" allowfullscreen></iframe>`);
+  const show = (saved) => { sites.value = saved.join('\n'); code.node.hidden = !saved.length; };
+  show(s.embed_sites || []);
+  return card('Програвач на інших сайтах',
+    el('p', { class: 'note', text: 'Покажіть свій етер на власному сайті, у блозі чи на сторінці спільноти. Там буде лише програвач: картинка, звук і посилання сюди. Чат, вхід і панель у чужих рамках не відкриваються.' }),
+    field('Адреси сайтів, кожна з нового рядка', sites, 'Повна адреса з https://, наприклад https://example.ua. Знак * дозволяє всі сайти. Порожнє поле вимикає сторінку програвача.'),
+    code.node,
+    el('p', { class: 'note', text: 'Якщо етер бачать лише ті, хто ввійшов, у чужій рамці він не гратиме: браузер не передає туди вхід.' }),
+    el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: async () => {
+      const typed = sites.value.split('\n').map((line) => line.trim()).filter(Boolean);
+      const wrong = typed.find((line) => line !== '*' && !/^https:\/\/[^\s/]+/.test(line));
+      if (wrong) { flash(`Не схоже на адресу сайту: ${wrong}. Вона має починатися з https://`, true); return; }
+      await saveSettings((next) => { next.embed_sites = typed; });
+      show(data.settings.embed_sites);
+    } }));
 }
 
 /** How many days the chat is kept (owner's decision of 25 December 2026). */

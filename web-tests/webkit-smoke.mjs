@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { check, until, startProcess, UNNAMED, LOW_CONTRAST } from './support.mjs';
 
@@ -900,6 +901,53 @@ async function sharedLinks(session) {
   if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
 }
 
+/**
+ * The player on other sites (/embed): the owner names a site in the panel, the page of the player
+ * opens, and a frame on a site that was not named stays empty.
+ */
+async function playerElsewhere(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const embed = async () => (await fetch(`${base}/embed`)).status;
+  check(await embed() === 404, 'the player page before the owner named a site');
+  let errors = await visit(session, '/admin#site', '.card', 'admin-embed');
+  const card = `[...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Програвач на інших сайтах')`;
+  const save = (sites) => js(`const card = ${card}; card.querySelector('textarea').value = ${JSON.stringify(sites)}; card.querySelector('button.primary').click();`);
+  await until('the player card', async () => js(`return !!${card};`));
+  await save('example.ua');
+  await until('a wrong address refused', async () => js('return /Не схоже на адресу сайту: example.ua/.test(document.getElementById("failed").textContent);'));
+  await save('https://blog.example.ua/post');
+  await until('the code to paste', async () => js(`const card = ${card}; const box = card.querySelector('input[readonly]'); return card.querySelector('textarea').value === 'https://blog.example.ua' && box.checkVisibility() && box.value.includes('/embed"');`));
+  await js(`${card}.scrollIntoView();`);
+  writeFileSync(join(results, 'webkit-embed-card.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  errors = errors.concat(await visit(session, '/embed', '#site', 'embed'));
+  await until('the player saying the channel is offline', async () => js('const text = document.getElementById("player-message"); return !text.hidden && text.textContent.length > 10 && document.getElementById("site").textContent.length > 5;'));
+  // A page of another site: localhost and 127.0.0.1 are different sites for the browser.
+  const other = createServer((request, response) => { response.setHeader('Content-Type', 'text/html'); response.end(`<iframe id="player" src="${base}/embed" width="640" height="360"></iframe>`); });
+  await new Promise((resolve) => other.listen(port + 118, 'localhost', resolve));
+  const inFrame = async () => {
+    await wd('POST', `/session/${session}/url`, { url: `http://localhost:${port + 118}/` });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await wd('POST', `/session/${session}/frame`, { id: 0 });
+    const shown = await js('return !!document.getElementById("player-message");').catch(() => false);
+    await wd('POST', `/session/${session}/frame`, { id: null });
+    return shown;
+  };
+  const strange = await inFrame();
+  await visit(session, '/admin#site', '.card', 'admin-embed');
+  await until('the player card', async () => js(`return !!${card};`));
+  await save('*');
+  await until('every site allowed', async () => (await fetch(`${base}/embed`)).headers.get('content-security-policy').endsWith("'self' *"));
+  const allowed = await inFrame();
+  writeFileSync(join(results, 'webkit-embed-frame.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  other.close();
+  check(!strange && allowed, `the frame on a strange site: ${strange}, on an allowed one: ${allowed}`);
+  await visit(session, '/admin#site', '.card', 'admin-embed');
+  await until('the player card', async () => js(`return !!${card};`));
+  await save('');
+  await until('the player page off again', async () => await embed() === 404);
+  if (errors.length) throw new Error(`the player on other sites: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -932,7 +980,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, playerElsewhere, namedButtons]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

@@ -17,4 +17,5 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Your own account:** a viewer deletes it without asking anybody.
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
+- **The player on other sites:** the owner names the sites, and they show the stream in a frame.
 - **A new version:** the panel says when one is out.

@@ -60,6 +60,8 @@ export default {
   connecting: 'Connecting…',
   signInToWatch: 'Only signed-in people can watch this stream. Sign in to see it.',
   noWebrtc: 'This browser has no WebRTC, so the live stream cannot play here. Open the page in Firefox, Chrome or Safari. Stream recordings work here too.',
+  // Shown in: the player on other sites (/embed).
+  embedOpenSite: 'Watch on the channel\'s site',
   // Shown in: player, viewer page.
   high: 'High',
   // Shown in: «Cinema» window, player, «Subscribe» window, viewer page.

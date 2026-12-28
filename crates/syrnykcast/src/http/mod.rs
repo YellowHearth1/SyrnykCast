@@ -571,6 +571,9 @@ fn asks_for_russian(headers: &HeaderMap) -> bool {
         })
 }
 
+/// Start of the rule that lets a page be shown in frames of other sites; only `/embed` has it.
+pub(crate) const SHOWN_IN_FRAMES: &str = "frame-ancestors 'self'";
+
 /// Content security policy for a site at `origin`.
 pub(crate) fn policy_for(origin: &str) -> String {
     let websocket = origin.replacen("http", "ws", 1);
@@ -613,6 +616,14 @@ async fn security_headers(State(app): State<Arc<App>>, request: Request, next: N
         && let Ok(policy) = HeaderValue::from_str(&content_security_policy(&app))
     {
         headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
+    // The older header knows no list of sites: next to such a list it would refuse them all.
+    let framed = headers
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|policy| policy.to_str().ok())
+        .is_some_and(|policy| policy.contains(SHOWN_IN_FRAMES));
+    if framed {
+        headers.remove(header::X_FRAME_OPTIONS);
     }
     if !local::is_local(&app) {
         headers.insert(

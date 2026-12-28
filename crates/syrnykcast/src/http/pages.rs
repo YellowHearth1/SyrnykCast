@@ -54,6 +54,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/qr", get(qr_codes))
         .route("/check", get(|state| page(state, "check.html")))
         .route("/requests/player", get(request_player_page))
+        .route("/embed", get(embed_page))
         .route("/latency", get(latency_page))
         .route(
             "/latency/source",
@@ -539,6 +540,28 @@ async fn request_player_page(state: State<Arc<App>>) -> Response {
     let policy = format!(
         "{}; frame-src https://www.youtube-nocookie.com",
         super::policy_for(&origin)
+    );
+    if let Ok(value) = HeaderValue::from_str(&policy) {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, value);
+    }
+    response
+}
+
+/// The player for other sites. Only the sites the owner named may show it, and only this page: the
+/// rest of the site stays closed to frames, so nobody can lay an invisible chat or panel under a
+/// button of theirs. Without named sites there is no such page.
+async fn embed_page(state: State<Arc<App>>) -> Response {
+    let sites = state.site().embed_sites.clone();
+    if sites.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let origin = super::local::request_origin(&state);
+    let mut response = page(state, "embed.html").await;
+    let policy = super::policy_for(&origin).replace(
+        "frame-ancestors 'none'",
+        &format!("{} {}", super::SHOWN_IN_FRAMES, sites.join(" ")),
     );
     if let Ok(value) = HeaderValue::from_str(&policy) {
         response

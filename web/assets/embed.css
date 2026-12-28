@@ -1,0 +1,6 @@
+/* The player on other sites (/embed): it fills the frame it was given. */
+html, body.embed { height: 100%; margin: 0; background: #000; }
+.embed .player { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; border-radius: 0; }
+.embed .spacer { flex: 1; }
+.embed-title { min-width: 0; overflow: hidden; font-weight: 600; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.embed-title:hover { text-decoration: underline; }
