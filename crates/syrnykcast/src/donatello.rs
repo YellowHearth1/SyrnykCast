@@ -275,6 +275,19 @@ struct Donation {
     goal: Value,
     #[serde(default)]
     goal_widget_name: Value,
+    /// The donation is one month of a Donatello subscription (В-543).
+    #[serde(default)]
+    is_subscription: Value,
+}
+
+/// A mark Donatello may send as `true`, as a number or as text, like its amounts.
+fn marked(value: &Value) -> bool {
+    match value {
+        Value::Bool(mark) => *mark,
+        Value::Number(number) => number.as_i64() == Some(1),
+        Value::String(text) => matches!(text.trim(), "1" | "true"),
+        _ => false,
+    }
 }
 
 impl Donation {
@@ -549,21 +562,22 @@ async fn announce(app: &App, donation: Donation) -> Result<(), AppError> {
     } else {
         (String::new(), String::new())
     };
-    crate::chat::announce_donation(
-        app,
-        crate::chat::Donation {
-            id: format!("dn-{}", donation.pub_id),
-            name: if name.is_empty() {
-                ANONYMOUS.to_owned()
-            } else {
-                name
-            },
-            amount: amount_text(&donation.amount, &donation.currency),
-            message: words,
-            source: "Donatello",
+    let line = crate::chat::Donation {
+        id: format!("dn-{}", donation.pub_id),
+        name: if name.is_empty() {
+            ANONYMOUS.to_owned()
+        } else {
+            name
         },
-    )
-    .await
+        amount: amount_text(&donation.amount, &donation.currency),
+        message: words,
+        source: "Donatello",
+    };
+    if marked(&donation.is_subscription) {
+        crate::chat::announce_monthly_donation(app, line).await
+    } else {
+        crate::chat::announce_donation(app, line).await
+    }
 }
 
 /// Reads the totals, the donors and the latest public donations for the board.
@@ -854,6 +868,24 @@ mod tests {
     }
 
     #[test]
+    fn a_monthly_payment_is_marked_in_any_of_the_forms_donatello_may_use() {
+        for yes in [json!(true), json!(1), json!("1"), json!(" true ")] {
+            assert!(marked(&yes), "{yes}");
+        }
+        for no in [
+            json!(false),
+            json!(0),
+            json!("0"),
+            json!(""),
+            json!("false"),
+            json!(null),
+            json!({"a": 1}),
+        ] {
+            assert!(!marked(&no), "{no}");
+        }
+    }
+
+    #[test]
     fn names_lose_control_characters_and_extra_length() {
         assert_eq!(shorten("  Оля\u{202e}\n ", 40), "Оля");
         assert_eq!(shorten(&"я".repeat(60), MAX_NAME_CHARS).chars().count(), 40);
@@ -977,6 +1009,8 @@ struct CallbackBody {
     goal: Value,
     #[serde(default)]
     goal_widget_name: Value,
+    #[serde(default)]
+    is_subscription: Value,
 }
 
 /// The callback settings for the panel; `origin` is the site's own address.
@@ -1060,6 +1094,7 @@ pub async fn receive_callback(
         is_published: body.show,
         goal: body.goal,
         goal_widget_name: body.goal_widget_name,
+        is_subscription: body.is_subscription,
     };
     credit(app, &donation).await?;
     announce(app, donation).await?;

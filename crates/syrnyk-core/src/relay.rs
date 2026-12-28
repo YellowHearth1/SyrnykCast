@@ -764,6 +764,9 @@ mod tests {
         event.text.clear();
         let line = format_for(&event, Platform::Twitch, &rules(), ReplyContext::default()).unwrap();
         assert_eq!(line.text, "[YT] Підтримка: Тарас, 5,00 €");
+        event.notice.as_mut().unwrap().count = 1;
+        let line = format_for(&event, Platform::Twitch, &rules(), ReplyContext::default()).unwrap();
+        assert_eq!(line.text, "[YT] Щомісячна підтримка: Тарас, 5,00 €");
         event.notice.as_mut().unwrap().kind = NoticeKind::Other;
         assert_eq!(
             format_for(&event, Platform::Twitch, &rules(), ReplyContext::default()),

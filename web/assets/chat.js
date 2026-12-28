@@ -184,6 +184,7 @@ export function noticeText({ notice, author }) {
   const values = { name: author, count: notice.count, amount: notice.amount, level: notice.level ? ` (${notice.level})` : '', to: notice.recipient || '', old: notice.detail || '' };
   if (notice.kind === 'other') return notice.detail || fill(t('notice_other'), values);
   if (notice.kind === 'gift' && notice.recipient) return fill(t('notice_gift_to'), values);
+  if (notice.kind === 'support' && notice.count > 0 && notice.amount) return fill(t('notice_support_monthly'), values);
   const variants = { subscription: notice.count > 1, gift: notice.count > 0, raid: notice.count > 0, support: Boolean(notice.amount), milestone: notice.count > 0 };
   return fill(t(`notice_${notice.kind}${variants[notice.kind] ? '_more' : ''}`), values);
 }

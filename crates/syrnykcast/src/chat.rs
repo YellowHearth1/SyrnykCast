@@ -1134,14 +1134,29 @@ pub struct Donation {
 /// # Errors
 /// Fails when the message cannot be stored.
 pub async fn announce_donation(app: &App, donation: Donation) -> Result<(), AppError> {
-    let rules = app.word_rules();
-    let name_is_clean =
-        rules.check(&donation.name, Platform::SyrnykCast).action == WordAction::Allow;
-    let name = if name_is_clean {
-        donation.name
+    announce_support(app, donation, false).await
+}
+
+/// The same for a payment that repeats every month: the line says «Щомісячна підтримка».
+///
+/// # Errors
+/// Fails when the message cannot be stored.
+pub async fn announce_monthly_donation(app: &App, donation: Donation) -> Result<(), AppError> {
+    announce_support(app, donation, true).await
+}
+
+/// A donor's name as people may see it: one that does not pass the word filter becomes «Анонім».
+pub(crate) fn donor_name(app: &App, name: String) -> String {
+    if app.word_rules().check(&name, Platform::SyrnykCast).action == WordAction::Allow {
+        name
     } else {
         "Анонім".to_owned()
-    };
+    }
+}
+
+async fn announce_support(app: &App, donation: Donation, monthly: bool) -> Result<(), AppError> {
+    let name = donor_name(app, donation.name);
+    let rules = app.word_rules();
     let words = rules.check(&donation.message, Platform::SyrnykCast);
     let text = if words.action >= WordAction::Drop {
         String::new()
@@ -1168,7 +1183,7 @@ pub async fn announce_donation(app: &App, donation: Donation) -> Result<(), AppE
         reply_hint: None,
         notice: Some(ChatNotice {
             kind: NoticeKind::Support,
-            count: 0,
+            count: u32::from(monthly),
             amount: donation.amount,
             level: String::new(),
             detail: donation.source.to_owned(),

@@ -698,6 +698,7 @@ export default {
   notice_support: 'Підтримка: {name}',
   // {name} is the person's name; {amount} is the amount with its currency, such as «100 UAH».
   notice_support_more: 'Підтримка: {name}, {amount}',
+  notice_support_monthly: 'Щомісячна підтримка: {name}, {amount}',
   // {name} is the person's name; {level} is the subscription tier in brackets with a space before it, such as « (Tier 2)», or nothing; put it right after the word, without a space.
   notice_membership: 'Новий учасник каналу: {name}{level}',
   // {name} is the person's name; {level} is the subscription tier in brackets with a space before it, such as « (Tier 2)», or nothing; put it right after the word, without a space.

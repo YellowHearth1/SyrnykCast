@@ -71,6 +71,13 @@ Safeguards:
   **«Створити новий ключ»** (Create a new key) and paste the new one into Donatello; the old one stops working at once.
 - A donation that may not be shown in Donatello (`show: false`) goes to the chat as «Анонім» (Anonymous) with the amount.
 
+## Monthly support
+
+When Donatello says that a payment is the next month of a subscription (`isSubscription`), the chat line starts with
+**"Monthly support"** instead of "Support". The on-screen alert, the wallet and the fundraising goal work as for an
+ordinary donation. There is nothing to turn on, but [instant donations](#instant-donations-callbacks) are needed:
+Donatello describes this mark there.
+
 ## How it works
 
 - Every 10 seconds the server reads the last 20 donations (`/api/v1/donates`) and shows the new ones, oldest first.
@@ -105,4 +112,5 @@ currency comes at your rate, and the reason stays in the wallet's history and in
 
 The API fields were checked on 22.11.2026 against Donatello's official description (donations, donors, subscribers,
 callbacks), which opens only after signing in. The code was tested against an imitation of Donatello; on a real account,
-not yet. If Donatello changes its fields, the **Donatello** section shows in which request the mismatch happened.
+not yet. In particular, it is unknown in what form the subscription mark arrives. If Donatello changes its fields, the
+**Donatello** section shows in which request the mismatch happened.

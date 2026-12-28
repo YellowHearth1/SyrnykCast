@@ -635,6 +635,35 @@ fn open_push(body: &[u8], browser: &aws_lc_rs::agreement::PrivateKey, auth: &[u8
     serde_json::from_slice(&opened[..opened.len() - 1]).unwrap()
 }
 
+/// Turns Donatello's callbacks on and returns a way to send one, which answers with the status.
+async fn donatello_callbacks(
+    h: &Harness,
+    owner: &Browser,
+) -> impl Fn(Value) -> std::pin::Pin<Box<dyn Future<Output = u16> + Send>> {
+    let setup = owner
+        .post("/api/v1/admin/donatello/callback", json!({}))
+        .await
+        .1;
+    let key = setup["key"].as_str().unwrap().to_owned();
+    let url = format!("{}/api/v1/donatello/callback", h.base);
+    move |body| {
+        let request = reqwest::Client::new()
+            .post(&url)
+            .header("X-Key", &key)
+            .json(&body);
+        Box::pin(async move { request.send().await.unwrap().status().as_u16() })
+    }
+}
+
+/// A callback as Donatello's own page describes it (В-543), with nothing out of the ordinary.
+fn donatello_callback_body(id: &str, name: &str, message: &str) -> Value {
+    json!({
+        "pubId": id, "clientName": name, "message": message, "amount": "100", "currency": "UAH",
+        "source": "donatello", "goal": "", "interactionMedia": "", "interactionMediaStartTime": "0",
+        "isPaidFee": false, "isSubscription": false, "show": true, "createdAt": "1796126400"
+    })
+}
+
 fn donation(id: &str, name: &str, message: &str, amount: u32, published: bool) -> Value {
     json!({
         "pubId": id, "clientName": name, "message": message, "amount": amount, "currency": "UAH",
@@ -12952,6 +12981,37 @@ async fn donatello_callbacks_bring_donations_at_once_and_only_once() {
         .await
         .unwrap();
     assert_eq!(gone.status(), 404);
+}
+
+/// A payment of a Donatello subscription (`isSubscription`, В-543) is called monthly in chat and is
+/// still one «Підтримка» for the alerts and for programs; an ordinary donation is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_donatello_subscription_payment_is_called_monthly() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let send = donatello_callbacks(&h, &owner).await;
+    for (id, name, mark) in [
+        ("MS1", "Соломія", json!(true)),
+        ("MS2", "Юрко", json!("1")),
+        ("MS3", "Богдан", json!(false)),
+        ("MS4", "Ярина", Value::Null),
+    ] {
+        let mut body = donatello_callback_body(id, name, "Дякую за етер");
+        body["isSubscription"] = mark;
+        assert_eq!(send(body).await, 200, "{id}");
+    }
+    let history = owner.get("/api/v1/chat/history").await.1;
+    let rows = history.as_array().unwrap();
+    for (name, monthly) in [("Соломія", 1), ("Юрко", 1), ("Богдан", 0), ("Ярина", 0)]
+    {
+        let row = rows
+            .iter()
+            .find(|row| row["author"] == name)
+            .unwrap_or_else(|| panic!("{name}: {history}"));
+        assert_eq!(row["notice"]["kind"], "support", "{row}");
+        assert_eq!(row["notice"]["count"], monthly, "{row}");
+        assert_eq!(row["notice"]["detail"], "Donatello", "{row}");
+    }
 }
 
 /// Ko-fi's webhook (В-691): with the owner's verification token a donation shows in chat at once,
