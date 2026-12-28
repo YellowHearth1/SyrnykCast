@@ -78,6 +78,8 @@ Safeguards:
   Each donation appears once, even after the server restarts.
 - The donation's name and text pass the site's word filter. If the name does not pass, the chat shows «Анонім»
   (Anonymous).
+- The chat shows a donation's text whole, up to 1000 characters. An alert in OBS holds up to 500 characters: a longer
+  text ends at a whole word with «…». Twitch and YouTube have limits of their own, so the line may be shorter there.
 - A donation marked in Donatello as unpublished is shown without the name and text: «Анонім» and the amount.
 - If Donatello is unavailable or refuses the key, the **Donatello** section shows an explanation, and the server tries
   again less and less often (up to five minutes between tries).

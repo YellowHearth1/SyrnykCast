@@ -39,8 +39,9 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 const MAX_KEY_CHARS: usize = 200;
 /// Longest donor name shown.
 pub(crate) const MAX_NAME_CHARS: usize = 40;
-/// Longest donation message shown.
-pub(crate) const MAX_MESSAGE_CHARS: usize = 300;
+/// Longest donation message kept, the same as a chat message of a new site: the donor paid for
+/// these words, so the chat shows them whole. The alert in OBS shows less (`alert-message.js`).
+pub(crate) const MAX_MESSAGE_CHARS: usize = 1_000;
 /// Name shown when the donor hid it or it did not pass the word filter.
 pub(crate) const ANONYMOUS: &str = "Анонім";
 /// Settings key of the donors the streamer hides from the board (В-404).
@@ -595,11 +596,18 @@ pub(crate) fn without_code(message: &str) -> String {
         .join(" ")
 }
 
+/// The donor's words as the chat shows them: without the subscription code and hidden characters,
+/// and ending at a word with «…» when they are longer than [`MAX_MESSAGE_CHARS`].
+pub(crate) fn donor_words(message: &str) -> String {
+    let clean = shorten(&without_code(message), usize::MAX);
+    syrnyk_core::relay::shorten_with_note(&clean, MAX_MESSAGE_CHARS, None)
+}
+
 async fn announce(app: &App, donation: Donation) -> Result<(), AppError> {
     let (name, words) = if donation.is_published {
         (
             shorten(&donation.client_name, MAX_NAME_CHARS),
-            shorten(&without_code(&donation.message), MAX_MESSAGE_CHARS),
+            donor_words(&donation.message),
         )
     } else {
         (String::new(), String::new())
@@ -955,6 +963,16 @@ mod tests {
             page_address(&page_name("моя сторінка")),
             "https://donatello.to/%D0%BC%D0%BE%D1%8F%20%D1%81%D1%82%D0%BE%D1%80%D1%96%D0%BD%D0%BA%D0%B0"
         );
+    }
+
+    #[test]
+    fn long_words_stay_whole_and_too_long_ones_end_at_a_word() {
+        let long = "слово ".repeat(100);
+        assert_eq!(donor_words(&long), long.trim());
+        let too_long = donor_words(&format!("SC-7F3K9Q {}", "слово ".repeat(400)));
+        assert!(too_long.chars().count() <= MAX_MESSAGE_CHARS);
+        assert!(too_long.ends_with("слово…"), "{too_long}");
+        assert!(!too_long.contains("SC-"));
     }
 
     #[test]
