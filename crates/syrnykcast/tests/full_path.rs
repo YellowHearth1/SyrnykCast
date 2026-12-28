@@ -34,6 +34,8 @@ const WAIT: Duration = Duration::from_secs(15);
 #[derive(Default)]
 struct Mock {
     twitch_sent: Vec<Value>,
+    /// What Donatello's `/subscribers` answers; `None` for an unknown address.
+    donatello_subscribers: Option<Value>,
     /// What Twitch's follower list answers, newest first.
     twitch_followers: Vec<Value>,
     /// The monobank jar's statement, as `/personal/statement` lists it.
@@ -473,6 +475,20 @@ async fn donatello_donates(
     let last = (page + 1) * size >= total;
     Json(json!({"content": content, "page": page, "size": size, "num": content.len(), "first": page == 0, "last": last, "total": total}))
         .into_response()
+}
+
+/// The subscribers a test put there, or 404 as for an address Donatello does not have.
+async fn donatello_subscribers(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if let Some(refusal) = donatello_refusal(&headers) {
+        return refusal;
+    }
+    match mock.lock().unwrap().donatello_subscribers.clone() {
+        Some(answer) => Json(answer).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn donatello_clients(headers: HeaderMap) -> axum::response::Response {
@@ -1144,6 +1160,7 @@ async fn harness_blocking(
         .route("/kitsu/anime/{id}", get(kitsu_one))
         .route("/donatello/donates", get(donatello_donates))
         .route("/donatello/clients", get(donatello_clients))
+        .route("/donatello/subscribers", get(donatello_subscribers))
         .route("/twitch/validate", get(twitch_validate))
         .route("/google/userinfo", get(google_user))
         .route("/relay", any(nostr_relay))
@@ -13012,6 +13029,305 @@ async fn a_donatello_subscription_payment_is_called_monthly() {
         assert_eq!(row["notice"]["count"], monthly, "{row}");
         assert_eq!(row["notice"]["detail"], "Donatello", "{row}");
     }
+}
+
+/// Waits until the panel's «last video» satisfies `done` and returns it.
+async fn last_donation_video(owner: &Browser, done: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..100 {
+        let last = owner.get("/api/v1/admin/donatello/video").await.1["last"].clone();
+        if done(&last) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the last video did not change in time");
+}
+
+/// The video of a Donatello donation (`interactionMedia`, В-543, В-578) joins the queue of requests:
+/// only when the streamer wants it, once for a donation, with the queue's own checks, and without
+/// showing a stranger's link anywhere. A refused video never costs the donation its chat line.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_of_a_donatello_donation_joins_the_queue_of_requests() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let send = donatello_callbacks(&h, &owner).await;
+    let with_video = |id: &str, name: &str, words: &str, link: &str, start: Value| {
+        let mut body = donatello_callback_body(id, name, words);
+        body["interactionMedia"] = json!(link);
+        body["interactionMediaStartTime"] = start;
+        body
+    };
+    let song = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30";
+    let queue = async || {
+        owner.get("/api/v1/requests").await.1["queue"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+
+    // Off on a new site: the donation shows, its video does not wait anywhere.
+    assert_eq!(
+        send(with_video("V1", "Соломія", "Привіт", song, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let state = owner.get("/api/v1/admin/donatello/video").await.1;
+    assert_eq!(
+        state["settings"],
+        json!({"enabled": false, "max_s": 60}),
+        "{state}"
+    );
+    assert_eq!(state["last"]["at"], 0, "{state}");
+    assert_eq!(state["requests_open"], false, "{state}");
+
+    // Only the owner turns it on, within sane bounds.
+    let (viewer, person) = signed_in_viewer(&h, "olena").await;
+    let on = json!({"enabled": true, "max_s": 45});
+    assert_eq!(
+        viewer.get("/api/v1/admin/donatello/video").await.0,
+        403,
+        "the panel is the owner's"
+    );
+    assert_eq!(
+        viewer
+            .put("/api/v1/admin/donatello/video", on.clone())
+            .await
+            .0,
+        403
+    );
+    for wrong in [4, 601, -1] {
+        let (status, _) = owner
+            .put(
+                "/api/v1/admin/donatello/video",
+                json!({"enabled": true, "max_s": wrong}),
+            )
+            .await;
+        assert_eq!(status, 400, "{wrong}");
+    }
+    let (status, saved) = owner.put("/api/v1/admin/donatello/video", on.clone()).await;
+    assert_eq!((status, &saved), (200, &on));
+
+    // Requests themselves are closed: the panel says why nothing plays.
+    assert_eq!(
+        send(with_video("V2", "Юрко", "", song, json!("0"))).await,
+        200
+    );
+    let last = last_donation_video(&owner, |last| last["at"] != 0).await;
+    assert_eq!(last["queued"], false, "{last}");
+    assert!(
+        last["reason"].as_str().unwrap().contains("вимкнено"),
+        "{last}"
+    );
+
+    // Open: the fragment starts where Donatello says, or else where the link says, and lasts as
+    // long as the streamer allows. Nobody's minutes are touched.
+    let open = json!({"enabled": true, "only_live": false, "max_queue": 3, "max_per_person": 1,
+        "block_minutes": 10, "block_price": 20, "announce": true});
+    assert_eq!(owner.put("/api/v1/admin/requests", open).await.0, 200);
+    assert_eq!(
+        send(with_video("V3", "Богдан", "", song, json!("0"))).await,
+        200
+    );
+    last_donation_video(&owner, |last| last["queued"] == true).await;
+    let waiting = queue().await;
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["title"], "Пісня для етеру");
+    assert_eq!(waiting[0]["person_name"], "Богдан");
+    assert_eq!(
+        (&waiting[0]["start_s"], &waiting[0]["end_s"]),
+        (&json!(30), &json!(75))
+    );
+
+    // The same donation again orders nothing more.
+    assert_eq!(
+        send(with_video("V3", "Богдан", "", song, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(queue().await.len(), 1);
+
+    // A name that does not pass the word filter waits as «Анонім».
+    let mut rules: Value = owner.get("/api/v1/admin/rules").await.1;
+    rules.as_array_mut().unwrap().push(json!({
+        "id": "site-spam", "patterns": ["реклама"], "exceptions": [],
+        "twitch": {"kind": "allow"}, "youtube": {"kind": "allow"}, "syrnykcast": {"kind": "drop"},
+    }));
+    assert_eq!(owner.put("/api/v1/admin/rules", rules).await.0, 200);
+    assert_eq!(
+        send(with_video("V4", "реклама", "", song, json!(12))).await,
+        200
+    );
+    for _ in 0..100 {
+        if queue().await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let waiting = queue().await;
+    assert_eq!(waiting[1]["person_name"], "Анонім", "{waiting:?}");
+    assert_eq!(waiting[1]["start_s"], 12);
+
+    // Refused ones leave a reason and nothing else: a page that is not YouTube, a video YouTube
+    // does not let out, a donation that may not be shown, a blocked person.
+    let code = viewer.get("/api/v1/me/subscription").await.1["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ban = json!({"target": {"type": "person", "id": person}, "kind": "ban", "reason": "x"});
+    assert_eq!(owner.post("/api/v1/mod/sanctions", ban).await.0, 200);
+    let mut hidden = with_video("V7", "Таємниця", "", song, json!("0"));
+    hidden["show"] = json!(false);
+    for (body, reason) in [
+        (
+            with_video(
+                "V5",
+                "Ярина",
+                "",
+                "https://evil.example/watch?v=dQw4w9WgXcQ",
+                json!("0"),
+            ),
+            "не відео з YouTube",
+        ),
+        (
+            with_video(
+                "V6",
+                "Ярина",
+                "",
+                "https://youtu.be/aaaaaaaaaaa",
+                json!("0"),
+            ),
+            "не знайшов відео",
+        ),
+        (hidden, "не показується"),
+        (
+            with_video("V8", "Ярина", &format!("Це вам {code}"), song, json!("0")),
+            "заблоковано",
+        ),
+    ] {
+        assert_eq!(send(body).await, 200, "{reason}");
+        last_donation_video(&owner, |last| {
+            last["queued"] == false && last["reason"].as_str().unwrap().contains(reason)
+        })
+        .await;
+    }
+    // A link that is no text, or far too long, is a refusal too, never a failure.
+    let mut odd = with_video("V9", "Ярина", "", "", json!("0"));
+    odd["interactionMedia"] = json!({"url": song});
+    assert_eq!(send(odd).await, 200);
+    let long = format!("{song}&x={}", "a".repeat(2_000));
+    assert_eq!(
+        send(with_video("V10", "Ярина", "", &long, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(queue().await.len(), 2);
+
+    // The queue has its limit, whoever pays.
+    assert_eq!(
+        send(with_video("V11", "Остап", "", song, json!("0"))).await,
+        200
+    );
+    last_donation_video(&owner, |last| last["queued"] == true).await;
+    assert_eq!(
+        send(with_video("V12", "Остап", "", song, json!("0"))).await,
+        200
+    );
+    last_donation_video(&owner, |last| {
+        last["reason"].as_str().unwrap().contains("заповнена")
+    })
+    .await;
+
+    // Every donation has its chat line, and no link reached the chat or the panel.
+    let history = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert_eq!(history.matches("\"Donatello\"").count(), 12, "{history}");
+    let panel = owner
+        .get("/api/v1/admin/donatello/video")
+        .await
+        .1
+        .to_string();
+    for text in [&history, &panel] {
+        assert!(
+            !text.contains("youtu") && !text.contains("evil.example"),
+            "{text}"
+        );
+    }
+
+    // The player plays them one after another; nothing is owed to anybody afterwards.
+    let player_url = owner.get("/api/v1/admin/requests").await.1["player_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let key = player_url.split("key=").nth(1).unwrap().to_owned();
+    let player = Browser::new(&h.base);
+    for expected in ["Богдан", "Анонім", "Остап"] {
+        let next = player
+            .post("/api/v1/requests/player/next", json!({"key": key}))
+            .await
+            .1;
+        assert_eq!(next["item"]["person_name"], expected, "{next}");
+        let (status, _) = player
+            .post(
+                "/api/v1/requests/player/report",
+                json!({"key": key, "id": next["item"]["id"], "ending": "ended", "played_s": 20}),
+            )
+            .await;
+        assert_eq!(status, 200);
+    }
+    assert!(queue().await.is_empty());
+    // Sent once more after it played, the donation does not play again.
+    assert_eq!(
+        send(with_video("V3", "Богдан", "", song, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(queue().await.is_empty());
+}
+
+/// The subscribers of the Donatello page (`/subscribers`, В-543) are read for the owner on demand;
+/// an answer nobody understands gives the names of its fields and none of its values.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_reads_donatello_subscribers_on_demand() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let path = "/api/v1/admin/donatello/subscribers";
+    assert_eq!(owner.get(path).await, (200, Value::Null), "no key yet");
+    let (status, _) = owner
+        .put("/api/v1/admin/donatello", json!({"token": DONATELLO_KEY}))
+        .await;
+    assert_eq!(status, 200);
+    let stranger = Browser::new(&h.base);
+    assert_eq!(stranger.get(path).await.0, 401);
+    let (viewer, _) = signed_in_viewer(&h, "olena").await;
+    assert_eq!(viewer.get(path).await.0, 403);
+
+    h.mock.lock().unwrap().donatello_subscribers = Some(json!({"subscribers": [
+        {"clientName": "Оля", "tier": "Сирник", "twitchName": "olia_live", "discordName": ""},
+        {"clientName": "<b>Тарас</b>", "tier": "Вареник", "twitchName": null}
+    ]}));
+    let (status, list) = owner.get(path).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(
+        list,
+        json!({"people": [
+            {"name": "Оля", "tier": "Сирник", "twitch": "olia_live", "discord": ""},
+            {"name": "<b>Тарас</b>", "tier": "Вареник", "twitch": "", "discord": ""}
+        ], "more": false, "unknown": []})
+    );
+
+    h.mock.lock().unwrap().donatello_subscribers =
+        Some(json!({"subscribers": [{"fullName": "Таємна Людина", "since": "2026-01-01"}]}));
+    let (_, list) = owner.get(path).await;
+    assert_eq!(list["people"], json!([]));
+    assert_eq!(list["unknown"], json!(["fullName", "since"]));
+    assert!(!list.to_string().contains("Таємна"), "{list}");
+
+    // Donatello does not know the request: the owner reads it in words.
+    h.mock.lock().unwrap().donatello_subscribers = None;
+    let (status, refused) = owner.get(path).await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("subscribers"), "{refused}");
 }
 
 /// Ko-fi's webhook (В-691): with the owner's verification token a donation shows in chat at once,

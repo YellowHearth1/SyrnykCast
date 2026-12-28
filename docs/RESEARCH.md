@@ -87,6 +87,10 @@ panel.
 - Real-time notifications: polling `https://donatello.to/widget/{widget_id}/token/{token}/info`.
 - Donation fields: `clientName`, `message`, `amount`, `currency`, `source`, `image`, `sound`, `video`, `interactionMedia`,
   `interactionMediaStartTime`, `goalWidgetName`, `manuallyApproved`, `ban`, `isPublished`.
+- The callback adds `isSubscription`, `isPaidFee` and `show`. `interactionMedia` is empty when there is no video;
+  `interactionMediaStartTime` is the second to start from, be it as text. How many seconds were paid for is not said.
+- No open client reads `/subscribers` (28.12.2026: donatello-py and one more library know only `me`, `donates` and
+  `clients`), so there is nothing yet to check the names of its fields against, except `twitchName`.
 
 ## Donations and fundraisers (checked 5 December 2026)
 

@@ -278,6 +278,11 @@ struct Donation {
     /// The donation is one month of a Donatello subscription (В-543).
     #[serde(default)]
     is_subscription: Value,
+    /// The video the donor picked and the second it starts from (`donatello_media`).
+    #[serde(default)]
+    interaction_media: Value,
+    #[serde(default)]
+    interaction_media_start_time: Value,
 }
 
 /// A mark Donatello may send as `true`, as a number or as text, like its amounts.
@@ -297,6 +302,18 @@ impl Donation {
             .into_iter()
             .find_map(|value| value.as_str().filter(|name| !name.trim().is_empty()))
             .unwrap_or("")
+    }
+
+    /// The video that came with the donation, if any.
+    fn video(&self) -> crate::donatello_media::Video {
+        crate::donatello_media::Video {
+            donation_id: format!("dn-{}", self.pub_id),
+            name: shorten(&self.client_name, MAX_NAME_CHARS),
+            message: self.message.clone(),
+            link: self.interaction_media.clone(),
+            start: self.interaction_media_start_time.clone(),
+            shown: self.is_published,
+        }
     }
 }
 
@@ -477,7 +494,9 @@ async fn check(app: &App, token: &str, seen: &mut VecDeque<String>) -> Result<()
             seen.pop_front();
         }
         app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
+        let video = donation.video();
         announce(app, donation).await?;
+        crate::donatello_media::take(app, video).await?;
     }
     Ok(())
 }
@@ -772,6 +791,14 @@ async fn latest(app: &App, token: &str, page: u32) -> Result<Vec<Donation>, Dona
     Ok(page.content)
 }
 
+/// Asks Donatello something only the panel needs, with the saved key; `None` when there is none.
+pub(crate) async fn ask(app: &App, path: &str) -> Result<Option<Value>, DonatelloError> {
+    let Some(stored) = app.load_secret::<StoredKey>(SECRET_KEY.into()).await? else {
+        return Ok(None);
+    };
+    get(app, &stored.token, path, &[]).await.map(Some)
+}
+
 async fn get(
     app: &App,
     token: &str,
@@ -1011,6 +1038,10 @@ struct CallbackBody {
     goal_widget_name: Value,
     #[serde(default)]
     is_subscription: Value,
+    #[serde(default)]
+    interaction_media: Value,
+    #[serde(default)]
+    interaction_media_start_time: Value,
 }
 
 /// The callback settings for the panel; `origin` is the site's own address.
@@ -1062,7 +1093,7 @@ pub async fn disable_callback(app: &App, actor: &str) -> Result<(), AppError> {
 /// [`CallbackError::Off`], [`CallbackError::WrongKey`], [`CallbackError::Malformed`], or a
 /// database failure.
 pub async fn receive_callback(
-    app: &App,
+    app: &Arc<App>,
     key: Option<&str>,
     body: &[u8],
 ) -> Result<(), CallbackError> {
@@ -1095,9 +1126,20 @@ pub async fn receive_callback(
         goal: body.goal,
         goal_widget_name: body.goal_widget_name,
         is_subscription: body.is_subscription,
+        interaction_media: body.interaction_media,
+        interaction_media_start_time: body.interaction_media_start_time,
     };
     credit(app, &donation).await?;
+    let video = donation.video();
     announce(app, donation).await?;
     app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;
+    // YouTube is asked about the video after Donatello has its answer: a slow YouTube must not
+    // look like a failed callback.
+    let app = Arc::clone(app);
+    tokio::spawn(async move {
+        if let Err(error) = crate::donatello_media::take(&app, video).await {
+            tracing::error!(%error, "the video of a donation could not be stored");
+        }
+    });
     Ok(())
 }

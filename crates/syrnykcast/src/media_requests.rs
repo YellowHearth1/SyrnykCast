@@ -11,6 +11,9 @@
 //! goes before the queue, and a regular request that was playing pauses and later goes on from
 //! where it stopped. One instant playback runs at a time, and only while the player answers, so
 //! nobody pays for something that will not play; what was not played comes back as points.
+//!
+//! A video chosen with a donation (`donatello_media`) waits in the same queue. Its donor may be
+//! nobody the site knows, and nothing was taken for it here, so nothing comes back.
 
 use crate::app::{App, AppError, ServerEvent};
 use crate::crypto::{random_id, random_token, secrets_equal};
@@ -438,6 +441,117 @@ pub async fn order(
     outcome?;
     app.publish(ServerEvent::RequestsChanged);
     Ok(item)
+}
+
+/// A video that came with a donation.
+#[derive(Debug, Clone)]
+pub struct FromDonation {
+    /// The donation's id on the site: one donation orders one video, however often it is sent.
+    pub donation_id: String,
+    /// The donor, when their wallet code stands in the donation.
+    pub person_id: Option<String>,
+    /// Name for the queue and the caption, already checked.
+    pub person_name: String,
+    /// The second to start from.
+    pub start_s: i64,
+    /// Longest fragment, in seconds; a shorter video simply ends.
+    pub seconds: i64,
+}
+
+/// Puts the video of a donation in the queue, with the checks of [`order`] but without minutes:
+/// the donor has paid already. `None` when this donation ordered its video before.
+///
+/// # Errors
+/// Fails when requests are closed, the link is wrong, the queue is full, or the donor is blocked.
+pub async fn order_from_donation(
+    app: &App,
+    link: &str,
+    donation: FromDonation,
+) -> Result<Option<Item>, Refusal> {
+    let id = format!("rq-{}", donation.donation_id);
+    let known = id.clone();
+    let ordered: bool = app
+        .db
+        .run(move |db| {
+            db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM media_requests WHERE id = ?1)",
+                [&known],
+                |row| row.get(0),
+            )
+        })
+        .await?;
+    if ordered {
+        return Ok(None);
+    }
+    let settings = settings(app).await?;
+    if !settings.enabled {
+        return Err(Refusal::Closed);
+    }
+    if settings.only_live && !crate::lifecycle::public_status(app).live {
+        return Err(Refusal::NotLive);
+    }
+    if let Some(person) = &donation.person_id
+        && let Some(reason) = crate::moderation::block_reason(app, person).await?
+    {
+        return Err(Refusal::Blocked(reason));
+    }
+    let fragment = rules::fragment(donation.start_s, donation.start_s + donation.seconds)?;
+    let found = preview(app, link).await?;
+    let item = Item {
+        id,
+        video_id: found.video_id,
+        title: found.title,
+        author: found.author,
+        start_s: fragment.start_s,
+        end_s: fragment.end_s,
+        person_name: donation.person_name,
+        state: "queued".into(),
+        started_at: 0,
+        instant: false,
+    };
+    let stored = item.clone();
+    let person_id = donation.person_id;
+    let now = now_ms();
+    let outcome = app
+        .db
+        .run(move |db| {
+            let transaction = db.transaction()?;
+            let (waiting, theirs): (i64, i64) = transaction.query_row(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE person_id = ?1) FROM media_requests \
+                 WHERE state IN ('queued', 'playing')",
+                [&person_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if waiting >= i64::from(settings.max_queue) {
+                return Ok(Err(Refusal::QueueFull));
+            }
+            if theirs >= i64::from(settings.max_per_person) {
+                return Ok(Err(Refusal::TooMany(settings.max_per_person)));
+            }
+            let added = transaction.execute(
+                "INSERT OR IGNORE INTO media_requests (id, person_id, person_name, video_id, title, author, \
+                 start_s, end_s, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9)",
+                params![
+                    stored.id,
+                    person_id,
+                    stored.person_name,
+                    stored.video_id,
+                    stored.title,
+                    stored.author,
+                    stored.start_s,
+                    stored.end_s,
+                    now
+                ],
+            )?;
+            transaction.commit()?;
+            Ok(Ok(added > 0))
+        })
+        .await?;
+    if !outcome? {
+        return Ok(None);
+    }
+    app.publish(ServerEvent::RequestsChanged);
+    Ok(Some(item))
 }
 
 /// Takes the charged seconds; negative amounts give them back.
@@ -869,22 +983,23 @@ fn finish(
     state: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let (person_id, charged, points_paid, resumed_s): (String, Charge, i64, i64) = db.query_row(
-        "SELECT person_id, charged_subscription, charged_bought, points_paid, resumed_s \
+    let (person_id, charged, points_paid, resumed_s): (Option<String>, Charge, i64, i64) = db
+        .query_row(
+            "SELECT person_id, charged_subscription, charged_bought, points_paid, resumed_s \
          FROM media_requests WHERE id = ?1",
-        [&item.id],
-        |row| {
-            Ok((
-                row.get(0)?,
-                Charge {
-                    subscription: row.get(1)?,
-                    bought: row.get(2)?,
-                },
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        },
-    )?;
+            [&item.id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    Charge {
+                        subscription: row.get(1)?,
+                        bought: row.get(2)?,
+                    },
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )?;
     let played = if item.instant {
         // Instant playback never pauses, so its fragment is the one paid for.
         let length = item.end_s - item.start_s;
@@ -899,16 +1014,21 @@ fn finish(
     } else {
         let played = resumed_s.saturating_add(played_s.max(0));
         let back = rules::refund(charged, played);
-        spend(
-            db,
-            &person_id,
-            Charge {
-                subscription: -back.subscription,
-                bought: -back.bought,
-            },
-            now,
-        )?;
-        played.clamp(0, charged.total())
+        if let Some(person_id) = &person_id {
+            spend(
+                db,
+                person_id,
+                Charge {
+                    subscription: -back.subscription,
+                    bought: -back.bought,
+                },
+                now,
+            )?;
+        }
+        // Nothing was charged for the video of a donation; it is measured by its own length.
+        let paid = charged.total();
+        let whole = resumed_s.saturating_add(item.end_s - item.start_s);
+        played.clamp(0, if paid > 0 { paid } else { whole })
     };
     db.execute(
         "UPDATE media_requests SET state = ?2, played_s = ?3, finished_at = ?4 WHERE id = ?1",

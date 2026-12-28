@@ -78,6 +78,44 @@ When Donatello says that a payment is the next month of a subscription (`isSubsc
 ordinary donation. There is nothing to turn on, but [instant donations](#instant-donations-callbacks) are needed:
 Donatello describes this mark there.
 
+## Videos of donations
+
+A viewer can add a YouTube video to a donation. The site can play it through the [video requests](requests.md): in your
+player in OBS, in line with the others.
+
+1. Turn on [instant donations](#instant-donations-callbacks): the video comes with them.
+2. Creator's panel → **Етер → Замовлення відео** (Stream → Video requests) → tick the box that accepts requests from
+   YouTube, and add the player to OBS if it is not there yet.
+3. Creator's panel → **Donatello** → the **«Відео з донатів»** (Videos of donations) card → tick **«Ставити відео з
+   донатів у чергу замовлень»** (Put videos of donations in the queue of requests).
+4. Set **«Найдовше відео, секунд»** (Longest video, seconds): from 5 to 600, 60 by default. Donatello does not tell how
+   many seconds the viewer paid for, so the limit is the same for everybody.
+5. On donatello.to, turn off showing the video in the widget, or it will play twice.
+
+What to expect:
+
+- The video passes the same checks as a request from the site: whether YouTube has it, whether it may be shown on other
+  sites, whether the queue has room, whether the stream is live (if you chose that). Subscription minutes are not spent.
+- If the message holds an `SC-…` code, that person's limits apply too: a blocked viewer cannot request a video.
+- A refusal never takes away the donation itself: it is counted and shown. The card gives the reason in the line about
+  the last video.
+- One donation orders one video, even when Donatello sends it several times. A donation that may not be shown orders
+  none.
+- The link from the donation is shown nowhere: not in the chat, the panel or the log.
+- Only Donatello can return the money: the site cannot.
+
+## Donatello subscribers
+
+The **«Підписники Donatello»** (Donatello subscribers) card shows the names and levels of the people subscribed to your
+donatello.to page, and their names on Twitch and Discord if they typed them. The list is read when you press
+**«Показати підписників»** (Show subscribers) and is not kept on the site.
+
+Such a subscriber does not get a tier on the site by that alone: anybody can type any name, and the site knows a person
+only by the permanent number of an account. A tier comes from an `SC-…` code in a donation or from the wallet.
+
+If Donatello answers in a form the site does not know, the card names the fields of its answer without the data itself
+and offers to copy a description for an AI.
+
 ## How it works
 
 - Every 10 seconds the server reads the last 20 donations (`/api/v1/donates`) and shows the new ones, oldest first.
@@ -112,5 +150,6 @@ currency comes at your rate, and the reason stays in the wallet's history and in
 
 The API fields were checked on 22.11.2026 against Donatello's official description (donations, donors, subscribers,
 callbacks), which opens only after signing in. The code was tested against an imitation of Donatello; on a real account,
-not yet. In particular, it is unknown in what form the subscription mark arrives. If Donatello changes its fields, the
-**Donatello** section shows in which request the mismatch happened.
+not yet. In particular, it is unknown in what form the subscription mark and the video of a donation arrive, and how the
+fields of the subscribers' list are named. If Donatello changes its fields, the **Donatello** section shows in which
+request the mismatch happened.

@@ -84,6 +84,10 @@
 - Сповіщення в реальному часі: опитування `https://donatello.to/widget/{widget_id}/token/{token}/info`.
 - Поля донату: `clientName`, `message`, `amount`, `currency`, `source`, `image`, `sound`, `video`, `interactionMedia`,
   `interactionMediaStartTime`, `goalWidgetName`, `manuallyApproved`, `ban`, `isPublished`.
+- Колбек додає `isSubscription`, `isPaidFee` і `show`. `interactionMedia` порожнє, коли відео немає;
+  `interactionMediaStartTime` — секунда початку, хоч би й текстом. Скільки секунд відео оплачено, не сказано.
+- `/subscribers` не читає жоден відкритий клієнт (28.12.2026 переглянуто donatello-py і ще одну бібліотеку: у них лише
+  `me`, `donates` і `clients`), тож назви його полів звірити ще ні з чим, крім `twitchName`.
 
 ## Донати й збори (перевірено 5 грудня 2026)
 
