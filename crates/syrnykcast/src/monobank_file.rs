@@ -51,6 +51,9 @@ const MAX_WALLET_CHARS: usize = 16;
 const MAX_SUM: i64 = 100_000_000;
 /// How far ahead of this computer's clock a donation may be, in seconds.
 const CLOCK_MARGIN_S: i64 = 600;
+/// 1 December 2026, before this reader existed. A clock that says less was never set: a small computer
+/// without a battery wakes up in 1970 and learns the time from the network a little later.
+const EARLIEST_CLOCK_S: i64 = 1_796_083_200;
 /// A donation made this long before the first connection still counts when the file did not have it
 /// yet at that moment, in seconds: the other program learns of a donation with a delay.
 const LATE_AT_START_S: i64 = 600;
@@ -87,6 +90,11 @@ pub enum FileError {
         "Файл з донатами пошкоджено: у ньому немає списку rows у форматі JSON. Сервер прочитає його знову, щойно файл зміниться."
     )]
     Damaged,
+    /// This computer does not know the time yet.
+    #[error(
+        "Годинник цього комп'ютера показує минулі роки, тож сервер не відрізнить нові донати від старих і поки не читає файл. Увімкніть синхронізацію часу: щойно час стане правильним, сервер продовжить сам."
+    )]
+    Clock,
     /// The disk failed.
     #[error("Файл з донатами не читається: диск повернув помилку. Перевірте диск.")]
     Unreadable,
@@ -327,6 +335,17 @@ impl Counted {
         }
     }
 
+    /// Brings back a moment that lies ahead of the clock: the first connection came while the clock ran
+    /// ahead, and nothing would count until that day. Donations made before now stay old. Returns
+    /// whether there was something to change.
+    fn follow_clock(&mut self, now_s: i64) -> bool {
+        let ahead = self.from > now_s + CLOCK_MARGIN_S;
+        if ahead {
+            self.from = now_s;
+        }
+        ahead
+    }
+
     fn is_new(&self, row: &Row) -> bool {
         row.at >= self.from && !self.ids.contains_key(&row.id)
     }
@@ -420,10 +439,29 @@ async fn watch(app: Arc<App>, path: PathBuf, mut reader: Reader) {
 
 /// One look: counts the donations a changed file brings.
 async fn check(app: &App, path: &Path, reader: &mut Reader) -> Result<(), CheckError> {
+    check_at(app, path, reader, now_ms() / 1000).await
+}
+
+/// The same at a given moment of this computer's clock.
+async fn check_at(
+    app: &App,
+    path: &Path,
+    reader: &mut Reader,
+    now_s: i64,
+) -> Result<(), CheckError> {
+    if now_s < EARLIEST_CLOCK_S {
+        // The file is read afresh once the time is known: its rows all seemed to be ahead of it.
+        reader.read = None;
+        return Err(FileError::Clock.into());
+    }
     if reader.counted.is_none() {
         reader.counted = app.load_setting(COUNTED_KEY).await?;
     }
-    let now_s = now_ms() / 1000;
+    if let Some(counted) = &mut reader.counted
+        && counted.follow_clock(now_s)
+    {
+        app.save_setting(COUNTED_KEY, counted).await?;
+    }
     let known = reader.read.as_ref().map(|(stamp, _)| stamp.clone());
     let place = path.to_owned();
     let looked = tokio::task::spawn_blocking(move || look(&place, known.as_ref()))
@@ -884,6 +922,51 @@ mod tests {
         ]);
         site.look(&mut reader).await.unwrap();
         assert_eq!(site.lines().await, [line(2), line(3)]);
+    }
+
+    #[tokio::test]
+    async fn a_clock_that_was_never_set_starts_nothing() {
+        let site = Site::new().await;
+        site.start_goal().await;
+        let now = now_s();
+        site.rows(&[row(1, now - 9000, 10_000)]);
+        let mut reader = Reader::default();
+        for wrong in [0, 60, EARLIEST_CLOCK_S - 1] {
+            assert!(matches!(
+                check_at(&site.app, &site.file, &mut reader, wrong).await,
+                Err(CheckError::File(FileError::Clock))
+            ));
+        }
+        let kept: Option<Counted> = site.app.load_setting(COUNTED_KEY).await.unwrap();
+        assert!(kept.is_none(), "the connection waits for the real time");
+        // The time came from the network: the old donation is old, the next one is new.
+        site.look(&mut reader).await.unwrap();
+        site.rows(&[row(1, now - 9000, 10_000), row(2, now, 200)]);
+        site.look(&mut reader).await.unwrap();
+        assert_eq!(site.lines().await, [line(2)]);
+        assert_eq!(site.raised().await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_connection_made_by_a_fast_clock_does_not_lose_donations() {
+        let site = Site::new().await;
+        site.start_goal().await;
+        let now = now_s();
+        let ahead = now + 40 * 86_400;
+        let mut reader = Reader::default();
+        site.rows(&[row(1, now - 60, 100)]);
+        check_at(&site.app, &site.file, &mut reader, ahead)
+            .await
+            .unwrap();
+        assert!(site.lines().await.is_empty());
+        // The clock was put right; the file is written again a little later.
+        site.rows(&[row(1, now - 60, 100), row(2, now + 1, 200)]);
+        site.look(&mut reader).await.unwrap();
+        assert_eq!(site.lines().await, [line(2)]);
+        assert_eq!(site.raised().await, 2);
+        // The same after a restart.
+        site.look(&mut Reader::default()).await.unwrap();
+        assert_eq!(site.lines().await, [line(2)]);
     }
 
     #[test]

@@ -66,6 +66,8 @@ as user 10001, so that user must be able to read the folder and the file.
 - No donation counts twice, even after a restart. A donation may turn up in the file up to 31 days later than the newest
   one.
 - If you start the server without `monobank_file` and bring the line back later, that is a first connection again.
+- The server tells new donations from old ones by their time, so the clock of the computer has to be right. If it
+  shows a past year after a start, the server waits until the time is synchronised and says so in the panel.
 
 There is no jar card or jar bar in this mode: the file does not say what the jar is called or how much it holds.
 
