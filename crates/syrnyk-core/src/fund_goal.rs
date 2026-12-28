@@ -19,6 +19,9 @@ pub const MAX_TARGET: u32 = 10_000_000;
 /// Donation ids remembered, so a donation seen both by the regular check and by Donatello's
 /// callback counts once. A few hundred covers far more than one check ever reads.
 const COUNTED_MEMORY: usize = 500;
+/// Words up to this long between the numbers of a collection's title, such as «з» or «грн», are no
+/// part of its name.
+const LONGEST_LINK_WORD: usize = 3;
 
 /// The goal as the site stores it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,13 +103,7 @@ impl FundGoal {
     /// Whether a donation made to the Donatello collection `name` (empty: none) counts here.
     #[must_use]
     pub fn takes_donatello_goal(&self, name: &str) -> bool {
-        self.donatello_goal.is_empty()
-            || name
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-                == self.donatello_goal.to_lowercase()
+        self.donatello_goal.is_empty() || same_collection(&self.donatello_goal, name)
     }
 
     /// The goal is reached, so the streamer's sets are open to everybody.
@@ -172,6 +169,102 @@ impl FundGoal {
     }
 }
 
+/// Whether the streamer's `typed` name and the `given` one are the same Donatello collection, whatever
+/// the case and the spaces.
+///
+/// Donatello lets a streamer put templates in braces into the title, such as «На мікрофон: {сума}»,
+/// and gives donations the title with the braces, while the page shows numbers in their place. So
+/// the streamer may have typed the title as in the settings, as the page shows it, or without its
+/// changing part; all three are the same collection.
+fn same_collection(typed: &str, given: &str) -> bool {
+    let (typed, given) = (tidy(typed), tidy(given));
+    // The typed name was cut at its longest, perhaps at a space, so a longer title only has to
+    // begin the same way.
+    let cut = typed.chars().count() + 1 >= MAX_TITLE_CHARS && given.starts_with(&typed);
+    if typed == given || cut {
+        return true;
+    }
+    if typed.is_empty() || given.is_empty() {
+        return false;
+    }
+    let (typed_parts, given_parts) = (fixed_parts(&typed), fixed_parts(&given));
+    if typed_parts.len() == 1 && given_parts.len() == 1 {
+        return false;
+    }
+    let (typed_words, given_words) = (words(&typed_parts), words(&given_parts));
+    // A title of templates alone says nothing about which collection it is.
+    if typed_words.is_empty() || given_words.is_empty() {
+        return false;
+    }
+    typed_words == given_words
+        || name_alone(&typed_parts) == name_alone(&given_parts)
+        || (typed_parts.len() == 1 && fits(&typed, &given_parts))
+        || (given_parts.len() == 1 && fits(&given, &typed_parts))
+}
+
+/// The fixed text as one line, without the punctuation at its ends.
+fn words(parts: &[&str]) -> String {
+    tidy(&parts.join(" "))
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_owned()
+}
+
+/// The name in a title such as «На мікрофон: {сума} з {ціль} грн»: the text before the first
+/// template, when after it come only short words such as «з» or «грн». Otherwise the whole text.
+fn name_alone(parts: &[&str]) -> String {
+    let only_short = |part: &&str| {
+        part.split(|c: char| !c.is_alphanumeric())
+            .all(|word| word.chars().count() <= LONGEST_LINK_WORD)
+    };
+    match parts {
+        [name, rest @ ..] if rest.iter().all(only_short) && !words(&[name]).is_empty() => {
+            words(&[name])
+        }
+        _ => words(parts),
+    }
+}
+
+/// In lower case, with single spaces.
+fn tidy(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The text around the templates in braces: one part when there are none. A brace without a pair is
+/// ordinary text.
+fn fixed_parts(name: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = name;
+    while let Some((before, after)) = rest.split_once('{') {
+        let Some((_, after)) = after.split_once('}') else {
+            break;
+        };
+        parts.push(before);
+        rest = after;
+    }
+    parts.push(rest);
+    parts
+}
+
+/// Whether `shown` is the title whose fixed text is `parts`, with something in place of each template.
+fn fits(shown: &str, parts: &[&str]) -> bool {
+    let [first, middle @ .., last] = parts else {
+        return false;
+    };
+    let Some(mut rest) = shown.strip_prefix(first) else {
+        return false;
+    };
+    for part in middle {
+        let Some((_, after)) = rest.split_once(part) else {
+            return false;
+        };
+        rest = after;
+    }
+    rest.ends_with(last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +296,53 @@ mod tests {
         assert!(tied.takes_donatello_goal(" На  мікрофон"));
         assert!(!tied.takes_donatello_goal(""));
         assert!(!tied.takes_donatello_goal("На дрон"));
+    }
+
+    #[test]
+    fn a_collection_with_templates_in_its_title_is_still_the_same_collection() {
+        let takes = |typed: &str, given: &str| {
+            FundGoal::start("", 100, 0)
+                .unwrap()
+                .for_donatello_goal(typed)
+                .takes_donatello_goal(given)
+        };
+        let title = "На мікрофон: {collected} з {goal} ₴";
+        for typed in [
+            title,
+            "на мікрофон: {collected}  з {goal} ₴",
+            "На мікрофон: 150 з 1000 ₴",
+            "На мікрофон: 1 500 з 10 000 ₴",
+        ] {
+            assert!(takes(typed, title), "{typed}");
+            assert!(takes(title, typed), "{typed}");
+        }
+        // Typed without the part that changes.
+        assert!(takes("На мікрофон", title));
+        assert!(takes(
+            "На мікрофон",
+            "На мікрофон ({collected} із {goal} грн)"
+        ));
+        assert!(takes("На мікрофон", "На мікрофон {collected}"));
+        assert!(takes("На мікрофон", "{percent} На мікрофон ({collected})"));
+        assert!(takes("Новий мікрофон", "Новий {percent} мікрофон"));
+        for (typed, given) in [
+            ("На дрон", title),
+            ("На мікрофон", "На мікрофон другий {collected}"),
+            ("На мікрофон другий", "На мікрофон {collected} перший"),
+            ("На мікрофон", "На мікрофон {collected} перший"),
+            ("На дрон {collected} перший", "На дрон {collected} другий"),
+            ("На мікрофон", ""),
+            ("На мікрофон", "{collected}"),
+            ("{collected}", "На мікрофон"),
+            ("{collected}", "{goal}"),
+            ("На {мікрофон", "На дрон"),
+            ("На мікрофон", "На мікрофон 2"),
+        ] {
+            assert!(!takes(typed, given), "{typed} — {given}");
+        }
+        assert!(takes("Збір {", "збір {"));
+        let long = format!("Збір {}", "на мікрофон ".repeat(12));
+        assert!(takes(&long, &long));
     }
 
     #[test]
