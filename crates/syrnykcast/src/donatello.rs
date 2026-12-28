@@ -132,6 +132,8 @@ struct Snapshot {
     page: String,
     total_amount: i64,
     total_count: i64,
+    /// The most generous donors with their totals. Donatello gives only ten of them, so this is
+    /// never everybody who gave.
     top: Vec<(String, i64)>,
     recent: Vec<Supporter>,
     updated_at: i64,
@@ -149,7 +151,8 @@ pub struct Board {
     pub total: String,
     /// Number of donations.
     pub count: i64,
-    /// The most generous donors.
+    /// The most generous donors: ten at most, and fewer when the streamer hid some of them, because
+    /// Donatello names no one after the tenth.
     pub top: Vec<Supporter>,
     /// The latest public donations.
     pub recent: Vec<Supporter>,
@@ -211,6 +214,7 @@ struct Totals {
     total_count: Value,
 }
 
+/// Donatello's list of donors: only the ten who gave most, whatever the page asked for.
 #[derive(Deserialize)]
 struct ClientList {
     #[serde(default)]
@@ -715,9 +719,9 @@ pub async fn show_board(app: &App, shown: bool) -> Result<(), AppError> {
     app.save_setting(BOARD_KEY, &shown).await
 }
 
-/// Every donor Donatello listed, with totals, for the panel where the streamer hides people.
+/// The ten donors Donatello listed, with totals, for the panel where the streamer hides people.
 #[must_use]
-pub fn all_donors(app: &App) -> Vec<Supporter> {
+pub fn top_donors(app: &App) -> Vec<Supporter> {
     app.donatello
         .snapshot
         .lock()
@@ -734,6 +738,36 @@ pub fn all_donors(app: &App) -> Vec<Supporter> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Names from the latest public donations that are not among [`top_donors`]: the board shows these
+/// people too, so the streamer has to be able to hide them.
+#[must_use]
+pub fn other_donors(app: &App) -> Vec<String> {
+    app.donatello
+        .snapshot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(others)
+        .unwrap_or_default()
+}
+
+fn others(snapshot: &Snapshot) -> Vec<String> {
+    let mut known: Vec<String> = snapshot
+        .top
+        .iter()
+        .map(|(name, _)| name_key(name))
+        .collect();
+    let mut names = Vec::new();
+    for supporter in &snapshot.recent {
+        let key = name_key(&supporter.name);
+        if !known.contains(&key) {
+            known.push(key);
+            names.push(supporter.name.clone());
+        }
+    }
+    names
 }
 
 /// The name of the streamer's page. Donatello gives either the name alone or the whole address of the
@@ -1020,6 +1054,26 @@ mod tests {
     fn names_lose_control_characters_and_extra_length() {
         assert_eq!(shorten("  Оля\u{202e}\n ", 40), "Оля");
         assert_eq!(shorten(&"я".repeat(60), MAX_NAME_CHARS).chars().count(), 40);
+    }
+
+    #[test]
+    fn donors_beyond_the_ten_are_named_from_the_latest_donations() {
+        let recent = |name: &str| Supporter {
+            name: name.into(),
+            amount: "50\u{a0}₴".into(),
+        };
+        let snapshot = Snapshot {
+            top: vec![("Оля".into(), 1_500), ("Тарас".into(), 100)],
+            recent: vec![
+                recent("Марко"),
+                recent("оля"),
+                recent("Ірина"),
+                recent("МАРКО"),
+            ],
+            ..Snapshot::default()
+        };
+        assert_eq!(others(&snapshot), ["Марко", "Ірина"]);
+        assert!(others(&Snapshot::default()).is_empty());
     }
 
     #[test]

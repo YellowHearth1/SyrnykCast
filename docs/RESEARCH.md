@@ -87,6 +87,9 @@ panel.
 - Real-time notifications: polling `https://donatello.to/widget/{widget_id}/token/{token}/info`.
 - Donation fields: `clientName`, `message`, `amount`, `currency`, `source`, `image`, `sound`, `video`, `interactionMedia`,
   `interactionMediaStartTime`, `goalWidgetName`, `manuallyApproved`, `ban`, `isPublished`.
+- In real answers (December 2026): `page` in `/me` is either the page's name or its whole address; `pubId` may be empty;
+  a fundraiser's name comes with its templates in braces; `message` may be longer than 300 characters; `/clients` names
+  only the ten who gave most.
 
 ## Donations and fundraisers (checked 5 December 2026)
 

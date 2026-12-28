@@ -2357,6 +2357,9 @@ async fn donatello_donations_become_support_notices_once() {
     let settings = owner.get("/api/v1/admin/donatello/board").await.1;
     assert_eq!(settings["shown"], false);
     assert_eq!(settings["donors"][0]["name"], "Колишній");
+    // Donatello lists only the most generous, so the rest are named from the latest donations.
+    assert_eq!(settings["donors"].as_array().unwrap().len(), 3);
+    assert!(!settings.to_string().contains("Справжнє"), "{settings}");
     let turn_on = json!({"shown": true, "hidden": ["  КОЛИШНІЙ "]});
     assert_eq!(
         stranger
