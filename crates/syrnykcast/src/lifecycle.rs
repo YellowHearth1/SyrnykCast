@@ -47,6 +47,14 @@ impl BroadcastState {
             .is_some_and(|at| at.elapsed() < STOP_REACHES)
     }
 
+    /// The same without taking the note away: for readers, not for [`follow`].
+    fn stopped_lately(&self) -> bool {
+        self.stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() < STOP_REACHES)
+    }
+
     fn now(&self) -> Option<(i64, bool)> {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -85,6 +93,17 @@ pub struct PublicStatus {
     pub proxy: Option<&'static str>,
 }
 
+/// Whether a broadcast the relay no longer carries waits for OBS. The relay notices a broken
+/// connection a moment before [`run`] notes it, longer on a busy computer: until then the broadcast
+/// still counts as waiting if it is going to wait, so nobody hears in between that it is over.
+const fn waits_for_obs(now: Option<(i64, bool)>, stopped: bool, wait: Duration) -> bool {
+    match now {
+        Some((_, true)) => true,
+        Some((_, false)) => !stopped && !wait.is_zero(),
+        None => false,
+    }
+}
+
 /// Builds the public status from settings and the relay.
 #[must_use]
 pub fn public_status(app: &App) -> PublicStatus {
@@ -95,7 +114,8 @@ pub fn public_status(app: &App) -> PublicStatus {
     let started = now.and_then(|(started, _)| u64::try_from(started).ok());
     PublicStatus {
         live: relay.live,
-        returning: !relay.live && now.is_some_and(|(_, waits)| waits),
+        returning: !relay.live
+            && waits_for_obs(now, app.broadcast.stopped_lately(), reconnect_wait(app)),
         title: site.stream_title.clone(),
         game: site.game_title.clone(),
         game_url: site.game_url.clone(),
@@ -348,5 +368,22 @@ pub async fn run(app: Arc<App>) {
         if relay_stopped {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_connection_is_never_taken_for_the_end() {
+        let wait = Duration::from_secs(120);
+        // The relay has lost OBS and the record does not know it yet.
+        assert!(waits_for_obs(Some((1, false)), false, wait));
+        assert!(waits_for_obs(Some((1, true)), false, wait));
+        // «Stop» in OBS, no wait chosen, and no broadcast at all: it is over.
+        assert!(!waits_for_obs(Some((1, false)), true, wait));
+        assert!(!waits_for_obs(Some((1, false)), false, Duration::ZERO));
+        assert!(!waits_for_obs(None, false, wait));
     }
 }

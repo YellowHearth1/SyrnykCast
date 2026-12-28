@@ -13528,6 +13528,26 @@ async fn donatello_callbacks_bring_donations_at_once_and_only_once() {
     let messages = owner.get("/api/v1/chat/history").await.1.to_string();
     assert_eq!(messages.matches("через перевірку").count(), 1, "{messages}");
 
+    // Nor when the chat has already dropped the line: it keeps a day by default, and Donatello may
+    // repeat a callback later than that.
+    let dropped = h
+        .app
+        .db
+        .run(|db| db.execute("DELETE FROM messages WHERE id = 'dn-CB1'", []))
+        .await
+        .unwrap();
+    assert_eq!(dropped, 1);
+    let late = donatello
+        .post(&callback)
+        .header("X-Key", &key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(late.status(), 200);
+    let messages = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert_eq!(messages.matches("Крутий стрім").count(), 0, "{messages}");
+
     // Turned off, the address answers as if it were not there.
     assert_eq!(
         owner
