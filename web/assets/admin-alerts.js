@@ -349,7 +349,7 @@ async function songEditor(sound, changed, volumeOf) {
 }
 
 /** A sound: built-in, from the library or own; with `same`, null keeps the kind's sound. */
-function soundChoice(obj, key, changed, same, volumeOf = () => 70) {
+export function soundChoice(obj, key, changed, same, volumeOf = () => 70) {
   const select = el('select', {}, ...soundOptions(same, soundValue(obj[key])));
   const listen = el('button', { type: 'button', text: 'Послухати', onclick: () => playSound(obj[key], volumeOf()) });
   const file = el('input', { type: 'file', accept: SOUND_TYPES });

@@ -643,14 +643,19 @@ async function addSupportBoard(target) {
   panels.prepend(card);
 }
 
-/** The streamer's monobank jar (В-629): how full it is and where to top it up. */
-function jarCard(jar) {
-  const sum = jar.goal ? t('jarProgress').replace('{raised}', jar.raised).replace('{goal}', jar.goal) : t('jarRaised').replace('{raised}', jar.raised);
+/** The streamer's monobank jar (В-629): how full it is and where to top it up. With `choice` the
+ * button opens the window where a viewer picks a GIF, a sound, a vote or a video (В-578); `jar` is
+ * null when the site does not know how full the jar is. */
+function jarCard(jar, choice) {
+  const sum = !jar ? null : jar.goal ? t('jarProgress').replace('{raised}', jar.raised).replace('{goal}', jar.goal) : t('jarRaised').replace('{raised}', jar.raised);
+  const button = choice
+    ? el('button', { type: 'button', class: 'primary support-button', text: t('jarButton'), onclick: () => import('./jar-dialog.js').then((module) => module.openJar(choice)).catch(() => {}) })
+    : jar.url ? el('a', { class: 'button primary support-button', href: jar.url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null;
   return el('article', { class: 'panel support-board jar-card' },
-    el('h3', { text: jar.title || t('jarTitle') }),
-    jar.goal ? el('progress', { class: 'goal-bar', max: String(jar.goal), value: String(Math.min(Math.max(jar.raised, 0), jar.goal)), 'aria-label': sum }) : null,
-    el('small', { class: 'goal-sum', text: sum }),
-    jar.url ? el('a', { class: 'button primary support-button', href: jar.url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null);
+    el('h3', { text: jar?.title || choice?.title || t('jarTitle') }),
+    jar?.goal ? el('progress', { class: 'goal-bar', max: String(jar.goal), value: String(Math.min(Math.max(jar.raised, 0), jar.goal)), 'aria-label': sum }) : null,
+    sum ? el('small', { class: 'goal-sum', text: sum }) : null,
+    button);
 }
 
 /** The streamer's ПриватБанк envelope (В-628): its link, a QR code for a phone and the sums they enter by hand. */
@@ -707,7 +712,7 @@ async function addFundGoal(target) {
       : null;
     const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency), give) : null;
     place('.fund-goal-card', card);
-    place('.jar-card', answer?.jar ? jarCard(answer.jar) : null);
+    place('.jar-card', answer?.jar || answer?.jar_choice ? jarCard(answer.jar, answer.jar_choice) : null);
     place('.envelope-card', answer?.envelope ? await envelopeCard(answer.envelope) : null);
     place('.goal-archive-card', answer?.archive?.length ? archiveCard(answer.archive, answer.currency) : null);
   };

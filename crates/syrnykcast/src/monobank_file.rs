@@ -547,12 +547,16 @@ async fn take(app: &App, counted: &mut Counted, mut rows: Vec<Row>) -> Result<()
         counted.ids.insert(row.id.clone(), row.at);
         unsaved += 1;
         let fresh = now_ms() - row.at * 1000 <= crate::monobank::FRESH_MS;
+        let comment = crate::donation_codes::read(app, &row.text).await?;
         if fresh || unsaved >= SAVE_EVERY {
             save(app, counted).await?;
             unsaved = 0;
         }
+        let choice =
+            crate::monobank::start_choice(app, &row.id, row.at, Some(row.sum), fresh, &comment)
+                .await;
         if fresh {
-            crate::monobank::announce(app, &row.id, row.sum, HRYVNIA, row.text).await?;
+            crate::monobank::announce(app, &row.id, row.sum, HRYVNIA, comment.text, choice).await?;
         }
     }
     if unsaved > 0 {

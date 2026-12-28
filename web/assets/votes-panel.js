@@ -2,7 +2,7 @@
 // shows the question, the answers with their share, the time left, and lets a signed-in viewer vote
 // or bet channel points with one press. Loaded only while a poll or a prediction is on.
 import { api, el, icon } from './common.js';
-import { t, count } from './i18n.js';
+import { t, count, fill } from './i18n.js';
 
 /** Seconds left as «1:05» or «0:09». */
 const clockLeft = (endsAt) => {
@@ -39,7 +39,7 @@ function pollCard(chat, poll, reload) {
     const mine = poll.my_vote === index;
     const leading = !open && answer.votes > 0 && answer.votes === best;
     const label = el('span', { class: 'votes-answer-text' }, mine ? icon('check') : null, el('span', { text: answer.text }));
-    const numbers = el('span', { class: 'votes-numbers', text: `${answer.percent} % · ${count(answer.votes, 'votes')}` });
+    const numbers = el('span', { class: 'votes-numbers', text: `${answer.percent} % · ${count(answer.votes, 'votes')}${answer.donated ? ` · ${fill('votesDonated', { n: answer.donated })}` : ''}` });
     const content = [el('span', { class: 'votes-answer-line' }, label, numbers), bar(answer.percent)];
     const clickable = open && signedIn && (!voted || canBuy);
     if (!clickable) return el('li', { class: `votes-answer${mine ? ' is-mine' : ''}${leading ? ' is-leading' : ''}` }, ...content);

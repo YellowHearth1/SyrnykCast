@@ -34,6 +34,7 @@ pub mod disk;
 pub mod donatello;
 pub mod donatello_media;
 pub mod donatello_subscribers;
+pub mod donation_codes;
 pub mod door;
 pub mod dyndns;
 pub mod emoji_favourites;

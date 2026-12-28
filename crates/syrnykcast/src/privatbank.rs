@@ -439,6 +439,7 @@ async fn take(
             amount: amount_text(amount),
             message,
             source: "ПриватБанк",
+            choice: None,
         },
     )
     .await

@@ -1,5 +1,6 @@
 //! Unified chat types: one message shape for every platform.
 
+use crate::alerts::Sound;
 use serde::{Deserialize, Serialize};
 
 /// A chat platform the bridge can talk to.
@@ -184,6 +185,21 @@ pub struct ChatNotice {
     /// Who received a gift subscription, when it is known.
     #[serde(default)]
     pub recipient: String,
+    /// What the donor chose for the alert with a code in the comment of a jar top-up; the pages
+    /// for OBS show it, the chat does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<Box<NoticeChoice>>,
+}
+
+/// A picture and a sound from the streamer's own library for one alert.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeChoice {
+    /// Stored hash of the picture shown in place of the alert's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// The sound played in place of the alert's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Sound>,
 }
 
 impl ChatNotice {

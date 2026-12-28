@@ -93,6 +93,13 @@ export function resolveStyle(settings, kind, variant) {
   return style;
 }
 
+/** The style with the picture and the sound a donor chose by a code in the jar's comment (В-578);
+ * how large and how loud they are stays the streamer's choice. */
+export function withChoice(style, choice) {
+  if (!choice) return style;
+  return { ...style, image: /^[0-9a-f]{64}$/.test(choice.picture || '') ? choice.picture : style.image, sound: choice.sound || style.sound };
+}
+
 /** Whether an event of this platform and number shows an alert at all. */
 export function shows(style, platform, count) {
   if (!style?.enabled) return false;

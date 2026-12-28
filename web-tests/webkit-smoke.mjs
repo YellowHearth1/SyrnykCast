@@ -735,6 +735,11 @@ async function monobankFile(session) {
     errors.push(...await visit(session, `${site}/admin#monobank`, '.monobank-file', 'admin-monobank-file'));
     const panel = await js('return { pill: document.querySelector(".monobank-file .pill")?.textContent, text: document.querySelector("#panel, main")?.textContent || "", token: !!document.querySelector("#panel input[type=password], main input[type=password]") };');
     check(panel.pill === 'працює' && panel.text.includes('donations.json') && /пропущено через помилки: 1/.test(panel.text) && !panel.token && !panel.text.includes(folder), `the panel with a file: ${JSON.stringify(panel)}`);
+    rows.pop();
+    errors.push(...await jarChoice(session, site, (sum, text) => {
+      rows.push({ id: `0000000000b${rows.length}`, at: Math.floor(Date.now() / 1000), sum: sum * 100, text });
+      write();
+    }));
     if (errors.length) throw new Error(`monobank file: ${errors.join('; ')}`);
     // The checks after this one ask the page they find open for the main site.
     await visit(session, '/', 'main', 'after-monobank-file');
@@ -742,6 +747,99 @@ async function monobankFile(session) {
     server.kill('SIGKILL');
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+/**
+ * What a viewer chooses with a code in the jar's comment (В-578, В-629): the owner turns it on and
+ * adds a sound in the panel, a viewer picks a GIF, a sound and an answer in the window and copies
+ * the comment, and a donation with it shows that GIF in the alert, votes, and hides the codes.
+ */
+async function jarChoice(session, site, donate) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const shoot = async (name) => writeFileSync(join(results, `webkit-${name}.png`), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  const card = 'const card = [...document.querySelectorAll(".card")].find((node) => node.querySelector("h2")?.textContent === arguments[0]);';
+  const press = (title, text) => js(`${card} const button = [...(card || document).querySelectorAll("button")].find((node) => node.textContent.trim() === arguments[1]); if (!button) return false; button.click(); return true;`, title, text);
+  const text = (title) => js(`${card} return card?.textContent || "";`, title);
+
+  // Off on a new site: the page has no button, and only the first card shows in the panel.
+  check((await text('Вибір глядача за кодом')).includes('zmgwkwyq') && !(await text('Звуки для вибору')), 'the choice in the panel before it is turned on');
+  const made = await inPage(session, `const done = arguments[arguments.length - 1];
+    const canvas = document.createElement("canvas"); canvas.width = 120; canvas.height = 120;
+    const pen = canvas.getContext("2d"); pen.fillStyle = "#f5b942"; pen.beginPath(); pen.arc(60, 60, 50, 0, 7); pen.fill();
+    canvas.toBlob((blob) => fetch("/api/v1/admin/stickers/kotyk?mode=manual", { method: "POST", body: blob })
+      .then((one) => fetch("/api/v1/votes/poll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: "Куди далі?", options: ["Ліс", "Море"], duration_seconds: 600 }) }).then((two) => done([one.status, two.status]))), "image/png");`);
+  check(String(made) === '200,200', `a sticker and a poll: ${made}`);
+  await js(`${card} card.querySelector("input[type=checkbox]").click(); card.querySelector("input[type=url]").value = "https://example.com/jar/abc";`, 'Вибір глядача за кодом');
+  await press('Вибір глядача за кодом', 'Зберегти');
+  await until('the refusal of a strange address', async () => js('return /адресою вашої банки/.test(document.getElementById("failed").textContent);'));
+  await js(`${card} card.querySelector("input[type=url]").value = "https://send.monobank.ua/jar/abc";`, 'Вибір глядача за кодом');
+  await press('Вибір глядача за кодом', 'Зберегти');
+  await until('the list of sounds', async () => (await text('Звуки для вибору')).includes('Поки порожньо'));
+  check((await text('Вибір глядача за кодом')).includes('Список звуків порожній'), 'the panel does not say that there are no sounds');
+  await press('Звуки для вибору', 'Додати звук');
+  await until('the form of a sound', async () => js(`${card} return Boolean(card.querySelector("select"));`, 'Звуки для вибору'));
+  await js(`${card} card.querySelector("input:not([type=file])").value = "Оплески <b>залу</b>";`, 'Звуки для вибору');
+  await press('Звуки для вибору', 'Додати до списку');
+  await until('the sound on the list', async () => (await text('Звуки для вибору')).includes('Оплески <b>залу</b>'));
+  const codes = await js(`${card} return card.querySelector("textarea").value;`, 'Список кодів');
+  check(/^zm[2-9a-hjkmnp-z]{6} GIF «kotyk», від 20 грн\nzm[2-9a-hjkmnp-z]{6} звук «Оплески <b>залу<\/b>», від 20 грн$/.test(codes), `the list of codes: ${codes}`);
+  await js(`${card} card.querySelector("input").value = arguments[1]; card.querySelector("input[type=number]").value = "19";`, 'Перевірити коментар', `${codes.slice(0, 8)} привіт`);
+  await press('Перевірити коментар', 'Перевірити коментар');
+  await until('the answer about a comment', async () => /сума менша за 20 ₴.*Текст сповіщення: привіт/s.test(await text('Перевірити коментар')));
+  await js(`${card} card.scrollIntoView();`, 'Вибір глядача за кодом');
+  await shoot('admin-jar-choice');
+
+  // The window of a viewer: the comment is ready to copy and fits the bank's 160 characters.
+  const errors = await visit(session, `${site}/`, '.jar-card button', 'viewer-jar');
+  const loaded = 'return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith("/assets/jar-dialog.js"));';
+  check(!(await js(loaded)), 'the window of choices loads before it is opened');
+  await js('document.querySelector(".jar-card button").click();');
+  await until('the window of choices', async () => js('return document.getElementById("jar-dialog")?.open === true;'));
+  const state = () => js(`const dialog = document.getElementById("jar-dialog");
+    return { comment: dialog.querySelector("output").textContent, copy: !dialog.querySelector("button.primary").disabled,
+      text: dialog.textContent, link: dialog.querySelector("a.support-button").href, bold: Boolean(dialog.querySelector("b")),
+      wide: dialog.scrollWidth > dialog.clientWidth + 1 };`);
+  const empty = await state();
+  check(!empty.copy && !empty.comment && /160/.test(empty.text) && empty.link === 'https://send.monobank.ua/jar/abc', `the window at first: ${JSON.stringify(empty)}`);
+  await js(`const dialog = document.getElementById("jar-dialog");
+    dialog.querySelector(".jar-gif").click(); dialog.querySelectorAll(".jar-choice")[0].click(); dialog.querySelectorAll(".jar-choice")[2].click();
+    const words = [...dialog.querySelectorAll("input")].at(-1); words.value = "гарного етеру"; words.dispatchEvent(new Event("input", { bubbles: true }));`);
+  const chosen = await state();
+  check(/^(zm[2-9a-hjkmnp-z]{6} ){3}гарного етеру$/.test(chosen.comment) && chosen.copy && /120/.test(chosen.text) && !chosen.bold, `the comment: ${JSON.stringify(chosen)}`);
+  await shoot('viewer-jar');
+  await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    check(!(await state()).wide, 'the window of choices is wider than a phone');
+    await shoot('phone-jar');
+  } finally {
+    await wd('POST', `/session/${session}/window/rect`, { width: 1280, height: 900 });
+  }
+
+  errors.push(...await visit(session, `${site}/alerts?duration=3`, '#alerts', 'alerts-jar-choice'));
+  await js(`window.__cards = [];
+    new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => window.__cards.push({ text: node.textContent, picture: node.querySelector("img")?.getAttribute("src") || "" })))).observe(document.getElementById("alerts"), { childList: true });`);
+  donate(20, chosen.comment);
+  await until('the alert with the chosen GIF', async () => (await js('return window.__cards.length;')) === 1);
+  await shoot('alerts-jar-choice');
+  const [alert] = await js('return window.__cards;');
+  check(/^\/avatars\/[0-9a-f]{64}$/.test(alert.picture) && alert.text.includes('гарного етеру') && !/zm[2-9a-z]{6}/.test(alert.text), `the alert with a choice: ${JSON.stringify(alert)}`);
+  const votes = await inPage(session, 'fetch("/api/v1/votes").then((r) => r.json()).then(({ poll }) => arguments[0](poll.answers.map((answer) => [answer.votes, answer.donated])));');
+  check(JSON.stringify(votes) === '[[0,0],[1,1]]', `the vote by a donation: ${JSON.stringify(votes)}`);
+  errors.push(...await visit(session, `${site}/admin#monobank`, '.monobank-file', 'admin-jar-last'));
+  await until('the last codes in the panel', async () => (await text('Останні коди з донатів')).split('спрацював').length === 4);
+  await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const wide = await js(`${card} card.scrollIntoView(); return { page: document.documentElement.scrollWidth - innerWidth, card: card.scrollWidth - card.clientWidth };`, 'Вибір глядача за кодом');
+    check(wide.page <= 1 && wide.card <= 1, `the panel's cards on a phone: ${JSON.stringify(wide)}`);
+    await shoot('phone-admin-jar-choice');
+    await js(`${card} card.scrollIntoView();`, 'Звуки для вибору');
+    await shoot('phone-admin-jar-sounds');
+  } finally {
+    await wd('POST', `/session/${session}/window/rect`, { width: 1280, height: 900 });
+  }
+  return errors;
 }
 
 async function tomatoes(session) {

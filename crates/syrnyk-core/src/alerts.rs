@@ -950,6 +950,15 @@ fn check_file(file: Option<&str>) -> Result<(), AlertError> {
     Ok(())
 }
 
+/// A sound that may be played: a known one, or a stored file with its piece within [`MAX_CLIP_MS`].
+///
+/// # Errors
+/// Refuses a file name that is not a stored hash and a jingle the library does not have.
+pub fn checked_sound(mut sound: Sound) -> Result<Sound, AlertError> {
+    normalize_sound(&mut sound)?;
+    Ok(sound)
+}
+
 /// Checks a sound and keeps the piece of a song within [`MAX_CLIP_MS`].
 fn normalize_sound(sound: &mut Sound) -> Result<(), AlertError> {
     match sound {

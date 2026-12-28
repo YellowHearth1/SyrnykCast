@@ -15,6 +15,7 @@ pub mod chat_guard;
 pub mod chat_overlay;
 pub mod chat_shield;
 pub mod commands;
+pub mod donation_codes;
 pub mod filter;
 pub mod follow_thanks;
 pub mod font_check;

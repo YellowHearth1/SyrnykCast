@@ -458,6 +458,50 @@ pub struct FromDonation {
     pub seconds: i64,
 }
 
+/// The settings when requests are open to this person now.
+///
+/// # Errors
+/// Fails when requests are off or only for a live stream, or the person is blocked.
+pub(crate) async fn open_for(
+    app: &App,
+    person_id: Option<&str>,
+) -> Result<RequestSettings, Refusal> {
+    let settings = settings(app).await?;
+    if !settings.enabled {
+        return Err(Refusal::Closed);
+    }
+    if settings.only_live && !crate::lifecycle::public_status(app).live {
+        return Err(Refusal::NotLive);
+    }
+    if let Some(person) = person_id
+        && let Some(reason) = crate::moderation::block_reason(app, person).await?
+    {
+        return Err(Refusal::Blocked(reason));
+    }
+    Ok(settings)
+}
+
+/// Whether the queue has room for one more request of this person.
+pub(crate) fn room(
+    db: &rusqlite::Connection,
+    settings: &RequestSettings,
+    person_id: Option<&str>,
+) -> rusqlite::Result<Result<(), Refusal>> {
+    let (waiting, theirs): (i64, i64) = db.query_row(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE person_id = ?1) FROM media_requests \
+         WHERE state IN ('queued', 'playing')",
+        [person_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(if waiting >= i64::from(settings.max_queue) {
+        Err(Refusal::QueueFull)
+    } else if theirs >= i64::from(settings.max_per_person) {
+        Err(Refusal::TooMany(settings.max_per_person))
+    } else {
+        Ok(())
+    })
+}
+
 /// Puts the video of a donation in the queue, with the checks of [`order`] but without minutes:
 /// the donor has paid already. `None` when this donation ordered its video before.
 ///
@@ -483,18 +527,7 @@ pub async fn order_from_donation(
     if ordered {
         return Ok(None);
     }
-    let settings = settings(app).await?;
-    if !settings.enabled {
-        return Err(Refusal::Closed);
-    }
-    if settings.only_live && !crate::lifecycle::public_status(app).live {
-        return Err(Refusal::NotLive);
-    }
-    if let Some(person) = &donation.person_id
-        && let Some(reason) = crate::moderation::block_reason(app, person).await?
-    {
-        return Err(Refusal::Blocked(reason));
-    }
+    let settings = open_for(app, donation.person_id.as_deref()).await?;
     let fragment = rules::fragment(donation.start_s, donation.start_s + donation.seconds)?;
     let found = preview(app, link).await?;
     let item = Item {
@@ -516,17 +549,8 @@ pub async fn order_from_donation(
         .db
         .run(move |db| {
             let transaction = db.transaction()?;
-            let (waiting, theirs): (i64, i64) = transaction.query_row(
-                "SELECT COUNT(*), COUNT(*) FILTER (WHERE person_id = ?1) FROM media_requests \
-                 WHERE state IN ('queued', 'playing')",
-                [&person_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            if waiting >= i64::from(settings.max_queue) {
-                return Ok(Err(Refusal::QueueFull));
-            }
-            if theirs >= i64::from(settings.max_per_person) {
-                return Ok(Err(Refusal::TooMany(settings.max_per_person)));
+            if let Err(refusal) = room(&transaction, &settings, person_id.as_deref())? {
+                return Ok(Err(refusal));
             }
             let added = transaction.execute(
                 "INSERT OR IGNORE INTO media_requests (id, person_id, person_name, video_id, title, author, \

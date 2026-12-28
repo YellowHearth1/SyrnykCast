@@ -658,6 +658,7 @@ async fn announce(app: &App, donation: Donation) -> Result<(), AppError> {
         amount: amount_text(&donation.amount, &donation.currency),
         message: words,
         source: "Donatello",
+        choice: None,
     };
     if marked(&donation.is_subscription) {
         crate::chat::announce_monthly_donation(app, line).await

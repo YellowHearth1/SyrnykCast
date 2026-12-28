@@ -28,8 +28,11 @@ function fileSteps() {
   ];
 }
 
+/** What viewers choose with a code in the comment (В-578); its code loads with the section. */
+const choiceCards = (reload) => import('./admin-jar-choice.js').then((module) => module.jarChoiceCards(reload));
+
 /** The section while the donations come from a file. */
-function filePanel(status, reload) {
+async function filePanel(status, reload) {
   const { file } = status;
   const times = [
     ['Остання вдала перевірка файлу', status.checked_at ? formatTime(status.checked_at) : null],
@@ -64,6 +67,7 @@ function filePanel(status, reload) {
         checks: [status.connected ? { level: 'ok', title: 'Файл читається.', detail: '' } : { level: status.error ? 'error' : 'info', title: status.error || 'Перша перевірка ще не закінчилася.', detail: '' }],
         change: [...fileSteps(), 'Щоб перейти на токен, приберіть цей рядок і перезапустіть сервер.'],
       })),
+    ...await choiceCards(reload),
   ];
 }
 
@@ -112,6 +116,7 @@ export async function monobankPanel(reload) {
       status?.checked_at ? el('p', { class: 'note', text: `Остання вдала перевірка: ${formatTime(status.checked_at)}.` }) : null,
       status ? el('div', { class: 'row' }, testAlert()) : null,
       status ? jarShownChoice(status.jar_shown) : null),
+    ...(status ? await choiceCards(reload) : []),
     card('Токен і банка',
       el('ol', {},
         li('Відкрийте ', outsideLink('https://api.monobank.ua/', 'api.monobank.ua'), ' і увійдіть через застосунок monobank.'),
