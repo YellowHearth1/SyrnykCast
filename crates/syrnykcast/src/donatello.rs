@@ -12,8 +12,9 @@
 //! a change in their fields shows up as a clear error right away instead of silent missing alerts.
 
 use crate::app::{App, AppError};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -62,6 +63,8 @@ const CALLBACK_AT_KEY: &str = "donatello_callback_at";
 const PAGES: &str = "https://donatello.to/";
 /// Longest donation id accepted from a callback; Donatello's look like `D41-123123`.
 const MAX_PUB_ID_CHARS: usize = 64;
+/// Starts the id this server gives a donation that came from Donatello without one.
+const OWN_ID: &str = "own-";
 
 /// Saving or using the key failed.
 #[derive(Debug, Error)]
@@ -255,18 +258,28 @@ struct DonationPage {
     content: Vec<Donation>,
 }
 
+/// Text that Donatello may also leave out or send as `null`.
+fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Donation {
+    /// Donatello's number of the donation; some come without one, see [`Donation::numbered`].
+    #[serde(default, deserialize_with = "text")]
     pub_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     client_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     message: String,
     #[serde(default)]
     amount: Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     currency: String,
+    /// When it was made; only tells donations without a number apart.
+    #[serde(default)]
+    created_at: Value,
     /// Read as the donor's or streamer's choice to show the donation publicly; when it is false
     /// the name and words stay hidden and only the amount is shown.
     #[serde(default = "shown")]
@@ -280,6 +293,25 @@ struct Donation {
 }
 
 impl Donation {
+    /// Gives a donation without a number one of its own, made of what never changes in it: the time,
+    /// the donor, the words and the sum. Otherwise all of them would share the empty number, and
+    /// every one after the first would pass for seen.
+    fn numbered(mut self) -> Self {
+        self.pub_id = self.pub_id.trim().to_owned();
+        if self.pub_id.is_empty() {
+            let parts = json!([
+                self.created_at,
+                self.client_name,
+                self.message,
+                self.amount,
+                self.currency
+            ]);
+            let digest = Sha256::digest(parts.to_string().as_bytes());
+            self.pub_id = format!("{OWN_ID}{}", hex::encode(&digest[..12]));
+        }
+        self
+    }
+
     /// The name of the Donatello collection the donation was made to; empty for none.
     fn collection(&self) -> &str {
         [&self.goal, &self.goal_widget_name]
@@ -326,6 +358,7 @@ pub async fn connect(
     // A new key for a page watched before: what came since the last check still tops wallets up.
     let known: Vec<String> = app.load_setting(SEEN_KEY).await?.unwrap_or_default();
     let mut seen: VecDeque<String> = known.into();
+    adopt_unnumbered(&page, &mut seen);
     if !seen.is_empty() {
         for donation in page.iter().filter(|one| !seen.contains(&one.pub_id)) {
             credit(app, donation).await?;
@@ -440,10 +473,30 @@ async fn watch(app: Arc<App>, token: String, mut seen: VecDeque<String>) {
     }
 }
 
+/// Versions before the ids of [`Donation::numbered`] noted all donations without a number as one empty
+/// id. Those on the first page now were seen or missed long ago: they are noted under their own
+/// ids, so none of them shows as new. Returns whether there was such a note.
+fn adopt_unnumbered(page: &[Donation], seen: &mut VecDeque<String>) -> bool {
+    let before = seen.len();
+    seen.retain(|id| !id.is_empty());
+    if seen.len() == before {
+        return false;
+    }
+    for donation in page.iter().rev() {
+        if donation.pub_id.starts_with(OWN_ID) && !seen.contains(&donation.pub_id) {
+            seen.push_back(donation.pub_id.clone());
+        }
+    }
+    true
+}
+
 /// Announces the donations not seen before, oldest first.
 async fn check(app: &App, token: &str, seen: &mut VecDeque<String>) -> Result<(), DonatelloError> {
-    let mut fresh: Vec<Donation> = latest(app, token, 0)
-        .await?
+    let page = latest(app, token, 0).await?;
+    if adopt_unnumbered(&page, seen) {
+        app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
+    }
+    let mut fresh: Vec<Donation> = page
         .into_iter()
         .filter(|donation| !seen.contains(&donation.pub_id))
         .collect();
@@ -784,7 +837,7 @@ async fn latest(app: &App, token: &str, page: u32) -> Result<Vec<Donation>, Dona
     .await?;
     let page: DonationPage = serde_json::from_value(answer)
         .map_err(|error| DonatelloError::Unexpected(format!("donates: {error}")))?;
-    Ok(page.content)
+    Ok(page.content.into_iter().map(Donation::numbered).collect())
 }
 
 async fn get(
@@ -860,7 +913,6 @@ fn hidden_character(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn amounts_read_as_people_write_them() {
@@ -903,6 +955,47 @@ mod tests {
             page_address(&page_name("моя сторінка")),
             "https://donatello.to/%D0%BC%D0%BE%D1%8F%20%D1%81%D1%82%D0%BE%D1%80%D1%96%D0%BD%D0%BA%D0%B0"
         );
+    }
+
+    #[test]
+    fn donations_without_a_number_are_told_apart() {
+        let read = |donations: Value| -> Vec<Donation> {
+            serde_json::from_value::<DonationPage>(json!({ "content": donations }))
+                .unwrap()
+                .content
+                .into_iter()
+                .map(Donation::numbered)
+                .collect()
+        };
+        let donation = |id: Value, name: Value, at: &str| json!({"pubId": id, "clientName": name, "message": null, "amount": 50, "currency": "UAH", "createdAt": at});
+        let list = json!([
+            donation(json!("D1-1"), json!("Оля"), "2026-12-01 10:00:00"),
+            donation(json!(""), json!("Оля"), "2026-12-01 10:00:00"),
+            donation(json!("  "), json!("Оля"), "2026-12-01 10:05:00"),
+            donation(Value::Null, json!("Тарас"), "2026-12-01 10:05:00"),
+            {"amount": 50, "createdAt": "2026-12-01 10:06:00"},
+        ]);
+        let page = read(list.clone());
+        assert_eq!(page[0].pub_id, "D1-1");
+        let mut ids: Vec<&str> = page.iter().map(|one| one.pub_id.as_str()).collect();
+        assert!(ids[1..].iter().all(|id| id.starts_with(OWN_ID)), "{ids:?}");
+        // The same list read again gives the same ids.
+        assert!(
+            read(list)
+                .iter()
+                .map(|one| one.pub_id.as_str())
+                .eq(ids.iter().copied())
+        );
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 5);
+
+        // A site updated from an older version has noted them all as one empty number.
+        let mut seen = VecDeque::from(["D0-1".to_owned(), String::new()]);
+        assert!(adopt_unnumbered(&page, &mut seen));
+        assert_eq!(seen.len(), 5);
+        assert!(!seen.contains(&"D1-1".to_owned()), "a numbered one is new");
+        assert!(!adopt_unnumbered(&page, &mut seen));
     }
 
     #[test]
@@ -1012,15 +1105,18 @@ pub enum CallbackError {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CallbackBody {
+    #[serde(default, deserialize_with = "text")]
     pub_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     client_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     message: String,
     #[serde(default)]
     amount: Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     currency: String,
+    #[serde(default)]
+    created_at: Value,
     /// The donation may be shown with its name and words.
     #[serde(default = "shown")]
     show: bool,
@@ -1095,8 +1191,19 @@ pub async fn receive_callback(
     }
     let body: CallbackBody = serde_json::from_slice(body).map_err(|_| CallbackError::Malformed)?;
     let pub_id = body.pub_id.trim();
-    if pub_id.is_empty()
-        || pub_id.chars().count() > MAX_PUB_ID_CHARS
+    if pub_id.is_empty() {
+        // An empty object or another event is no donation, with a number or without.
+        if whole(&body.amount) <= 0 {
+            return Err(CallbackError::Malformed);
+        }
+        // Without a number the callback and the regular check could take one donation for two, so
+        // while the check works, it alone brings such a donation, a few seconds later.
+        if status(app).is_some() {
+            app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;
+            return Ok(());
+        }
+    }
+    if pub_id.chars().count() > MAX_PUB_ID_CHARS
         || !pub_id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -1109,10 +1216,12 @@ pub async fn receive_callback(
         message: body.message,
         amount: body.amount,
         currency: body.currency,
+        created_at: body.created_at,
         is_published: body.show,
         goal: body.goal,
         goal_widget_name: body.goal_widget_name,
-    };
+    }
+    .numbered();
     credit(app, &donation).await?;
     announce(app, donation).await?;
     app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;
