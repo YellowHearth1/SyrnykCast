@@ -11,7 +11,8 @@ use std::borrow::Cow;
 use std::sync::PoisonError;
 use syrnyk_bridge::{BridgeEvent, ModerationCommand, now_ms};
 use syrnyk_core::chat::{
-    AuthorBadge, ChatAuthor, ChatMessage, ChatNotice, ClipCard, NoticeKind, Platform, Sticker,
+    AuthorBadge, ChatAuthor, ChatMessage, ChatNotice, ClipCard, NoticeChoice, NoticeKind, Platform,
+    Sticker,
 };
 use syrnyk_core::chat_guard::tame;
 use syrnyk_core::chat_shield::{self, Post};
@@ -838,6 +839,7 @@ pub async fn publish_site_notice(
             level: String::new(),
             detail: String::new(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1061,6 +1063,7 @@ pub async fn announce_site_follow(app: &App, viewer: &Viewer) -> Result<(), AppE
             level: String::new(),
             detail: String::new(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1105,6 +1108,7 @@ pub async fn announce_rename(
             level: String::new(),
             detail: old.to_owned(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1125,6 +1129,8 @@ pub struct Donation {
     pub message: String,
     /// Name of the service.
     pub source: &'static str,
+    /// A picture and a sound the donor chose for the alert.
+    pub choice: Option<NoticeChoice>,
 }
 
 /// Shows a donation as a «Підтримка» notice in chat; the on-screen alerts show it like a Super
@@ -1188,6 +1194,7 @@ async fn announce_support(app: &App, donation: Donation, monthly: bool) -> Resul
             level: String::new(),
             detail: donation.source.to_owned(),
             recipient: String::new(),
+            choice: donation.choice.map(Box::new),
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1226,6 +1233,7 @@ pub async fn announce_gift(app: &App, gift: &crate::subscriptions::Gift) -> Resu
             level: gift.tier_name.clone(),
             detail: "SyrnykCast".into(),
             recipient: gift.recipient_name.clone(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1268,6 +1276,7 @@ pub async fn announce_subscription(
             level: granted.tier_name.clone(),
             detail: "SyrnykCast".into(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,

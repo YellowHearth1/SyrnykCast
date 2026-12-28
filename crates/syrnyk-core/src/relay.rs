@@ -758,6 +758,7 @@ mod tests {
             level: String::new(),
             detail: String::new(),
             recipient: String::new(),
+            choice: None,
         });
         let line = format_for(&event, Platform::Twitch, &rules(), ReplyContext::default()).unwrap();
         assert_eq!(line.text, "[YT] Підтримка: Тарас, 5,00 €: слава Україні");

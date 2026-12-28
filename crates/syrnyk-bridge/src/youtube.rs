@@ -107,6 +107,7 @@ fn notice(kind: NoticeKind) -> ChatNotice {
         level: String::new(),
         detail: String::new(),
         recipient: String::new(),
+        choice: None,
     }
 }
 

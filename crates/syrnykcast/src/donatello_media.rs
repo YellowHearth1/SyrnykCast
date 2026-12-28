@@ -200,7 +200,7 @@ async fn person_by_code(app: &App, message: &str) -> Result<Option<String>, AppE
 }
 
 /// Why a video did not join the queue, in words for the streamer.
-fn reason(refusal: &Refusal) -> String {
+pub(crate) fn reason(refusal: &Refusal) -> String {
     match refusal {
         Refusal::Closed => "замовлення відео вимкнено в розділі «Замовлення відео»",
         Refusal::NotLive => "етер не йшов, а замовлення приймаються лише під час етеру",

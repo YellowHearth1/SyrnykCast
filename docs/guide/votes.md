@@ -20,6 +20,10 @@ the result in the chat, so viewers on Twitch and YouTube learn about the poll to
 When the time runs out, the poll ends by itself, and the bot writes in the chat which option won and how much it got.
 To end earlier, press **«Завершити зараз»** (End now). The results stay above the chat for two more minutes.
 
+People can also vote with a top-up of the monobank jar if you turned that on
+([a viewer's choice in the jar's comment](jar-choice.md)). One donation is one vote whatever its sum. Such votes are part
+of the total, and the card shows how many there are: "3 votes · 1 by donations".
+
 ## Bets
 
 1. Card **«Нові ставки»** (New bets): write what the bet is about and 2 to 5 options (for example «Yes» and «No»).

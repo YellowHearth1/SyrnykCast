@@ -241,6 +241,35 @@ export default {
   jarProgress: '{raised} ₴ of {goal} ₴ raised',
   jarRaised: '{raised} ₴ raised',
   jarButton: 'Top up the jar',
+  // Shown in: «Top up the jar» window.
+  jarIntro: 'Choose what happens on stream and copy the comment. Paste it when you top up the jar: the site knows your choice by the short code. You can also choose nothing and just write a few words.',
+  // {sum}: smallest top-up in hryvnias, such as 20.
+  jarLeast: 'from {sum} ₴',
+  jarSound: 'Sound',
+  // Button: at most 9 characters.
+  jarListen: 'Listen',
+  jarVote: 'A vote in the poll',
+  // {time}: a time, such as 21:30.
+  jarVoteUntil: 'Runs until {time}.',
+  jarVideo: 'A YouTube video',
+  jarVideoSignIn: 'Sign in to choose a video: the queue of requests counts them by person.',
+  // {min}, {max}: lengths, such as 0:05 and 1:00.
+  jarVideoHint: 'A piece lasts from {min} to {max}. The site checks it now and once more when the donation comes.',
+  // Button: at most 16 characters.
+  jarVideoPick: 'Choose the piece',
+  // {title}: the video. {from}, {to}: moments, such as 0:30 and 1:00. {until}: a day and a time.
+  jarVideoPicked: 'Chosen: {title}, {from}–{to}. The code works once, until {until}.',
+  jarVideoSound: 'The video plays with its own sound, so the sound you chose will not play.',
+  jarWords: 'Your words for the alert',
+  // {n}: characters left, {max}: 160.
+  jarLeft: 'Characters left: {n} of {max}',
+  // {sum}: hryvnias.
+  jarNeeded: 'For your choice to work, top up the jar with at least {sum} ₴.',
+  // Button: at most 19 characters.
+  jarCopy: 'Copy the comment',
+  // Button: at most 14 characters.
+  jarOpen: 'Open the jar',
+  jarNoRefund: 'The site cannot return money from the jar. If the code has a typo, the sum is too small or the video no longer passes the check, the donation counts as an ordinary one.',
   // Plural forms of one word: viewersOne, viewersFew, viewersMany (see «Plural forms» at the top). The number stands before the word.
   viewersOne: 'viewer',
   viewersFew: 'viewers',
@@ -956,6 +985,8 @@ export default {
   votesOne: 'vote',
   votesFew: 'votes',
   votesMany: 'votes',
+  // Shown after the number of votes. {n}: how many of them came with donations.
+  votesDonated: '{n} by donations',
   // Plural forms of one word: peopleOne, peopleFew, peopleMany (see «Plural forms» at the top). The number stands before the word.
   peopleOne: 'person',
   peopleFew: 'people',

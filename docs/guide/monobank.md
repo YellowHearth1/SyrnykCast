@@ -69,7 +69,8 @@ as user 10001, so that user must be able to read the folder and the file.
 - The server tells new donations from old ones by their time, so the clock of the computer has to be right. If it
   shows a past year after a start, the server waits until the time is synchronised and says so in the panel.
 
-There is no jar card or jar bar in this mode: the file does not say what the jar is called or how much it holds.
+There is no jar bar in this mode: the file does not say what the jar is called or how much it holds. A card with the
+button «Top up the jar» appears when [a viewer's choice by a code](jar-choice.md) is on.
 
 ### The file format
 
@@ -85,7 +86,7 @@ half of it.
 | `id` | the donation's number, 12 hexadecimal digits; always the same for one donation |
 | `at` | when it was made, Unix seconds |
 | `sum` | the amount in kopiyky, a whole number from 1 to 100,000,000 |
-| `text` | the comment, up to 160 characters; may be empty |
+| `text` | the comment, up to 160 characters, with the codes of choices `zm…` in it; may be empty |
 | `wallet` | a wallet code `SC-…`, optional: tops up the viewer's wallet |
 
 The file should hold the whole history, or at least the last month. The server ignores other fields and shows them
@@ -104,6 +105,12 @@ Whoever can change this file can show a fake donation on stream. So give the rig
   hryvnias counts towards the fundraising goal. The «Підписатися» (Subscribe) window shows a «Поповнити банку» (Top up
   the jar) button next to Donatello, and without Donatello the jar becomes the main way to top up a wallet. A jar in
   another currency shows in the chat but tops up no wallets and no goal.
+
+## A viewer's choice by a code
+
+The comment may carry a short code: by it a GIF appears on stream, a sound plays, a vote counts or a video the viewer
+chose joins the queue. It works both with a token and with a file. How to turn it on:
+[a viewer's choice in the jar's comment](jar-choice.md).
 
 ## The jar under the stream and on the stream screen
 

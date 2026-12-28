@@ -34,6 +34,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use syrnyk_bridge::now_ms;
+use syrnyk_core::chat::NoticeChoice;
 use thiserror::Error;
 use tokio::task::JoinHandle;
 
@@ -578,6 +579,37 @@ pub async fn public_progress(app: &App) -> Result<Option<JarProgress>, AppError>
         .clone())
 }
 
+/// The connected jar for the window of choices (В-578).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JarPage {
+    /// Its title, empty when it is not known.
+    pub title: String,
+    /// Where people top it up; none when only the streamer knows it.
+    pub url: Option<String>,
+}
+
+/// The connected jar; none without one, and for a jar that does not keep hryvnias, since the least
+/// sums are in hryvnias.
+pub(crate) fn jar_page(app: &App) -> Option<JarPage> {
+    let status = status(app)?;
+    let progress = app
+        .monobank
+        .progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    match progress.as_ref() {
+        Some(jar) if !jar.hryvnias => None,
+        Some(jar) => Some(JarPage {
+            title: jar.title.clone(),
+            url: jar.url.clone(),
+        }),
+        None => Some(JarPage {
+            title: status.jar_title,
+            url: None,
+        }),
+    }
+}
+
 /// Where viewers top up their wallets through the jar: a jar in hryvnias with a page of its own,
 /// whether or not its progress is shown.
 #[must_use]
@@ -694,9 +726,11 @@ async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
     if movement.amount <= 0 || seen().contains(&movement.id) {
         return Ok(());
     }
+    let comment = crate::donation_codes::read(app, &movement.comment).await?;
+    let hryvnias = movement.currency_code == HRYVNIA;
     // Only a top-up in hryvnias counts, since the rate is set per hryvnia.
-    if movement.currency_code == HRYVNIA {
-        credit(app, &movement.id, movement.amount, &movement.comment).await?;
+    if hryvnias {
+        credit(app, &movement.id, movement.amount, &comment.text).await?;
     }
     let remembered = {
         let mut seen = seen();
@@ -711,18 +745,48 @@ async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
         Vec::from(seen.clone())
     };
     app.save_setting(SEEN_KEY, &remembered).await?;
-    if now_ms() - movement.time * 1000 <= FRESH_MS {
-        let words = shorten(&without_code(&movement.comment), MAX_MESSAGE_CHARS);
+    let fresh = now_ms() - movement.time * 1000 <= FRESH_MS;
+    let choice = start_choice(
+        app,
+        &movement.id,
+        movement.time,
+        hryvnias.then_some(movement.amount),
+        fresh,
+        &comment,
+    )
+    .await;
+    if fresh {
+        let words = shorten(&without_code(&comment.text), MAX_MESSAGE_CHARS);
         announce(
             app,
             &movement.id,
             movement.amount,
             movement.currency_code,
             words,
+            choice,
         )
         .await?;
     }
     Ok(())
+}
+
+/// Starts what the codes in the comment of a counted donation stand for (В-578); `kopiyky` is none
+/// for a jar in another currency. Returns what the alert shows.
+pub(crate) async fn start_choice(
+    app: &App,
+    id: &str,
+    at_s: i64,
+    kopiyky: Option<i64>,
+    alerted: bool,
+    comment: &syrnyk_core::donation_codes::Comment,
+) -> Option<NoticeChoice> {
+    let paid = crate::donation_codes::Paid {
+        id: &format!("mono-{id}"),
+        at: at_s.saturating_mul(1000),
+        hryvnias: kopiyky.and_then(|kopiyky| u32::try_from(kopiyky / 100).ok()),
+        alerted,
+    };
+    crate::donation_codes::start(app, paid, comment).await
 }
 
 /// Counts the top-ups not seen before, oldest first.
@@ -770,6 +834,7 @@ pub(crate) async fn announce(
     kopiyky: i64,
     currency: u16,
     message: String,
+    choice: Option<NoticeChoice>,
 ) -> Result<(), AppError> {
     crate::chat::announce_donation(
         app,
@@ -779,6 +844,7 @@ pub(crate) async fn announce(
             amount: amount_text(kopiyky, currency),
             message,
             source: "monobank",
+            choice,
         },
     )
     .await

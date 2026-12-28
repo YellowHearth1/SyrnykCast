@@ -955,6 +955,21 @@ ul.support-list { padding-left: 0; list-style: none; }
 .request-queue li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .request-queue li.is-playing { color: var(--accent); }
 .request-now { font-size: .9rem; font-weight: 700; }
+/* «Поповнити банку»: what a viewer chooses for a donation (В-578). */
+.jar-part h3 { margin: 0; }
+.jar-gifs { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; max-height: 260px; overflow-y: auto; padding: 2px; }
+.jar-gif { display: grid; place-items: center; aspect-ratio: 1; min-height: 0; padding: 6px; background: none; }
+.jar-gif img { width: 100%; height: 100%; object-fit: contain; }
+.jar-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.jar-list .row { flex-wrap: nowrap; }
+.jar-choice { flex: 1; min-width: 0; justify-content: start; text-align: start; overflow-wrap: anywhere; }
+.jar-gif[aria-pressed="true"], .jar-choice[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; color: var(--accent); }
+.jar-comment { display: block; padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }
+.jar-comment[hidden] { display: none; }
+.jar-rule input[type="number"] { width: 7em; }
+.jar-gif-item { justify-items: center; text-align: center; overflow-wrap: anywhere; }
+.jar-gif-item .jar-gif[aria-pressed="false"] { opacity: .4; }
+
 .request-buy summary { cursor: pointer; font-weight: 600; }
 
 /* «Кінозал»: search results, the board under the stream. Posters are the site's own copies. */

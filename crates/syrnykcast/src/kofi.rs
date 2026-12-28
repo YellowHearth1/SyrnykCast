@@ -237,6 +237,7 @@ pub async fn receive(app: &App, body: &[u8]) -> Result<Taken, WebhookError> {
             amount,
             message: words,
             source: "Ko-fi",
+            choice: None,
         },
     )
     .await?;

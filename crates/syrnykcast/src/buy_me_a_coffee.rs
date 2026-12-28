@@ -275,6 +275,7 @@ pub async fn receive(
             amount,
             message: words,
             source: "Buy Me a Coffee",
+            choice: None,
         },
     )
     .await?;

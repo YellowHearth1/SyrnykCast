@@ -35,6 +35,7 @@ pub const TABLES: &[(&str, &str, &[&str])] = &[
     ("fluxer_roles", "person_id", &[]),
     ("request_time", "person_id", &[]),
     ("media_requests", "person_id", &[]),
+    ("donation_codes", "person_id", &[]),
     ("film_orders", "person_id", &[]),
     ("packs", "person_id", &[]),
     ("pack_library", "person_id", &[]),

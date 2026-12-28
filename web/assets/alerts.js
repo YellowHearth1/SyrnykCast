@@ -9,7 +9,7 @@
 import { t } from './i18n.js';
 import { amountCount } from './alert-amount.js';
 import {
-  LEAVE_MS, SAMPLES, buildCard, buildFilmCard, filmWords, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, showAlert, shows, throwParticles, values,
+  LEAVE_MS, SAMPLES, buildCard, buildFilmCard, filmWords, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, showAlert, shows, throwParticles, values, withChoice,
 } from './alert-render.js';
 import { standAt } from './alert-place.js';
 
@@ -45,7 +45,7 @@ async function next() {
   const alert = waiting.shift();
   if (!alert) { showing = false; return; }
   showing = true;
-  const style = resolveStyle(config, alert.kind, alert.variant);
+  const style = withChoice(resolveStyle(config, alert.kind, alert.variant), alert.choice);
   const node = await buildCard(config, style, alert);
   current = showAlert(place, node, config, alert.kind, override);
   const seconds = override.duration ?? style.duration;
@@ -91,7 +91,7 @@ function fromEvent(event) {
     if (!kind) return;
     // A support notice has no count: its variations go by the whole amount (В-278).
     const count = kind === 'support' ? amountCount(notice.amount) : notice.count || 0;
-    enqueue({ kind, platform, count, values: values({ name: author, count, amount: notice.amount, level: notice.level, platform, message: text }) });
+    enqueue({ kind, platform, count, choice: notice.choice, values: values({ name: author, count, amount: notice.amount, level: notice.level, platform, message: text }) });
   } else if (event.t === 'redemption') {
     const { redemption } = event;
     enqueue({ kind: 'redemption', platform: 'syrnykcast', count: 0, values: values({ name: redemption.display_name, reward: redemption.reward_title, platform: 'syrnykcast', message: redemption.input }) });

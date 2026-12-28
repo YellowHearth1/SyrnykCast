@@ -19,6 +19,7 @@ mod commands;
 mod country_allowlist;
 mod directory;
 mod donatello;
+mod donation_codes;
 mod frequent;
 mod games;
 mod go;
@@ -670,6 +671,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(subscriptions::routes())
         .merge(media_requests::routes())
         .merge(donatello::routes())
+        .merge(donation_codes::routes())
         .merge(cinema::routes())
         .merge(push::routes())
         .merge(nudity::routes())

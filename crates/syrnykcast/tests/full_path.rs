@@ -7395,6 +7395,38 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
         .unwrap();
     assert_eq!(lines, 2, "the other account and the repeats add nothing");
 
+    // A choice by a code (В-578) next to the wallet's code: both work, the chat shows neither. The
+    // jar's address is known from monobank.
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    let mut settings = panel["settings"].clone();
+    settings["enabled"] = json!(true);
+    let saved = owner.put("/api/v1/admin/jar/choices", settings).await;
+    assert_eq!(saved.0, 200, "{}", saved.1);
+    let bell = json!({"title": "Дзвін", "sound": {"type": "chime"}});
+    let bell = owner.post("/api/v1/admin/jar/sounds", bell).await.1;
+    let offer = stranger.get("/api/v1/jar/choices").await.1;
+    assert_eq!(offer["url"], "https://send.monobank.ua/jar/abc", "{offer}");
+    assert_eq!(offer["sound"]["items"][0]["code"], bell["code"], "{offer}");
+    let comment = format!(
+        "{} {} ура",
+        bell["code"].as_str().unwrap(),
+        code.to_lowercase()
+    );
+    let chosen = json!({"type": "StatementItem", "data": {"account": "jar-drone", "statementItem": {
+        "id": "m3", "time": now_s, "amount": 5000, "currencyCode": 980, "comment": comment}}});
+    assert_eq!(stranger.post(&path, chosen).await.0, 200);
+    let third = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["detail"] == "monobank"
+    })
+    .await;
+    assert_eq!(third["message"]["text"], "ура", "{third}");
+    assert_eq!(
+        third["message"]["notice"]["choice"],
+        json!({"sound": {"type": "chime"}}),
+        "{third}"
+    );
+    assert_eq!(olena.get("/api/v1/me/subscription").await.1["balance"], 200);
+
     assert_eq!(
         owner
             .json(reqwest::Method::DELETE, "/api/v1/admin/monobank", None)
@@ -7508,6 +7540,316 @@ async fn a_monobank_file_brings_each_donation_to_the_alerts_once() {
     })
     .await;
     assert_eq!(line["message"]["id"], "mono-5f0c1a2b3d4f", "{line}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Codes in the comments of a jar's top-ups (В-578, В-629): a GIF, a sound, a vote and a video start
+/// only for a code the site gave out, from the streamer's least sum, once, and the code itself is
+/// shown nowhere. Whatever is wrong with a code, the donation stays an ordinary one.
+#[tokio::test(flavor = "multi_thread")]
+async fn codes_in_jar_comments_start_what_the_viewer_chose() {
+    let folder = std::env::temp_dir().join(format!(
+        "syrnyk-jar-{}",
+        syrnykcast::crypto::random_id().unwrap()
+    ));
+    let file = folder.join("own/donations.json");
+    std::fs::create_dir_all(folder.join("own")).unwrap();
+    let settings = format!("monobank_file = '{}'", file.display());
+    let h = harness_configured(None, None, true, None, &settings).await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let guest = Browser::new(&h.base);
+    let (olena, _) = signed_in_viewer(&h, "olena").await;
+    let mut obs = guest.socket().await;
+    let now_s = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let rows = std::sync::Mutex::new(Vec::new());
+    let donate = |sum: i64, text: String, at: i64| {
+        let mut rows = rows.lock().unwrap();
+        let id = format!("5f0c1a2b{:04x}", rows.len());
+        rows.push(json!({"id": id, "at": at, "sum": sum * 100, "text": text}));
+        let next = file.with_extension("next");
+        std::fs::write(&next, json!({"rows": *rows}).to_string()).unwrap();
+        std::fs::rename(&next, &file).unwrap();
+    };
+    // The next donation as the page for OBS hears it.
+    async fn heard(obs: &mut Socket) -> Value {
+        let line = expect(obs, |frame| {
+            frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+        })
+        .await;
+        line["message"].clone()
+    }
+    let last = async || owner.get("/api/v1/admin/jar/choices").await.1["last"][0].clone();
+
+    // Off on a new site: no window, and the words of a donation stay as they are.
+    assert_eq!(guest.get("/api/v1/jar/choices").await.0, 404);
+    assert_eq!(guest.get("/api/v1/goal").await.1["jar_choice"], Value::Null);
+    donate(50, "zmgwkwyq гарного етеру".into(), now_s);
+    assert_eq!(heard(&mut obs).await["text"], "zmgwkwyq гарного етеру");
+
+    // The settings are the owner's, and the button leads only to monobank.
+    assert_eq!(guest.get("/api/v1/admin/jar/choices").await.0, 401);
+    assert_eq!(olena.get("/api/v1/admin/jar/choices").await.0, 403);
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    assert_eq!(panel["settings"]["enabled"], false, "{panel}");
+    assert_eq!(panel["jar"]["connected"], true, "{panel}");
+    assert_eq!(panel["alert"]["on"], true, "{panel}");
+    let mut wanted = panel["settings"].clone();
+    wanted["enabled"] = json!(true);
+    wanted["video"] = json!({"on": true, "least": 100});
+    wanted["vote"]["least"] = json!(10);
+    assert_eq!(
+        olena
+            .put("/api/v1/admin/jar/choices", wanted.clone())
+            .await
+            .0,
+        403
+    );
+    wanted["jar_url"] = json!("https://example.com/jar/abc");
+    let (status, refused) = owner.put("/api/v1/admin/jar/choices", wanted.clone()).await;
+    assert_eq!(status, 400, "{refused}");
+    wanted["jar_url"] = json!("send.monobank.ua/jar/abc?utm=1");
+    let (status, panel) = owner.put("/api/v1/admin/jar/choices", wanted.clone()).await;
+    assert_eq!((status, &panel["open"]), (200, &json!(true)), "{panel}");
+    assert_eq!(
+        guest.get("/api/v1/goal").await.1["jar_choice"],
+        json!({"title": "", "url": "https://send.monobank.ua/jar/abc"})
+    );
+    let empty = guest.get("/api/v1/jar/choices").await.1;
+    for kind in ["gif", "sound", "vote", "video"] {
+        assert_eq!(empty[kind], Value::Null, "{empty}");
+    }
+
+    // A GIF, a sound, a poll and open requests: now there is something to choose.
+    let upload = owner
+        .client
+        .post(format!(
+            "{}/api/v1/admin/stickers/kotyk?mode=manual",
+            h.base
+        ))
+        .header("Origin", &h.base)
+        .header("Cookie", owner.cookie_header())
+        .body(png_file(200, 200))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upload.status(), 200);
+    let steel = json!({"title": " Оплески  залу ", "sound": {"type": "library", "id": "steel-04"}});
+    assert_eq!(
+        olena
+            .post("/api/v1/admin/jar/sounds", steel.clone())
+            .await
+            .0,
+        403
+    );
+    for wrong in [
+        json!({"title": " ", "sound": {"type": "chime"}}),
+        json!({"title": "Тиша", "sound": {"type": "none"}}),
+        json!({"title": "Чуже", "sound": {"type": "library", "id": "../steel-04"}}),
+        json!({"title": "Чуже", "sound": {"type": "file", "name": "../../secret"}}),
+    ] {
+        let (status, answer) = owner.post("/api/v1/admin/jar/sounds", wrong).await;
+        assert_eq!(status, 400, "{answer}");
+    }
+    let sound = owner.post("/api/v1/admin/jar/sounds", steel).await.1;
+    assert_eq!(sound["title"], "Оплески залу", "{sound}");
+    let poll =
+        json!({"question": "Куди далі?", "options": ["Ліс", "Море"], "duration_seconds": 300});
+    assert_eq!(owner.post("/api/v1/votes/poll", poll).await.0, 200);
+    let mut requests = owner.get("/api/v1/admin/requests").await.1["settings"].clone();
+    requests["enabled"] = json!(true);
+    requests["only_live"] = json!(false);
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/requests", requests.clone())
+            .await
+            .0,
+        200
+    );
+    let offer = guest.get("/api/v1/jar/choices").await.1;
+    assert_eq!(offer["signed_in"], false, "{offer}");
+    assert_eq!(offer["comment_chars"], 160);
+    assert_eq!(offer["gif"]["items"][0]["name"], "kotyk", "{offer}");
+    assert_eq!(offer["sound"]["items"][0]["code"], sound["code"]);
+    assert_eq!(offer["vote"]["items"][1]["text"], "Море", "{offer}");
+    assert_eq!(offer["video"]["max_s"], 60);
+    // The codes stay the same for everybody.
+    let again = olena.get("/api/v1/jar/choices").await.1;
+    assert_eq!(again["signed_in"], true);
+    for kind in ["gif", "sound", "vote"] {
+        assert_eq!(again[kind], offer[kind]);
+    }
+    let code = |value: &Value| value["code"].as_str().unwrap().to_owned();
+    let gif = code(&offer["gif"]["items"][0]);
+    let clap = code(&sound);
+    let sea = code(&offer["vote"]["items"][1]);
+    let hash = offer["gif"]["items"][0]["hash"].clone();
+
+    // A GIF and a sound with words: the alert gets both, nobody sees the codes.
+    donate(
+        20,
+        format!("{gif} {} гарного етеру", clap.to_uppercase()),
+        now_s,
+    );
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "гарного етеру", "{line}");
+    assert_eq!(line["notice"]["choice"]["picture"], hash);
+    assert_eq!(
+        line["notice"]["choice"]["sound"],
+        json!({"type": "library", "id": "steel-04"})
+    );
+    assert!(!line.to_string().contains(&gif), "{line}");
+    let outcome = last().await;
+    assert_eq!(
+        (&outcome["ok"], &outcome["title"]),
+        (&json!(true), &json!("Оплески залу")),
+        "{outcome}"
+    );
+
+    // A typo, a code nobody gave out and a sum below the least one: an ordinary donation.
+    let mut typo: Vec<char> = gif.chars().collect();
+    typo[7] = if typo[7] == '7' { '8' } else { '7' };
+    donate(
+        20,
+        format!("{} ура", typo.iter().collect::<String>()),
+        now_s,
+    );
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "ура", "{line}");
+    assert_eq!(line["notice"]["choice"], Value::Null, "{line}");
+    assert_eq!(last().await["reason"], "код із помилкою");
+    donate(19, gif.clone(), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(
+        (&line["text"], &line["notice"]["choice"]),
+        (&json!(""), &Value::Null)
+    );
+    assert_eq!(last().await["reason"], "сума менша за 20 ₴");
+
+    // One donation is one vote whatever its sum; it is told apart from the free ones.
+    let vote = json!({"option": 1, "count": 1});
+    assert_eq!(olena.post("/api/v1/votes/poll/vote", vote).await.0, 200);
+    donate(500, format!("{sea} {sea}"), now_s);
+    assert_eq!(heard(&mut obs).await["text"], "");
+    let answer = guest.get("/api/v1/votes").await.1["poll"]["answers"][1].clone();
+    assert_eq!(
+        (&answer["votes"], &answer["donated"]),
+        (&json!(2), &json!(1)),
+        "{answer}"
+    );
+    assert_eq!(answer["percent"], 100);
+
+    // A video is for people who signed in: a code of their own, the same for the same piece.
+    let piece = json!({"url": "https://youtu.be/dQw4w9WgXcQ", "start_s": 30, "end_s": 60});
+    assert_eq!(guest.post("/api/v1/jar/video", piece.clone()).await.0, 401);
+    let long = json!({"url": "https://youtu.be/dQw4w9WgXcQ", "start_s": 0, "end_s": 61});
+    let (status, refused) = olena.post("/api/v1/jar/video", long).await;
+    assert_eq!(status, 400, "{refused}");
+    let strange = json!({"url": "https://example.com/v", "start_s": 0, "end_s": 30});
+    assert_eq!(olena.post("/api/v1/jar/video", strange).await.0, 400);
+    let video = olena.post("/api/v1/jar/video", piece.clone()).await.1;
+    assert_eq!(video["title"], "Пісня для етеру", "{video}");
+    assert_eq!(
+        olena.post("/api/v1/jar/video", piece.clone()).await.1,
+        video
+    );
+    let tried = json!({"comment": format!("{} {clap}", code(&video)), "sum": 100});
+    assert_eq!(
+        olena.post("/api/v1/admin/jar/check", tried.clone()).await.0,
+        403
+    );
+    let tried = owner.post("/api/v1/admin/jar/check", tried).await.1;
+    assert_eq!(tried["outcomes"][0]["ok"], true, "{tried}");
+    assert_eq!(tried["outcomes"][1]["ok"], false, "{tried}");
+    let queue = async || {
+        owner.get("/api/v1/requests").await.1["queue"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(queue().await.len(), 0, "a check starts nothing");
+    donate(100, format!("{} {clap} на вечір", code(&video)), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "на вечір", "{line}");
+    assert_eq!(
+        line["notice"]["choice"],
+        Value::Null,
+        "a video has its own sound"
+    );
+    let waiting = queue().await;
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["person_name"], "Олена", "{waiting:?}");
+    assert_eq!(
+        (&waiting[0]["start_s"], &waiting[0]["end_s"]),
+        (&json!(30), &json!(60))
+    );
+    // The code is used up; the same piece may be chosen anew.
+    donate(100, format!("{} {clap}", code(&video)), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(
+        line["notice"]["choice"]["sound"]["id"], "steel-04",
+        "{line}"
+    );
+    assert_eq!(queue().await.len(), 1);
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    assert!(
+        panel["last"].to_string().contains("уже спрацював"),
+        "{panel}"
+    );
+    let second = olena.post("/api/v1/jar/video", piece.clone()).await.1;
+    assert_ne!(second["code"], video["code"]);
+
+    // A refusal by the queue gives the code back, and a donation read late still orders its video.
+    requests["enabled"] = json!(false);
+    owner.put("/api/v1/admin/requests", requests.clone()).await;
+    assert_eq!(
+        guest.get("/api/v1/jar/choices").await.1["video"],
+        Value::Null
+    );
+    donate(100, code(&second), now_s);
+    heard(&mut obs).await;
+    assert_eq!(queue().await.len(), 1);
+    assert!(
+        last().await["reason"]
+            .as_str()
+            .unwrap()
+            .contains("вимкнено")
+    );
+    requests["enabled"] = json!(true);
+    owner.put("/api/v1/admin/requests", requests).await;
+    donate(100, code(&second), now_s);
+    heard(&mut obs).await;
+    assert_eq!(queue().await.len(), 2);
+
+    // The poll is over, the sticker and the sound are gone: their codes start nothing.
+    assert_eq!(owner.post("/api/v1/votes/poll/end", json!({})).await.0, 200);
+    assert_eq!(
+        guest.get("/api/v1/jar/choices").await.1["vote"],
+        Value::Null
+    );
+    for path in [
+        format!("/api/v1/admin/jar/sounds/{clap}"),
+        "/api/v1/admin/stickers/kotyk".to_owned(),
+    ] {
+        let removed = owner.json(reqwest::Method::DELETE, &path, None).await;
+        assert_eq!(removed.0, 200, "{path}");
+    }
+    donate(500, format!("{gif} {clap} {sea} дякую"), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "дякую");
+    assert_eq!(line["notice"]["choice"], Value::Null, "{line}");
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    for index in 0..3 {
+        assert_eq!(panel["last"][index]["ok"], false, "{panel}");
+    }
+    let answer = guest.get("/api/v1/votes").await.1["poll"]["answers"][1].clone();
+    assert_eq!(answer["donated"], 1, "{answer}");
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -15399,6 +15741,7 @@ async fn support_notices_reach_the_other_platforms_unless_the_streamer_keeps_the
         amount: "100 ₴".to_owned(),
         message: words.to_owned(),
         source: "Donatello",
+        choice: None,
     };
     syrnykcast::chat::announce_donation(&h.app, donation("d1", "На каву"))
         .await
@@ -17212,6 +17555,7 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
         amount: "100 ₴".into(),
         message: "дякую за етер".into(),
         source: "Donatello",
+        choice: None,
     };
     syrnykcast::chat::announce_donation(&h.app, donation)
         .await

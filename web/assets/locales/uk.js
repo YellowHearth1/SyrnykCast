@@ -241,6 +241,35 @@ export default {
   jarProgress: 'Зібрано {raised} ₴ з {goal} ₴',
   jarRaised: 'Зібрано {raised} ₴',
   jarButton: 'Поповнити банку',
+  // Shown in: «Top up the jar» window.
+  jarIntro: 'Виберіть, що станеться на етері, і скопіюйте коментар. Вставте його в банці: за коротким кодом сайт упізнає ваш вибір. Можна й нічого не вибирати, а просто написати кілька слів.',
+  // {sum}: smallest top-up in hryvnias, such as 20.
+  jarLeast: 'від {sum} ₴',
+  jarSound: 'Звук',
+  // Button: at most 9 characters.
+  jarListen: 'Послухати',
+  jarVote: 'Голос у голосуванні',
+  // {time}: a time, such as 21:30.
+  jarVoteUntil: 'Триває до {time}.',
+  jarVideo: 'Відео з YouTube',
+  jarVideoSignIn: 'Щоб вибрати відео, увійдіть на сайт: черга замовлень рахує їх за людиною.',
+  // {min}, {max}: lengths, such as 0:05 and 1:00.
+  jarVideoHint: 'Уривок триває від {min} до {max}. Сайт перевірить його зараз і ще раз, коли прийде донат.',
+  // Button: at most 16 characters.
+  jarVideoPick: 'Вибрати уривок',
+  // {title}: the video. {from}, {to}: moments, such as 0:30 and 1:00. {until}: a day and a time.
+  jarVideoPicked: 'Вибрано: {title}, {from}–{to}. Код діє один раз, до {until}.',
+  jarVideoSound: 'Відео грає зі своїм звуком, тому вибраний звук не ввімкнеться.',
+  jarWords: 'Ваші слова для сповіщення',
+  // {n}: characters left, {max}: 160.
+  jarLeft: 'Лишилося знаків: {n} з {max}',
+  // {sum}: hryvnias.
+  jarNeeded: 'Щоб вибране спрацювало, поповніть банку щонайменше на {sum} ₴.',
+  // Button: at most 19 characters.
+  jarCopy: 'Скопіювати коментар',
+  // Button: at most 14 characters.
+  jarOpen: 'Відкрити банку',
+  jarNoRefund: 'Повернути гроші з банки сайт не може. Якщо код із помилкою, сума замала або відео вже не проходить перевірку, донат зарахується як звичайний.',
   // Plural forms of one word: viewersOne, viewersFew, viewersMany (see «Plural forms» at the top). The number stands before the word.
   viewersOne: 'глядач',
   viewersFew: 'глядачі',
@@ -956,6 +985,8 @@ export default {
   votesOne: 'голос',
   votesFew: 'голоси',
   votesMany: 'голосів',
+  // Shown after the number of votes. {n}: how many of them came with donations.
+  votesDonated: 'з донатів {n}',
   // Plural forms of one word: peopleOne, peopleFew, peopleMany (see «Plural forms» at the top). The number stands before the word.
   peopleOne: 'людина',
   peopleFew: 'людини',

@@ -456,6 +456,7 @@ fn notice_from(event: &Value) -> Option<ChatNotice> {
         level,
         detail: text_field(event, "system_message").unwrap_or_default(),
         recipient,
+        choice: None,
     })
 }
 
@@ -496,6 +497,7 @@ fn parse_follow(event: &Value) -> Option<BridgeEvent> {
                 level: String::new(),
                 detail: String::new(),
                 recipient: String::new(),
+                choice: None,
             }),
             sent_at_ms: followed_at.unwrap_or_else(now_ms),
             sticker: None,

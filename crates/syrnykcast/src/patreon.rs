@@ -320,6 +320,7 @@ pub async fn receive(
             amount,
             message: String::new(),
             source: "Patreon",
+            choice: None,
         },
     )
     .await?;
