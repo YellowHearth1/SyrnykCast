@@ -196,7 +196,8 @@ waiting.
   silence. By default it is on only on sites with Ukrainian as the main language. Your choice with the box is kept and
   does not change, even if you change the site's language.
 - **Announcement and social links:** the time of the next stream and links for the offline page. Here you can also
-  download a page for static hosting.
+  download a page for static hosting. A viewer adds the stream with the «To calendar» link beside the announcement. Who
+  subscribes to the `/schedule.ics` address in the phone's calendar also sees the next announcements and a changed time.
 - **Games catalogue:** the address of the site the game pages come from. The catalogue itself is not downloaded to your
   server.
 - **Chat:** the bot's name, slow mode, the longest message, bans from platforms, forwarding messages between platforms.

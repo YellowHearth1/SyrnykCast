@@ -273,6 +273,8 @@ export default {
   loginBanned: 'Sign-in refused: this e-mail address belongs to a banned account. If this is a mistake, write to the site owner.',
   loginOwner: 'The owner signs in with the password only.',
   nextStream: 'Next stream',
+  // Link: adds the announced stream to the viewer's calendar.
+  toCalendar: 'To calendar',
   recordingsLink: 'Stream recordings',
   chatTitle: 'Stream chat',
   collapseChat: 'Collapse chat',

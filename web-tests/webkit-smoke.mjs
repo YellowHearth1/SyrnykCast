@@ -935,6 +935,7 @@ async function playerElsewhere(session) {
   const titled = await inPage(session, `(async () => {
     const { settings } = await (await fetch('/api/v1/admin/overview')).json();
     settings.tagline = 'Змінено деінде';
+    settings.next_stream_at_ms = Date.now() + 86400000;
     return (await fetch('/api/v1/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) })).status;
   })().then(arguments[0]);`, []);
   check(titled === 200, `the settings changed elsewhere: ${titled}`);
@@ -946,6 +947,9 @@ async function playerElsewhere(session) {
   check(kept === 'Змінено деінде', `an old tab put the old settings back: ${kept}`);
   errors = errors.concat(await visit(session, '/embed', '#site', 'embed'));
   await until('the player saying the channel is offline', async () => js('const text = document.getElementById("player-message"); return !text.hidden && text.textContent.length > 10 && document.getElementById("site").textContent.length > 5;'));
+  // The announced stream has a link to the viewer's calendar.
+  errors = errors.concat(await visit(session, '/', '#next-stream a', 'next-stream'));
+  check((await (await fetch(`${base}/schedule.ics`)).text()).includes('BEGIN:VEVENT'), 'the announced stream in the calendar');
   // A page of another site: localhost and 127.0.0.1 are different sites for the browser.
   const other = createServer((request, response) => { response.setHeader('Content-Type', 'text/html'); response.end(`<iframe id="player" src="${base}/embed" width="640" height="360"></iframe>`); });
   await new Promise((resolve) => other.listen(port + 118, 'localhost', resolve));

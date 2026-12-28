@@ -124,6 +124,67 @@ pub fn atom(site: &SiteSettings, base: &str, items: &[FeedItem], now_ms: i64) ->
     out
 }
 
+/// How long the announced broadcast takes up in a calendar: the owner names only its beginning.
+const CALENDAR_HOURS: u32 = 2;
+
+/// Adds one line of a calendar (RFC 5545): the text escaped, and cut into pieces of at most 75
+/// bytes, as the format asks, never inside a letter.
+fn calendar_line(out: &mut String, name: &str, text: &str) {
+    let mut length = name.len() + 1;
+    out.push_str(name);
+    out.push(':');
+    let mut put = |piece: &str| {
+        for letter in piece.chars() {
+            if length + letter.len_utf8() > 75 {
+                out.push_str("\r\n ");
+                length = 1;
+            }
+            out.push(letter);
+            length += letter.len_utf8();
+        }
+    };
+    for letter in text.chars() {
+        match letter {
+            '\\' => put("\\\\"),
+            ';' => put("\\;"),
+            ',' => put("\\,"),
+            '\n' => put("\\n"),
+            letter if letter.is_control() => {}
+            letter => put(letter.encode_utf8(&mut [0; 4])),
+        }
+    }
+    out.push_str("\r\n");
+}
+
+/// The announced broadcast as a calendar a phone can subscribe to; without an announced time it is
+/// empty, and the next one appears there by itself.
+#[must_use]
+pub fn calendar(site: &SiteSettings, base: &str, now_ms: i64) -> String {
+    let moment = |ms: i64| rfc3339(ms).replace(['-', ':'], "");
+    let mut out = String::from(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//SyrnykCast//UK\r\nCALSCALE:GREGORIAN\r\n\
+         METHOD:PUBLISH\r\nREFRESH-INTERVAL;VALUE=DURATION:PT1H\r\nX-PUBLISHED-TTL:PT1H\r\n",
+    );
+    calendar_line(&mut out, "X-WR-CALNAME", &site.site_name);
+    if let Some(start) = site.next_stream_at_ms {
+        let host = base.split("://").last().unwrap_or(base);
+        out.push_str("BEGIN:VEVENT\r\n");
+        // One lasting name: a moved broadcast moves in the calendar and does not double.
+        calendar_line(&mut out, "UID", &format!("next-stream@{host}"));
+        calendar_line(&mut out, "DTSTAMP", &moment(now_ms));
+        calendar_line(&mut out, "DTSTART", &moment(start));
+        calendar_line(&mut out, "DURATION", &format!("PT{CALENDAR_HOURS}H"));
+        calendar_line(&mut out, "SUMMARY", &site.site_name);
+        if !site.next_stream_note.is_empty() {
+            calendar_line(&mut out, "DESCRIPTION", &site.next_stream_note);
+        }
+        // An address is not text: its commas and semicolons stay as they are.
+        out.push_str(&format!("URL:{base}/\r\nEND:VEVENT\r\n"));
+    }
+    out.push_str("END:VCALENDAR\r\n");
+    out
+}
+
 /// Recent broadcasts, newest first.
 pub async fn recent_streams(app: &App) -> Result<Vec<FeedItem>, AppError> {
     Ok(app
@@ -174,6 +235,38 @@ mod tests {
             rfc2822(1_794_996_433_000),
             "Wed, 18 Nov 2026 10:07:13 +0000"
         );
+    }
+
+    #[test]
+    fn the_next_broadcast_goes_into_a_calendar() {
+        let mut site = SiteSettings {
+            site_name: "Кава; код, ігри".into(),
+            next_stream_note:
+                "Перший рядок\nдругий \\ третій, і ще довгий хвіст, щоб рядок не вміщався".into(),
+            next_stream_at_ms: Some(1_794_996_433_000),
+            ..SiteSettings::default()
+        };
+        let text = calendar(&site, "https://a.ua", 0);
+        assert!(text.lines().all(|line| line.len() <= 75), "{text}");
+        assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
+        // Joined again, the way a calendar reads them.
+        let whole = text.replace("\r\n ", "");
+        for line in [
+            "DTSTART:20261118T100713Z",
+            "DTSTAMP:19700101T000000Z",
+            "SUMMARY:Кава\\; код\\, ігри",
+            "DESCRIPTION:Перший рядок\\nдругий \\\\ третій\\, і ще довгий хвіст\\, щоб рядок не вміщався",
+            "URL:https://a.ua/",
+        ] {
+            assert!(
+                whole.contains(&format!("\r\n{line}\r\n")),
+                "{line}: {whole}"
+            );
+        }
+        let host = "a.ua";
+        assert!(whole.contains(&format!("\r\nUID:next-stream@{host}\r\n")));
+        site.next_stream_at_ms = None;
+        assert!(!calendar(&site, "https://a.ua", 0).contains("VEVENT"));
     }
 
     #[test]

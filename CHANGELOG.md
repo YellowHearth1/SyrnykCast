@@ -19,4 +19,5 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.
 - **The player on other sites:** the owner names the sites, and they show the stream in a frame.
+- **The next stream** goes into a viewer's calendar.
 - **A new version:** the panel says when one is out.

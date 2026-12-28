@@ -75,6 +75,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/frame.jpg", get(super::share::frame))
         .route("/feed.rss", get(rss))
         .route("/feed.atom", get(atom))
+        .route("/schedule.ics", get(schedule))
         .route("/api/v1/status", get(status))
         .route("/healthz", get(|| async { "ok" }))
 }
@@ -735,6 +736,22 @@ async fn rss(State(app): State<Arc<App>>) -> ApiResult<Response> {
         xml,
     )
         .into_response())
+}
+
+/// The announced broadcast for the calendar of a phone or a computer.
+async fn schedule(State(app): State<Arc<App>>) -> Response {
+    let text = feeds::calendar(&app.site(), &app.config.origin(), now_ms());
+    (
+        [
+            (header::CONTENT_TYPE, "text/calendar; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "inline; filename=\"schedule.ics\"",
+            ),
+        ],
+        text,
+    )
+        .into_response()
 }
 
 async fn atom(State(app): State<Arc<App>>) -> ApiResult<Response> {

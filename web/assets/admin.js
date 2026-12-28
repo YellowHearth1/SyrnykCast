@@ -970,7 +970,7 @@ function channelCard() {
   const when = input(toLocalInput(s.next_stream_at_ms), { type: 'datetime-local' });
   const note = input(s.next_stream_note, { maxLength: 280 });
   const links = el('textarea', { rows: 5, spellcheck: false, value: s.social_links.map((link) => `${link.title} | ${link.url}`).join('\n') });
-  return card('Анонс і соцмережі', field('Час наступного етеру', when), field('Текст анонсу', note), spellButton(note),
+  return card('Анонс і соцмережі', field('Час наступного етеру', when, 'Глядач може додати його в календар. Хто підпишеться на адресу /schedule.ics у календарі телефона, бачитиме й наступні анонси.'), field('Текст анонсу', note), spellButton(note),
     field('Посилання', links, 'Кожне з нового рядка: Назва | https://адреса'),
     el('p', { class: 'note', text: 'Це бачать глядачі на офлайн-сторінці, коли сервер вимкнено.' }),
     el('div', { class: 'row' },

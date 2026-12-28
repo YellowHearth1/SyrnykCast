@@ -273,6 +273,8 @@ export default {
   loginBanned: 'Вхід заборонено: ця пошта належить забаненому акаунту. Якщо це помилка, напишіть власнику сайту.',
   loginOwner: 'Власник входить лише за паролем.',
   nextStream: 'Наступний етер',
+  // Link: adds the announced stream to the viewer's calendar.
+  toCalendar: 'У календар',
   recordingsLink: 'Записи етерів',
   chatTitle: 'Чат трансляції',
   collapseChat: 'Згорнути чат',

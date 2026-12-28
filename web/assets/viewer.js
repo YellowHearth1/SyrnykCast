@@ -883,7 +883,8 @@ function showChannel(channel) {
   const text = nextStreamText(channel);
   if (!text) return;
   const node = $('#next-stream');
-  node.replaceChildren(icon('calendar-clock'), el('span', { text }));
+  node.replaceChildren(icon('calendar-clock'), el('span', { text }),
+    channel.next_stream_at_ms > Date.now() ? el('a', { href: '/schedule.ics', text: t('toCalendar') }) : '');
   node.dataset.ready = '1';
   node.hidden = $('#live').classList.contains('on');
   const cover = $('#cover-next');
