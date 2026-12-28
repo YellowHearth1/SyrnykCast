@@ -103,6 +103,8 @@ What to expect:
   none.
 - The link from the donation is shown nowhere: not in the chat, the panel or the log.
 - Only Donatello can return the money: the site cannot.
+- The site erases the donor's name from the request as soon as the video has played or was skipped. It stays longer only
+  when the donation held an `SC-…` code: such a request belongs to that person and goes away with their account.
 
 ## Donatello subscribers
 

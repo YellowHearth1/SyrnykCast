@@ -976,6 +976,9 @@ fn pause(db: &rusqlite::Connection, item: &Item, now: i64) -> rusqlite::Result<(
 /// Ends a request and gives back what was not played: minutes for a request from the queue,
 /// points for instant playback. `played_s` counts from the request's current start; a request
 /// paused for instant playback already played `resumed_s` before it.
+///
+/// A request that belongs to nobody on the site keeps no name afterwards: the donor could neither see
+/// it nor have it deleted. The row stays, so the same donation orders nothing again.
 fn finish(
     db: &rusqlite::Connection,
     item: &Item,
@@ -1031,7 +1034,8 @@ fn finish(
         played.clamp(0, if paid > 0 { paid } else { whole })
     };
     db.execute(
-        "UPDATE media_requests SET state = ?2, played_s = ?3, finished_at = ?4 WHERE id = ?1",
+        "UPDATE media_requests SET state = ?2, played_s = ?3, finished_at = ?4, \
+         person_name = CASE WHEN person_id IS NULL THEN '' ELSE person_name END WHERE id = ?1",
         params![item.id, state, played, now],
     )?;
     Ok(())

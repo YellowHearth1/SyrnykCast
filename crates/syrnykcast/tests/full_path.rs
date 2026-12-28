@@ -13275,6 +13275,18 @@ async fn a_video_of_a_donatello_donation_joins_the_queue_of_requests() {
         assert_eq!(status, 200);
     }
     assert!(queue().await.is_empty());
+    // The donors never signed in and could not ask to be forgotten, so their names are gone already.
+    let names: Vec<String> = h
+        .app
+        .db
+        .run(|db| {
+            db.prepare("SELECT person_name FROM media_requests WHERE state = 'done'")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .await
+        .unwrap();
+    assert_eq!(names, ["", "", ""]);
     // Sent once more after it played, the donation does not play again.
     assert_eq!(
         send(with_video("V3", "Богдан", "", song, json!("0"))).await,
