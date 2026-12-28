@@ -39,7 +39,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
 pub(super) fn donatello_url(app: &App) -> Option<String> {
     crate::donatello::status(app)
         .filter(|status| !status.page.is_empty())
-        .map(|status| format!("https://donatello.to/{}", status.page))
+        .map(|status| crate::donatello::page_address(&status.page))
 }
 
 /// A page opened before the site became free may still offer a subscription; the viewer gets the

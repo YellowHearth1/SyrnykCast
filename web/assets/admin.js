@@ -2193,7 +2193,7 @@ async function donatelloPanel() {
       el('p', { class: 'note', text: 'Кожен новий донат з\'являється в чаті рядком «Підтримка», а на Twitch і YouTube іде так само, як інші сповіщення каналу. Сповіщення на екрані етеру показує віджет самого Donatello, налаштований на donatello.to; наші сповіщення можна ввімкнути в розділі «Сповіщення», якщо прибрати віджет Donatello з OBS.' }),
       state, status?.error ? el('p', { class: 'err', text: status.error }) : null,
       status?.error ? donatelloAiReport(status.error) : null,
-      status?.page ? el('p', {}, 'Сторінка для донатів: ', outsideLink(`https://donatello.to/${encodeURIComponent(status.page)}`, `donatello.to/${status.page}`)) : null,
+      status?.page ? el('p', {}, 'Сторінка для донатів: ', outsideLink(`https://donatello.to/${status.page}`, `donatello.to/${status.page}`)) : null,
       donatelloManual(status)),
     card('Ключ API',
       el('ol', {}, li('Увійдіть на donatello.to.'), li('Відкрийте ', outsideLink('https://donatello.to/panel/doc-api', 'панель → API'), ' і скопіюйте токен.'),

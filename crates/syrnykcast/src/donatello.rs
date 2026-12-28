@@ -58,6 +58,8 @@ const MAX_HIDDEN: usize = 200;
 const CALLBACK_SECRET_KEY: &str = "donatello_callback";
 /// Settings key of the moment the last callback arrived.
 const CALLBACK_AT_KEY: &str = "donatello_callback_at";
+/// Where the streamers' pages are; the name of a page follows.
+const PAGES: &str = "https://donatello.to/";
 /// Longest donation id accepted from a callback; Donatello's look like `D41-123123`.
 const MAX_PUB_ID_CHARS: usize = 64;
 
@@ -103,7 +105,7 @@ pub struct DonatelloStatus {
     pub connected: bool,
     /// Donatello nickname of the account the key belongs to.
     pub nickname: String,
-    /// The account's Donatello page name.
+    /// The name of the account's Donatello page, ready to stand in an address.
     pub page: String,
     /// Last successful check, Unix milliseconds.
     pub checked_at: i64,
@@ -356,7 +358,7 @@ pub async fn connect(
     let status = DonatelloStatus {
         connected: true,
         nickname: me.nickname,
-        page: me.page,
+        page: page_name(&me.page),
         checked_at: now_ms(),
         error: String::new(),
     };
@@ -594,7 +596,7 @@ async fn read_board(app: &App, token: &str) -> Result<Snapshot, DonatelloError> 
         })
         .collect();
     Ok(Snapshot {
-        page: me.page,
+        page: page_name(&me.page),
         total_amount: whole(&me.donates.total_amount),
         total_count: whole(&me.donates.total_count),
         top,
@@ -673,6 +675,33 @@ pub fn all_donors(app: &App) -> Vec<Supporter> {
         .unwrap_or_default()
 }
 
+/// The name of the streamer's page. Donatello gives either the name alone or the whole address of the
+/// page; an address on any other site is no Donatello page, so it gives an empty name.
+fn page_name(page: &str) -> String {
+    let page = page.trim();
+    let address = if page.contains("://") {
+        page.to_owned()
+    } else if page.starts_with("donatello.to/") || page.starts_with("www.donatello.to/") {
+        format!("https://{page}")
+    } else {
+        format!("{PAGES}{}", page.trim_start_matches('/'))
+    };
+    url::Url::parse(&address)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && matches!(url.host_str(), Some("donatello.to" | "www.donatello.to"))
+        })
+        .map(|url| url.path().trim_matches('/').to_owned())
+        .unwrap_or_default()
+}
+
+/// The address of the page called `name`, as [`page_name`] gives it.
+#[must_use]
+pub fn page_address(name: &str) -> String {
+    format!("{PAGES}{name}")
+}
+
 /// The channel's Donatello page while Donatello is connected and has named it, for the QR code
 /// on the stream screen (В-580).
 #[must_use]
@@ -683,7 +712,7 @@ pub fn page_url(app: &App) -> Option<String> {
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
         .filter(|snapshot| !snapshot.page.is_empty())
-        .map(|snapshot| format!("https://donatello.to/{}", snapshot.page))
+        .map(|snapshot| page_address(&snapshot.page))
 }
 
 /// The board as everybody sees it: hidden donors are left out of both lists.
@@ -718,7 +747,7 @@ fn build_board(snapshot: &Snapshot, visible: &dyn Fn(&str) -> bool) -> Board {
         page_url: if snapshot.page.is_empty() {
             String::new()
         } else {
-            format!("https://donatello.to/{}", snapshot.page)
+            page_address(&snapshot.page)
         },
         total: hryvnias(snapshot.total_amount),
         count: snapshot.total_count,
@@ -851,6 +880,29 @@ mod tests {
         assert_eq!(page.content[0].pub_id, "A1");
         assert!(page.content[0].is_published);
         assert!(page.content[0].message.is_empty());
+    }
+
+    #[test]
+    fn the_page_is_a_name_whether_donatello_gives_the_name_or_the_address() {
+        for given in [
+            "test-channel",
+            " test-channel ",
+            "/test-channel/",
+            "donatello.to/test-channel",
+            "https://donatello.to/test-channel",
+            "http://www.donatello.to/test-channel/?from=api#top",
+        ] {
+            assert_eq!(page_name(given), "test-channel", "{given}");
+        }
+        assert_eq!(page_name(""), "");
+        assert_eq!(page_name("https://donatello.to"), "");
+        assert_eq!(page_name("https://elsewhere.example/test-channel"), "");
+        assert_eq!(page_name("https://donatello.to.example/test-channel"), "");
+        assert_eq!(page_name("javascript://donatello.to/x"), "");
+        assert_eq!(
+            page_address(&page_name("моя сторінка")),
+            "https://donatello.to/%D0%BC%D0%BE%D1%8F%20%D1%81%D1%82%D0%BE%D1%80%D1%96%D0%BD%D0%BA%D0%B0"
+        );
     }
 
     #[test]

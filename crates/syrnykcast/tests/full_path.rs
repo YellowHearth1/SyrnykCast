@@ -451,7 +451,8 @@ async fn donatello_me(headers: HeaderMap) -> axum::response::Response {
         return refusal;
     }
     Json(json!({
-        "nickname": "Тестова сторінка", "pubId": "U1", "page": "test-channel", "isActive": true,
+        // The whole address of the page; some accounts get the name alone.
+        "nickname": "Тестова сторінка", "pubId": "U1", "page": "https://donatello.to/test-channel", "isActive": true,
         "isPublic": true, "donates": {"totalAmount": 300, "totalCount": 1}, "createdAt": "2024-01-01 10:00:00"
     }))
     .into_response()
@@ -2317,6 +2318,7 @@ async fn donatello_donations_become_support_notices_once() {
 
     let (_, state) = owner.get("/api/v1/admin/donatello").await;
     assert_eq!(state["connected"], true);
+    assert_eq!(state["page"], "test-channel", "the panel builds the link");
 
     // The QR codes for the stream screen (В-580): the Donatello page once it is connected.
     let codes = stranger.get("/api/v1/qr").await.1;
