@@ -67,7 +67,7 @@ inputs.
 | The program API `/api/v1/app/…` (RustTheater, the app) | a token, JSON | whoever found the token | a token per program, `no-store`, only the token's name and number in the log | a token works until it is revoked |
 | OBS widgets | — | anyone with the widget's address | widgets only read events without names or personal data | — |
 | Webhooks and outgoing notifications | addresses from the owner | SSRF | `GuardedClient`; only the owner allows a private address with a separate box | — |
-| The Donatello callback | the donation JSON | anyone: forge a donation | accepted only with the secret `X-Key` header | — |
+| The Donatello callback | the donation JSON | anyone: forge a donation; the same donation sent again | accepted only with the secret `X-Key` header; a donation shows once even when the chat has already dropped its line: the ids of the last 500 shown donations are remembered apart from the chat, for the other services too | — |
 | The Ko-fi webhook | a form with JSON in the `data` field | anyone: forge a donation | accepted only with the owner's token from Ko-fi (`verification_token`), constant-time comparison; the amount only digits, the number only letters, digits and a hyphen | Ko-fi does not sign the request: whoever knows the token can forge a donation |
 | The Buy Me a Coffee webhook | the event JSON | anyone: forge a donation | an HMAC-SHA256 signature of the whole body with the owner's key (`X-Signature-Sha256`), constant-time comparison; the amount only digits | — |
 | The setup wizard and the local door | requests to 127.0.0.1 | another site in the owner's browser | only 127.0.0.1, a `Host` check, a random token, the code after `#`, constant-time comparison | — |

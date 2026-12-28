@@ -5,7 +5,7 @@ use crate::crypto::random_id;
 use crate::filter_queue::{self, Catch, CatchReason};
 use crate::moderation::{self, SanctionKind, SanctionRequest, Target};
 use crate::people::Viewer;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::sync::PoisonError;
@@ -1127,13 +1127,61 @@ pub struct Donation {
     pub source: &'static str,
 }
 
+/// Settings key of the donations shown lately.
+const SHOWN_KEY: &str = "donations_shown";
+/// How many of them are remembered: more than a busy day brings.
+const SHOWN_LIMIT: usize = 500;
+
+/// Ids of the donations shown lately, oldest first.
+fn donations_shown(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SHOWN_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
+/// Adds a donation to those shown lately.
+fn note_donation_shown(db: &mut Connection, id: String) -> rusqlite::Result<()> {
+    let transaction = db.transaction()?;
+    let mut shown = donations_shown(&transaction)?;
+    shown.retain(|known| *known != id);
+    shown.push(id);
+    let extra = shown.len().saturating_sub(SHOWN_LIMIT);
+    shown.drain(..extra);
+    transaction.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (SHOWN_KEY, serde_json::to_string(&shown).unwrap_or_default()),
+    )?;
+    transaction.commit()
+}
+
 /// Shows a donation as a «Підтримка» notice in chat; the on-screen alerts show it like a Super
 /// Chat, and the other platforms get it by the same relay settings as other notices. The donor's
 /// name and words pass the site's word filter: a name that does not pass becomes «Анонім».
 ///
+/// The same donation shows once. The chat keeps a line for as long as the streamer chose, a day by
+/// default, while a service may send a donation again later than that, so the ids of the last
+/// donations are remembered apart from the chat.
+///
 /// # Errors
 /// Fails when the message cannot be stored.
 pub async fn announce_donation(app: &App, donation: Donation) -> Result<(), AppError> {
+    let id = donation.id.clone();
+    let shown = app
+        .db
+        .run(move |db| Ok(donations_shown(db)?.contains(&id)))
+        .await?;
+    if shown {
+        return Ok(());
+    }
+    let id = donation.id.clone();
     let rules = app.word_rules();
     let name_is_clean =
         rules.check(&donation.name, Platform::SyrnykCast).action == WordAction::Allow;
@@ -1178,7 +1226,9 @@ pub async fn announce_donation(app: &App, donation: Donation) -> Result<(), AppE
         sticker: None,
         clip: None,
     };
-    publish_and_relay(app, message, false).await
+    publish_and_relay(app, message, false).await?;
+    app.db.run(move |db| note_donation_shown(db, id)).await?;
+    Ok(())
 }
 
 /// Thanks a viewer in chat for a subscription given to someone else (В-433, В-434).
