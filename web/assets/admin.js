@@ -1941,19 +1941,31 @@ async function supportBoardCard() {
         hidden = isHidden(donor.name) ? hidden.filter((item) => key(item) !== key(donor.name)) : [...hidden, donor.name];
         if (await save()) draw();
       } })));
-    const others = hidden.filter((name) => !donors.some((donor) => key(donor.name) === key(name)));
+    const listed = (name) => donors.some((donor) => key(donor.name) === key(name));
+    const gone = hidden.filter((name) => !listed(name));
+    const recent = (settings.others || []).filter((name) => !isHidden(name));
     list.replaceChildren(...(rows.length ? rows : [el('p', { class: 'note', text: 'Donatello ще не віддав список донатерів. Він оновлюється раз на хвилину.' })]),
-      ...others.map((name) => el('div', { class: 'list-row donor-row is-hidden' }, el('span', { class: 'grow', text: name }), el('span', { class: 'note', text: 'приховано' }),
+      ...recent.map((name) => el('div', { class: 'list-row donor-row' }, el('span', { class: 'grow', text: name }), el('span', { class: 'note', text: 'з останніх донатів' }),
+        el('button', { type: 'button', text: 'Приховати', onclick: async () => { hidden = [...hidden, name]; if (await save()) draw(); } }))),
+      ...gone.map((name) => el('div', { class: 'list-row donor-row is-hidden' }, el('span', { class: 'grow', text: name }), el('span', { class: 'note', text: 'приховано' }),
         el('button', { type: 'button', text: 'Повернути', onclick: async () => { hidden = hidden.filter((item) => key(item) !== key(name)); if (await save()) draw(); } }))));
   };
+  const byName = input('', { maxLength: 40, placeholder: 'Ім\'я, як у Donatello' });
+  const hideByName = el('button', { type: 'button', text: 'Приховати', onclick: async () => {
+    const name = byName.value.trim();
+    if (!name) { flash('Впишіть ім\'я донатера.', true); return; }
+    if (!hidden.some((item) => key(item) === key(name))) hidden = [...hidden, name];
+    if (await save()) { byName.value = ''; draw(); }
+  } });
   draw();
   shown.box.addEventListener('change', save);
   return card('Дошка донатерів під етером',
-    el('p', { text: 'Картка показує суму всіх донатів, десятку найщедріших і п\'ять останніх публічних донатів. Дані йдуть з Donatello раз на хвилину.' }),
+    el('p', { text: 'Картка показує суму всіх донатів, десятку найщедріших і п\'ять останніх публічних донатів. Дані йдуть з Donatello раз на хвилину. Більше ніж десятьох найщедріших Donatello сайтові не називає, тож якщо когось із них приховати, у картці буде менше людей.' }),
     shown,
     el('h3', { text: 'Кого не показувати' }),
-    el('p', { class: 'note', text: 'Натисніть «Приховати» біля людини, і вона зникне з обох списків на сайті. На самому Donatello нічого не змінюється.' }),
+    el('p', { class: 'note', text: 'Натисніть «Приховати» біля людини, і вона зникне з обох списків на сайті. На самому Donatello нічого не змінюється. Тут видно лише десятьох найщедріших і тих, хто донатив останнім часом: решту можна приховати за іменем.' }),
     list,
+    field('Приховати за іменем', byName), el('div', { class: 'row' }, hideByName),
     question('Хочу зробити свою гру чи віджет на цих даних', el('p', {}, 'Сторінка ', code('/api/v1/donatello/board'), ' вашого сайту віддає ці самі дані у форматі JSON (без прихованих людей): ',
       code('total'), ', ', code('count'), ', ', code('top'), ' (ім\'я й сума), ', code('recent'), ' і ', code('page_url'), '. Її можна читати зі своєї сторінки чи гри без ключа.')));
 }
@@ -2193,7 +2205,7 @@ async function donatelloPanel() {
       el('p', { class: 'note', text: 'Кожен новий донат з\'являється в чаті рядком «Підтримка», а на Twitch і YouTube іде так само, як інші сповіщення каналу. Сповіщення на екрані етеру показує віджет самого Donatello, налаштований на donatello.to; наші сповіщення можна ввімкнути в розділі «Сповіщення», якщо прибрати віджет Donatello з OBS.' }),
       state, status?.error ? el('p', { class: 'err', text: status.error }) : null,
       status?.error ? donatelloAiReport(status.error) : null,
-      status?.page ? el('p', {}, 'Сторінка для донатів: ', outsideLink(`https://donatello.to/${encodeURIComponent(status.page)}`, `donatello.to/${status.page}`)) : null,
+      status?.page ? el('p', {}, 'Сторінка для донатів: ', outsideLink(`https://donatello.to/${status.page}`, `donatello.to/${status.page}`)) : null,
       donatelloManual(status)),
     card('Ключ API',
       el('ol', {}, li('Увійдіть на donatello.to.'), li('Відкрийте ', outsideLink('https://donatello.to/panel/doc-api', 'панель → API'), ' і скопіюйте токен.'),

@@ -12,8 +12,9 @@
 //! a change in their fields shows up as a clear error right away instead of silent missing alerts.
 
 use crate::app::{App, AppError};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -38,8 +39,9 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 const MAX_KEY_CHARS: usize = 200;
 /// Longest donor name shown.
 pub(crate) const MAX_NAME_CHARS: usize = 40;
-/// Longest donation message shown.
-pub(crate) const MAX_MESSAGE_CHARS: usize = 300;
+/// Longest donation message kept, the same as a chat message of a new site: the donor paid for
+/// these words, so the chat shows them whole. The alert in OBS shows less (`alert-message.js`).
+pub(crate) const MAX_MESSAGE_CHARS: usize = 1_000;
 /// Name shown when the donor hid it or it did not pass the word filter.
 pub(crate) const ANONYMOUS: &str = "Анонім";
 /// Settings key of the donors the streamer hides from the board (В-404).
@@ -58,8 +60,12 @@ const MAX_HIDDEN: usize = 200;
 const CALLBACK_SECRET_KEY: &str = "donatello_callback";
 /// Settings key of the moment the last callback arrived.
 const CALLBACK_AT_KEY: &str = "donatello_callback_at";
+/// Where the streamers' pages are; the name of a page follows.
+const PAGES: &str = "https://donatello.to/";
 /// Longest donation id accepted from a callback; Donatello's look like `D41-123123`.
 const MAX_PUB_ID_CHARS: usize = 64;
+/// Starts the id this server gives a donation that came from Donatello without one.
+const OWN_ID: &str = "own-";
 
 /// Saving or using the key failed.
 #[derive(Debug, Error)]
@@ -103,7 +109,7 @@ pub struct DonatelloStatus {
     pub connected: bool,
     /// Donatello nickname of the account the key belongs to.
     pub nickname: String,
-    /// The account's Donatello page name.
+    /// The name of the account's Donatello page, ready to stand in an address.
     pub page: String,
     /// Last successful check, Unix milliseconds.
     pub checked_at: i64,
@@ -126,6 +132,8 @@ struct Snapshot {
     page: String,
     total_amount: i64,
     total_count: i64,
+    /// The most generous donors with their totals. Donatello gives only ten of them, so this is
+    /// never everybody who gave.
     top: Vec<(String, i64)>,
     recent: Vec<Supporter>,
     updated_at: i64,
@@ -143,7 +151,8 @@ pub struct Board {
     pub total: String,
     /// Number of donations.
     pub count: i64,
-    /// The most generous donors.
+    /// The most generous donors: ten at most, and fewer when the streamer hid some of them, because
+    /// Donatello names no one after the tenth.
     pub top: Vec<Supporter>,
     /// The latest public donations.
     pub recent: Vec<Supporter>,
@@ -205,6 +214,7 @@ struct Totals {
     total_count: Value,
 }
 
+/// Donatello's list of donors: only the ten who gave most, whatever the page asked for.
 #[derive(Deserialize)]
 struct ClientList {
     #[serde(default)]
@@ -253,18 +263,28 @@ struct DonationPage {
     content: Vec<Donation>,
 }
 
+/// Text that Donatello may also leave out or send as `null`.
+fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Donation {
+    /// Donatello's number of the donation; some come without one, see [`Donation::numbered`].
+    #[serde(default, deserialize_with = "text")]
     pub_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     client_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     message: String,
     #[serde(default)]
     amount: Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     currency: String,
+    /// When it was made; only tells donations without a number apart.
+    #[serde(default)]
+    created_at: Value,
     /// Read as the donor's or streamer's choice to show the donation publicly; when it is false
     /// the name and words stay hidden and only the amount is shown.
     #[serde(default = "shown")]
@@ -278,6 +298,25 @@ struct Donation {
 }
 
 impl Donation {
+    /// Gives a donation without a number one of its own, made of what never changes in it: the time,
+    /// the donor, the words and the sum. Otherwise all of them would share the empty number, and
+    /// every one after the first would pass for seen.
+    fn numbered(mut self) -> Self {
+        self.pub_id = self.pub_id.trim().to_owned();
+        if self.pub_id.is_empty() {
+            let parts = json!([
+                self.created_at,
+                self.client_name,
+                self.message,
+                self.amount,
+                self.currency
+            ]);
+            let digest = Sha256::digest(parts.to_string().as_bytes());
+            self.pub_id = format!("{OWN_ID}{}", hex::encode(&digest[..12]));
+        }
+        self
+    }
+
     /// The name of the Donatello collection the donation was made to; empty for none.
     fn collection(&self) -> &str {
         [&self.goal, &self.goal_widget_name]
@@ -324,6 +363,7 @@ pub async fn connect(
     // A new key for a page watched before: what came since the last check still tops wallets up.
     let known: Vec<String> = app.load_setting(SEEN_KEY).await?.unwrap_or_default();
     let mut seen: VecDeque<String> = known.into();
+    adopt_unnumbered(&page, &mut seen);
     if !seen.is_empty() {
         for donation in page.iter().filter(|one| !seen.contains(&one.pub_id)) {
             credit(app, donation).await?;
@@ -356,7 +396,7 @@ pub async fn connect(
     let status = DonatelloStatus {
         connected: true,
         nickname: me.nickname,
-        page: me.page,
+        page: page_name(&me.page),
         checked_at: now_ms(),
         error: String::new(),
     };
@@ -438,10 +478,30 @@ async fn watch(app: Arc<App>, token: String, mut seen: VecDeque<String>) {
     }
 }
 
+/// Versions before the ids of [`Donation::numbered`] noted all donations without a number as one empty
+/// id. Those on the first page now were seen or missed long ago: they are noted under their own
+/// ids, so none of them shows as new. Returns whether there was such a note.
+fn adopt_unnumbered(page: &[Donation], seen: &mut VecDeque<String>) -> bool {
+    let before = seen.len();
+    seen.retain(|id| !id.is_empty());
+    if seen.len() == before {
+        return false;
+    }
+    for donation in page.iter().rev() {
+        if donation.pub_id.starts_with(OWN_ID) && !seen.contains(&donation.pub_id) {
+            seen.push_back(donation.pub_id.clone());
+        }
+    }
+    true
+}
+
 /// Announces the donations not seen before, oldest first.
 async fn check(app: &App, token: &str, seen: &mut VecDeque<String>) -> Result<(), DonatelloError> {
-    let mut fresh: Vec<Donation> = latest(app, token, 0)
-        .await?
+    let page = latest(app, token, 0).await?;
+    if adopt_unnumbered(&page, seen) {
+        app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
+    }
+    let mut fresh: Vec<Donation> = page
         .into_iter()
         .filter(|donation| !seen.contains(&donation.pub_id))
         .collect();
@@ -540,11 +600,18 @@ pub(crate) fn without_code(message: &str) -> String {
         .join(" ")
 }
 
+/// The donor's words as the chat shows them: without the subscription code and hidden characters,
+/// and ending at a word with «…» when they are longer than [`MAX_MESSAGE_CHARS`].
+pub(crate) fn donor_words(message: &str) -> String {
+    let clean = shorten(&without_code(message), usize::MAX);
+    syrnyk_core::relay::shorten_with_note(&clean, MAX_MESSAGE_CHARS, None)
+}
+
 async fn announce(app: &App, donation: Donation) -> Result<(), AppError> {
     let (name, words) = if donation.is_published {
         (
             shorten(&donation.client_name, MAX_NAME_CHARS),
-            shorten(&without_code(&donation.message), MAX_MESSAGE_CHARS),
+            donor_words(&donation.message),
         )
     } else {
         (String::new(), String::new())
@@ -594,7 +661,7 @@ async fn read_board(app: &App, token: &str) -> Result<Snapshot, DonatelloError> 
         })
         .collect();
     Ok(Snapshot {
-        page: me.page,
+        page: page_name(&me.page),
         total_amount: whole(&me.donates.total_amount),
         total_count: whole(&me.donates.total_count),
         top,
@@ -652,9 +719,9 @@ pub async fn show_board(app: &App, shown: bool) -> Result<(), AppError> {
     app.save_setting(BOARD_KEY, &shown).await
 }
 
-/// Every donor Donatello listed, with totals, for the panel where the streamer hides people.
+/// The ten donors Donatello listed, with totals, for the panel where the streamer hides people.
 #[must_use]
-pub fn all_donors(app: &App) -> Vec<Supporter> {
+pub fn top_donors(app: &App) -> Vec<Supporter> {
     app.donatello
         .snapshot
         .lock()
@@ -673,6 +740,63 @@ pub fn all_donors(app: &App) -> Vec<Supporter> {
         .unwrap_or_default()
 }
 
+/// Names from the latest public donations that are not among [`top_donors`]: the board shows these
+/// people too, so the streamer has to be able to hide them.
+#[must_use]
+pub fn other_donors(app: &App) -> Vec<String> {
+    app.donatello
+        .snapshot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(others)
+        .unwrap_or_default()
+}
+
+fn others(snapshot: &Snapshot) -> Vec<String> {
+    let mut known: Vec<String> = snapshot
+        .top
+        .iter()
+        .map(|(name, _)| name_key(name))
+        .collect();
+    let mut names = Vec::new();
+    for supporter in &snapshot.recent {
+        let key = name_key(&supporter.name);
+        if !known.contains(&key) {
+            known.push(key);
+            names.push(supporter.name.clone());
+        }
+    }
+    names
+}
+
+/// The name of the streamer's page. Donatello gives either the name alone or the whole address of the
+/// page; an address on any other site is no Donatello page, so it gives an empty name.
+fn page_name(page: &str) -> String {
+    let page = page.trim();
+    let address = if page.contains("://") {
+        page.to_owned()
+    } else if page.starts_with("donatello.to/") || page.starts_with("www.donatello.to/") {
+        format!("https://{page}")
+    } else {
+        format!("{PAGES}{}", page.trim_start_matches('/'))
+    };
+    url::Url::parse(&address)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && matches!(url.host_str(), Some("donatello.to" | "www.donatello.to"))
+        })
+        .map(|url| url.path().trim_matches('/').to_owned())
+        .unwrap_or_default()
+}
+
+/// The address of the page called `name`, as [`page_name`] gives it.
+#[must_use]
+pub fn page_address(name: &str) -> String {
+    format!("{PAGES}{name}")
+}
+
 /// The channel's Donatello page while Donatello is connected and has named it, for the QR code
 /// on the stream screen (В-580).
 #[must_use]
@@ -683,7 +807,7 @@ pub fn page_url(app: &App) -> Option<String> {
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
         .filter(|snapshot| !snapshot.page.is_empty())
-        .map(|snapshot| format!("https://donatello.to/{}", snapshot.page))
+        .map(|snapshot| page_address(&snapshot.page))
 }
 
 /// The board as everybody sees it: hidden donors are left out of both lists.
@@ -718,7 +842,7 @@ fn build_board(snapshot: &Snapshot, visible: &dyn Fn(&str) -> bool) -> Board {
         page_url: if snapshot.page.is_empty() {
             String::new()
         } else {
-            format!("https://donatello.to/{}", snapshot.page)
+            page_address(&snapshot.page)
         },
         total: hryvnias(snapshot.total_amount),
         count: snapshot.total_count,
@@ -755,7 +879,7 @@ async fn latest(app: &App, token: &str, page: u32) -> Result<Vec<Donation>, Dona
     .await?;
     let page: DonationPage = serde_json::from_value(answer)
         .map_err(|error| DonatelloError::Unexpected(format!("donates: {error}")))?;
-    Ok(page.content)
+    Ok(page.content.into_iter().map(Donation::numbered).collect())
 }
 
 async fn get(
@@ -831,7 +955,6 @@ fn hidden_character(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn amounts_read_as_people_write_them() {
@@ -854,9 +977,103 @@ mod tests {
     }
 
     #[test]
+    fn the_page_is_a_name_whether_donatello_gives_the_name_or_the_address() {
+        for given in [
+            "test-channel",
+            " test-channel ",
+            "/test-channel/",
+            "donatello.to/test-channel",
+            "https://donatello.to/test-channel",
+            "http://www.donatello.to/test-channel/?from=api#top",
+        ] {
+            assert_eq!(page_name(given), "test-channel", "{given}");
+        }
+        assert_eq!(page_name(""), "");
+        assert_eq!(page_name("https://donatello.to"), "");
+        assert_eq!(page_name("https://elsewhere.example/test-channel"), "");
+        assert_eq!(page_name("https://donatello.to.example/test-channel"), "");
+        assert_eq!(page_name("javascript://donatello.to/x"), "");
+        assert_eq!(
+            page_address(&page_name("моя сторінка")),
+            "https://donatello.to/%D0%BC%D0%BE%D1%8F%20%D1%81%D1%82%D0%BE%D1%80%D1%96%D0%BD%D0%BA%D0%B0"
+        );
+    }
+
+    #[test]
+    fn long_words_stay_whole_and_too_long_ones_end_at_a_word() {
+        let long = "слово ".repeat(100);
+        assert_eq!(donor_words(&long), long.trim());
+        let too_long = donor_words(&format!("SC-7F3K9Q {}", "слово ".repeat(400)));
+        assert!(too_long.chars().count() <= MAX_MESSAGE_CHARS);
+        assert!(too_long.ends_with("слово…"), "{too_long}");
+        assert!(!too_long.contains("SC-"));
+    }
+
+    #[test]
+    fn donations_without_a_number_are_told_apart() {
+        let read = |donations: Value| -> Vec<Donation> {
+            serde_json::from_value::<DonationPage>(json!({ "content": donations }))
+                .unwrap()
+                .content
+                .into_iter()
+                .map(Donation::numbered)
+                .collect()
+        };
+        let donation = |id: Value, name: Value, at: &str| json!({"pubId": id, "clientName": name, "message": null, "amount": 50, "currency": "UAH", "createdAt": at});
+        let list = json!([
+            donation(json!("D1-1"), json!("Оля"), "2026-12-01 10:00:00"),
+            donation(json!(""), json!("Оля"), "2026-12-01 10:00:00"),
+            donation(json!("  "), json!("Оля"), "2026-12-01 10:05:00"),
+            donation(Value::Null, json!("Тарас"), "2026-12-01 10:05:00"),
+            {"amount": 50, "createdAt": "2026-12-01 10:06:00"},
+        ]);
+        let page = read(list.clone());
+        assert_eq!(page[0].pub_id, "D1-1");
+        let mut ids: Vec<&str> = page.iter().map(|one| one.pub_id.as_str()).collect();
+        assert!(ids[1..].iter().all(|id| id.starts_with(OWN_ID)), "{ids:?}");
+        // The same list read again gives the same ids.
+        assert!(
+            read(list)
+                .iter()
+                .map(|one| one.pub_id.as_str())
+                .eq(ids.iter().copied())
+        );
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 5);
+
+        // A site updated from an older version has noted them all as one empty number.
+        let mut seen = VecDeque::from(["D0-1".to_owned(), String::new()]);
+        assert!(adopt_unnumbered(&page, &mut seen));
+        assert_eq!(seen.len(), 5);
+        assert!(!seen.contains(&"D1-1".to_owned()), "a numbered one is new");
+        assert!(!adopt_unnumbered(&page, &mut seen));
+    }
+
+    #[test]
     fn names_lose_control_characters_and_extra_length() {
         assert_eq!(shorten("  Оля\u{202e}\n ", 40), "Оля");
         assert_eq!(shorten(&"я".repeat(60), MAX_NAME_CHARS).chars().count(), 40);
+    }
+
+    #[test]
+    fn donors_beyond_the_ten_are_named_from_the_latest_donations() {
+        let recent = |name: &str| Supporter {
+            name: name.into(),
+            amount: "50\u{a0}₴".into(),
+        };
+        let snapshot = Snapshot {
+            top: vec![("Оля".into(), 1_500), ("Тарас".into(), 100)],
+            recent: vec![
+                recent("Марко"),
+                recent("оля"),
+                recent("Ірина"),
+                recent("МАРКО"),
+            ],
+            ..Snapshot::default()
+        };
+        assert_eq!(others(&snapshot), ["Марко", "Ірина"]);
+        assert!(others(&Snapshot::default()).is_empty());
     }
 
     #[test]
@@ -960,15 +1177,18 @@ pub enum CallbackError {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CallbackBody {
+    #[serde(default, deserialize_with = "text")]
     pub_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     client_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     message: String,
     #[serde(default)]
     amount: Value,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     currency: String,
+    #[serde(default)]
+    created_at: Value,
     /// The donation may be shown with its name and words.
     #[serde(default = "shown")]
     show: bool,
@@ -1043,8 +1263,19 @@ pub async fn receive_callback(
     }
     let body: CallbackBody = serde_json::from_slice(body).map_err(|_| CallbackError::Malformed)?;
     let pub_id = body.pub_id.trim();
-    if pub_id.is_empty()
-        || pub_id.chars().count() > MAX_PUB_ID_CHARS
+    if pub_id.is_empty() {
+        // An empty object or another event is no donation, with a number or without.
+        if whole(&body.amount) <= 0 {
+            return Err(CallbackError::Malformed);
+        }
+        // Without a number the callback and the regular check could take one donation for two, so
+        // while the check works, it alone brings such a donation, a few seconds later.
+        if status(app).is_some() {
+            app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;
+            return Ok(());
+        }
+    }
+    if pub_id.chars().count() > MAX_PUB_ID_CHARS
         || !pub_id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -1057,10 +1288,12 @@ pub async fn receive_callback(
         message: body.message,
         amount: body.amount,
         currency: body.currency,
+        created_at: body.created_at,
         is_published: body.show,
         goal: body.goal,
         goal_widget_name: body.goal_widget_name,
-    };
+    }
+    .numbered();
     credit(app, &donation).await?;
     announce(app, donation).await?;
     app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;

@@ -65,7 +65,8 @@ Safeguards:
 - The site accepts a donation only with the right key in the `X-Key` header; without it or with another key it answers
   «not allowed». Callbacks that are off look like an address that does not exist.
 - One donation never appears twice: the callback and the ordinary check recognise it by Donatello's number (`pubId`).
-  So the check every 10 seconds stays as a fallback and picks up donations that arrived while the site was off (if the
+  When the API key is saved, a donation without a number is shown only by the ordinary check, so it appears a few seconds
+  later. So the check every 10 seconds stays as a fallback and picks up donations that arrived while the site was off (if the
   API key is saved).
 - Do not show the key on stream: whoever knows it can send fake donations to the site. If that happens, press
   **«Створити новий ключ»** (Create a new key) and paste the new one into Donatello; the old one stops working at once.
@@ -77,6 +78,8 @@ Safeguards:
   Each donation appears once, even after the server restarts.
 - The donation's name and text pass the site's word filter. If the name does not pass, the chat shows «Анонім»
   (Anonymous).
+- The chat shows a donation's text whole, up to 1000 characters. An alert in OBS holds up to 500 characters: a longer
+  text ends at a whole word with «…». Twitch and YouTube have limits of their own, so the line may be shorter there.
 - A donation marked in Donatello as unpublished is shown without the name and text: «Анонім» and the amount.
 - If Donatello is unavailable or refuses the key, the **Donatello** section shows an explanation, and the server tries
   again less and less often (up to five minutes between tries).

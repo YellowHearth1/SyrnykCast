@@ -1500,7 +1500,8 @@ pub(super) async fn donatello_board(State(app): State<Arc<App>>) -> ApiResult<Js
     )?))
 }
 
-/// What the panel needs to set up the board: whether it is shown, who is hidden, and every donor.
+/// What the panel needs to set up the board: whether it is shown, who is hidden, the ten donors
+/// Donatello lists and the other names from the latest donations.
 async fn donatello_board_settings(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -1509,7 +1510,8 @@ async fn donatello_board_settings(
     Ok(Json(json!({
         "shown": crate::donatello::board_shown(&app).await?,
         "hidden": crate::donatello::hidden(&app).await?,
-        "donors": crate::donatello::all_donors(&app),
+        "donors": crate::donatello::top_donors(&app),
+        "others": crate::donatello::other_donors(&app),
     })))
 }
 

@@ -84,6 +84,9 @@
 - Сповіщення в реальному часі: опитування `https://donatello.to/widget/{widget_id}/token/{token}/info`.
 - Поля донату: `clientName`, `message`, `amount`, `currency`, `source`, `image`, `sound`, `video`, `interactionMedia`,
   `interactionMediaStartTime`, `goalWidgetName`, `manuallyApproved`, `ban`, `isPublished`.
+- У справжніх відповідях (грудень 2026): `page` у `/me` буває і назвою, і повною адресою сторінки; `pubId` буває порожнім;
+  назва збору приходить разом із шаблонами у фігурних дужках; `message` буває довшим за 300 знаків; `/clients` називає
+  лише десятьох найщедріших.
 
 ## Донати й збори (перевірено 5 грудня 2026)
 

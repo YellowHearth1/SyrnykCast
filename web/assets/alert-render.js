@@ -7,6 +7,7 @@
 import { fontFamily } from './fonts.js';
 import { icon } from './common.js';
 import { withOwnFlags } from './own-emoji.js';
+import { alertWords } from './alert-message.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 export const PLATFORM_NAMES = { twitch: 'Twitch', youtube: 'YouTube', syrnykcast: 'SyrnykCast' };
@@ -297,7 +298,7 @@ export async function buildCard(settings, style, alert) {
     const comment = document.createElement('div');
     comment.className = 'alert-comment';
     // 🇧🇾 and 🇷🇺 show as the site's own pictures, as in the chat (В-660, В-661).
-    comment.append(...withOwnFlags(alert.values.message));
+    comment.append(...withOwnFlags(alertWords(alert.values.message)));
     body.append(comment);
   }
   node.append(media, body);

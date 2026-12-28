@@ -451,7 +451,8 @@ async fn donatello_me(headers: HeaderMap) -> axum::response::Response {
         return refusal;
     }
     Json(json!({
-        "nickname": "Тестова сторінка", "pubId": "U1", "page": "test-channel", "isActive": true,
+        // The whole address of the page; some accounts get the name alone.
+        "nickname": "Тестова сторінка", "pubId": "U1", "page": "https://donatello.to/test-channel", "isActive": true,
         "isPublic": true, "donates": {"totalAmount": 300, "totalCount": 1}, "createdAt": "2024-01-01 10:00:00"
     }))
     .into_response()
@@ -2321,14 +2322,30 @@ async fn donatello_donations_become_support_notices_once() {
     assert_eq!(hidden["message"]["author"], "Анонім");
     assert_eq!(hidden["message"]["text"], "");
 
+    // Donations without a number are not taken for one another.
+    for message in ["перший без номера", "другий без номера"] {
+        h.mock
+            .lock()
+            .unwrap()
+            .donations
+            .insert(0, donation("", "Марко", message, 10, true));
+        let shown = expect(&mut staff, |frame| {
+            frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+        })
+        .await;
+        assert_eq!(shown["message"]["text"], message);
+    }
+
     // Later checks announce nothing twice, and the old donation never appears.
     tokio::time::sleep(Duration::from_millis(700)).await;
     let messages = owner.get("/api/v1/chat/history").await.1.to_string();
     assert_eq!(messages.matches("На мікрофон!").count(), 1, "{messages}");
+    assert_eq!(messages.matches("без номера").count(), 2, "{messages}");
     assert!(!messages.contains("давній донат"));
 
     let (_, state) = owner.get("/api/v1/admin/donatello").await;
     assert_eq!(state["connected"], true);
+    assert_eq!(state["page"], "test-channel", "the panel builds the link");
 
     // The QR codes for the stream screen (В-580): the Donatello page once it is connected.
     let codes = stranger.get("/api/v1/qr").await.1;
@@ -2352,6 +2369,9 @@ async fn donatello_donations_become_support_notices_once() {
     let settings = owner.get("/api/v1/admin/donatello/board").await.1;
     assert_eq!(settings["shown"], false);
     assert_eq!(settings["donors"][0]["name"], "Колишній");
+    // Donatello lists only the most generous, so the rest are named from the latest donations.
+    assert_eq!(settings["donors"].as_array().unwrap().len(), 3);
+    assert!(!settings.to_string().contains("Справжнє"), "{settings}");
     let turn_on = json!({"shown": true, "hidden": ["  КОЛИШНІЙ "]});
     assert_eq!(
         stranger
@@ -13048,6 +13068,32 @@ async fn donatello_callbacks_bring_donations_at_once_and_only_once() {
         .unwrap();
     assert_eq!(junk.status(), 400);
 
+    // A donation without a number shows once too, however often it is sent; an empty object is none.
+    let send = async |body: Value| {
+        donatello
+            .post(&callback)
+            .header("X-Key", &key)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let unnumbered = |message: &str| json!({"pubId": "", "clientName": "Ірина", "message": message, "amount": "30", "currency": "UAH", "show": true, "createdAt": "1795359100"});
+    assert_eq!(send(json!({})).await, 400);
+    for message in ["без номера", "без номера", "ще один без номера"]
+    {
+        assert_eq!(send(unnumbered(message)).await, 200);
+    }
+    for message in ["без номера", "ще один без номера"] {
+        let shown = expect(&mut staff, |frame| {
+            frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+        })
+        .await;
+        assert_eq!(shown["message"]["text"], message, "{shown}");
+    }
+
     // The same donation again, by callback and by the regular check, is not shown twice.
     assert_eq!(
         donatello
@@ -13073,6 +13119,15 @@ async fn donatello_callbacks_bring_donations_at_once_and_only_once() {
     assert_eq!(messages.matches("Крутий стрім").count(), 1, "{messages}");
     let setup = owner.get("/api/v1/admin/donatello/callback").await.1;
     assert!(setup["last_at"].as_i64().unwrap() > 0, "{setup}");
+    // With the regular check on, a donation without a number waits for the check, which is the only
+    // one to show it: the two write its time in different ways.
+    assert_eq!(send(unnumbered("через перевірку")).await, 200);
+    let mut listed = donation("", "Ірина", "через перевірку", 30, true);
+    listed["pubId"] = Value::Null;
+    h.mock.lock().unwrap().donations.insert(0, listed);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let messages = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert_eq!(messages.matches("через перевірку").count(), 1, "{messages}");
 
     // Turned off, the address answers as if it were not there.
     assert_eq!(
