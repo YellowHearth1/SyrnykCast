@@ -8563,6 +8563,8 @@ async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
     changed["kinds"]["raid"]["variants"] =
         json!([{"label": "  Великий рейд ", "min_count": 50, "particles": "fireworks"}]);
     changed["custom_css"] = json!(".alert-title { letter-spacing: .1em; }");
+    // A place on the scene for raids alone, and numbers no scene has (В-705).
+    changed["kinds"]["raid"]["place"] = json!({"x": 1888, "y": 5000, "hold_x": "end", "hold_y": "end", "scale": 1000, "rotate": -15});
     assert_eq!(
         viewer.put("/api/v1/admin/alerts", changed.clone()).await.0,
         403
@@ -8571,6 +8573,10 @@ async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
     let mut sneaky = changed.clone();
     sneaky["look"]["font"] = json!("x\"; } body { display: none");
     assert_eq!(owner.put("/api/v1/admin/alerts", sneaky).await.0, 400);
+    // A side that does not exist is no place.
+    let mut nowhere = changed.clone();
+    nowhere["place"] = json!({"x": 0, "y": 0, "hold_x": "left", "hold_y": "top", "scale": 100});
+    assert_eq!(owner.put("/api/v1/admin/alerts", nowhere).await.0, 422);
     let mut broken = changed.clone();
     broken["kinds"]["gift"]["template"] = json!("{name} дарує {подарунки}");
     let (status, refusal) = owner.put("/api/v1/admin/alerts", broken).await;
@@ -8589,6 +8595,11 @@ async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
         "Великий рейд"
     );
     assert_eq!(saved["look"]["font"], "JetBrains Mono");
+    assert_eq!(
+        saved["kinds"]["raid"]["place"],
+        json!({"x": 1888, "y": 1080, "hold_x": "end", "hold_y": "end", "scale": 300, "rotate": -15})
+    );
+    assert!(saved["place"].is_null() && saved["film_place"].is_null());
     expect(&mut overlay, |frame| frame["t"] == "alerts_changed").await;
     // The own CSS is a style sheet of this site, so the strict CSP stays as it is.
     let style = anonymous

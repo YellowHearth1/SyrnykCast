@@ -45,6 +45,7 @@ English gloss.
 35. [Chat read aloud](tts.md): chosen messages read by your computer's voice, heard only by you.
 36. [The server on an old computer](weak-computer.md): what the server takes between and during streams, and what helps when there is little to spare.
 37. [New patrons from Patreon](patreon.md): each new pledge in the chat the same second, only with the service's signature; a charge gives a tier of the site to a patron who signed in with Patreon.
+38. [Alerts on the stream](alerts.md): adding them to OBS, the constructor of their place and size on the scene, a place of its own for every kind.
 
 ## Sign-in and platforms
 

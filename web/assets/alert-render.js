@@ -7,6 +7,7 @@
 import { fontFamily } from './fonts.js';
 import { icon } from './common.js';
 import { withOwnFlags } from './own-emoji.js';
+import { chosenPlace, standAt } from './alert-place.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 export const PLATFORM_NAMES = { twitch: 'Twitch', youtube: 'YouTube', syrnykcast: 'SyrnykCast' };
@@ -304,11 +305,62 @@ export async function buildCard(settings, style, alert) {
   return node;
 }
 
-/** Where alerts appear and how big, on the element that holds them. */
+/** Where alerts appear and how big, on the element that holds them, by the simple settings. */
 export function placeAlerts(place, settings, override = {}) {
   place.className = `alert-place ${override.position || settings.position}`;
   place.style.setProperty('--alert-scale', override.scale ?? settings.scale / 100);
 }
+
+/**
+ * Shows `card` in `place`: where the constructor put its kind on the scene (В-705), or by the simple
+ * settings. Returns `follow(settings)` for settings that change meanwhile, and `stop()` for when
+ * the card is gone.
+ */
+export function showAlert(place, card, settings, kind, override = {}) {
+  const spot = chosenPlace(settings, kind, override);
+  if (!spot) {
+    placeAlerts(place, settings, override);
+    place.replaceChildren(card);
+    return { follow: (next) => { if (!chosenPlace(next, kind, override)) placeAlerts(place, next, override); }, stop() {} };
+  }
+  place.className = 'alert-place placed';
+  place.style.setProperty('--alert-scale', 1);
+  const standing = standAt(place, card, spot);
+  place.replaceChildren(standing.box);
+  standing.settle();
+  return {
+    follow: (next) => { const moved = chosenPlace(next, kind, override); if (moved) standing.move(moved); },
+    stop() { standing.stop(); standing.box.remove(); },
+  };
+}
+
+/** The «Зараз дивимось» card (В-417). `film` is what `/api/v1/cinema` calls `now`, `words` its labels. */
+export function buildFilmCard(film, words) {
+  const poster = document.createElement(film.poster ? 'img' : 'div');
+  poster.className = 'film-alert-poster';
+  if (film.poster) {
+    poster.alt = '';
+    poster.src = film.poster;
+    poster.addEventListener('error', () => poster.remove());
+  }
+  const text = document.createElement('div');
+  text.className = 'film-alert-text';
+  const facts = [film.year > 0 ? String(film.year) : '', film.minutes > 0 ? words.minutes.replace('{n}', String(film.minutes)) : ''].filter(Boolean).join(' · ');
+  for (const [name, value] of [['film-alert-label', words.now], ['film-alert-title', film.title], ['film-alert-facts', facts], ['film-alert-by', words.by.replace('{name}', film.person_name)]]) {
+    if (!value) continue;
+    const line = document.createElement('span');
+    line.className = name;
+    line.textContent = value;
+    text.append(line);
+  }
+  const card = document.createElement('div');
+  card.className = 'film-alert';
+  card.append(poster, text);
+  return card;
+}
+
+/** The words of the film card in the page's language. */
+export const filmWords = (t) => ({ now: t('cinemaNow'), minutes: t('filmMinutes'), by: t('requestBy') });
 
 // ---------------------------------------------------------------------------------------------
 // Particles and screen effects.

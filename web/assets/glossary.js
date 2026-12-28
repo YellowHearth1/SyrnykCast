@@ -322,8 +322,8 @@ export const TERMS = [
   },
   {
     id: 'snap-guide', forms: [],
-    uk: { forms: ['напрямна', 'напрямні', 'напрямних', 'напрямною', 'напрямними'], text: 'Напрямна — тонка рожева лінія в конструкторі значків. Вона з\'являється, коли елемент під час перетягування підходить до краю чи центру сцени або іншого елемента; елемент прилипає до неї й стає рівно без підбирання на око.' },
-    en: { forms: ['smart guide', 'smart guides'], text: 'Smart guide — a thin magenta line in the badge constructor. It appears when a dragged element comes near an edge or the centre of the stage or of another element; the element snaps to it and lines up without fiddling.' },
+    uk: { forms: ['напрямна', 'напрямні', 'напрямних', 'напрямною', 'напрямними'], text: 'Напрямна — тонка рожева лінія в конструкторах значків і сповіщень. Вона з\'являється, коли елемент під час перетягування підходить до краю чи центру сцени або іншого елемента; елемент прилипає до неї й стає рівно без підбирання на око.' },
+    en: { forms: ['smart guide', 'smart guides'], text: 'Smart guide — a thin magenta line in the constructors of badges and alerts. It appears when a dragged element comes near an edge or the centre of the stage or of another element; the element snaps to it and lines up without fiddling.' },
   },
   {
     id: 'phishing', forms: [],

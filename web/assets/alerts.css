@@ -6,6 +6,11 @@ html.alerts-root, body.alerts-page { height: 100%; margin: 0; overflow: hidden; 
 .alert-place.top { top: 0; }
 .alert-place.center { top: 50%; transform: translateY(-50%); }
 .alert-place.bottom { bottom: 0; }
+/* An alert put on the scene in the constructor (В-705): the holder covers the whole source, and the
+   box around the card carries the place, so the card's own entrances and shakes stay as they are. */
+.alert-place.placed { inset: 0; display: block; padding: 0; --place-pad: 0px; }
+.film-place { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.alert-spot { position: absolute; left: 0; top: 0; width: max-content; max-width: 1856px; transform-origin: 50% 50%; }
 .alert-effects { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; font-size: calc(26px * var(--alert-scale, 1)); }
 
 /* ---- The card ------------------------------------------------------------------------------- */
@@ -59,6 +64,9 @@ html.alerts-root, body.alerts-page { height: 100%; margin: 0; overflow: hidden; 
 /* A picture laid over the text: grain, sparkles, a frame. */
 .has-overlay .alert-body::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
   background: var(--alert-overlay-image) center / cover no-repeat; mix-blend-mode: var(--alert-overlay-blend, normal); opacity: var(--alert-overlay-opacity, 1); }
+.alert-spot > .alert-card { max-width: min(40em, 1856px); }
+.alert-spot > .alert-card.layout-over { max-width: 1856px; }
+.alert-spot > .alert-card.card-banner { width: 100%; max-width: none; margin-inline: 0; }
 .alert-platform { position: absolute; top: -.7em; left: -.7em; z-index: 2; display: grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: 50%;
   background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
 .alert-platform .icon, .alert-platform img { width: 1em; height: 1em; }
@@ -213,12 +221,13 @@ html.alerts-root, body.alerts-page { height: 100%; margin: 0; overflow: hidden; 
   background: linear-gradient(135deg, #1d2b44, #3b2550 55%, #1f4037); border: 1px solid var(--line); }
 .alert-preview.light-video { background: linear-gradient(135deg, #cfe3ff, #ffe7c2 55%, #d6f5e3); }
 .alert-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; transform: scale(var(--stage-scale, .3)); }
-.alert-stage .alert-place, .alert-stage .alert-effects { position: absolute; }
+.alert-stage .alert-place, .alert-stage .alert-effects, .alert-stage .film-place { position: absolute; }
 
 /* «Зараз дивимось» with the poster (В-417): its own card, bottom left, whatever the alert theme. */
 .film-alert { position: fixed; left: 48px; bottom: 48px; display: flex; gap: 22px; align-items: center; max-width: min(900px, 80vw);
   padding: 20px 28px 20px 20px; border-radius: 18px; background: rgba(12, 12, 14, .88); color: #fff; font-family: var(--font);
   box-shadow: 0 18px 50px rgba(0, 0, 0, .45); animation: film-in .6s cubic-bezier(.2, .8, .2, 1) both; }
+.alert-spot > .film-alert { position: relative; left: auto; bottom: auto; max-width: 900px; }
 .film-alert.leaving { animation: film-out .8s ease-in both; }
 .film-alert-poster { width: 150px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; }
 .film-alert-text { display: grid; gap: 6px; min-width: 0; }

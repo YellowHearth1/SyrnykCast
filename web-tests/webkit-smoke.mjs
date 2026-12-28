@@ -900,6 +900,112 @@ async function sharedLinks(session) {
   if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
 }
 
+/**
+ * The constructor of places for alerts (В-705, В-709): its code loads only when it is opened; a card
+ * is dragged on the scene, a kind gets a place and a size of its own, «Зараз дивимось» moves
+ * separately, and the page for OBS shows the alert at the same place, scaled to the size of its window.
+ */
+async function alertPlaces(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  let errors = await visit(session, '/admin#alerts', '.alert-kinds-title', 'admin-alerts');
+  const loaded = 'return performance.getEntriesByType("resource").some((entry) => /admin-alert-place|layout-editor/.test(entry.name));';
+  check(!(await js(loaded)), 'the constructor of alert places loads before it is opened');
+  const press = (text) => js('const button = [...(document.querySelector(".le-full") || document).querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0] || each.getAttribute("aria-label") === arguments[0]); if (!button) return false; button.click(); return true;', text);
+  check(await press('Відкрити конструктор'), 'no button that opens the constructor of alert places');
+  await until('the scene of the constructor', async () => js('return Boolean(document.querySelector(".ap-scene .alert-spot .alert-card") && document.querySelector(".le-frame"));'));
+  // The editor speaks the browser's language, so its fields are found by their order.
+  const FIELDS = ['Зліва', 'Згори', 'Розмір', 'Кут'];
+  const fieldValue = (name) => js('return Number(document.querySelectorAll(".le-number")[arguments[0]].value);', FIELDS.indexOf(name));
+  const setField = (name, value) => js('const input = document.querySelectorAll(".le-number")[arguments[0]]; input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true }));', FIELDS.indexOf(name), value);
+  const choose = (label, value) => js('const select = [...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith(arguments[0])).querySelector("select"); select.value = arguments[1]; select.dispatchEvent(new Event("change", { bubbles: true }));', label, value);
+  check(await fieldValue('Згори') === 32 && await fieldValue('Розмір') === 100, `the first place of an alert: ${await fieldValue('Згори')} px from the top`);
+
+  // A drag with the mouse, by 200 pixels of the scene to the left and 150 down.
+  const from = await js('const frame = document.querySelector(".le-frame"); frame.scrollIntoView({ block: "center" }); const box = frame.getBoundingClientRect(); const zoom = document.querySelector(".le-canvas").clientWidth / 1920; return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), zoom };');
+  const start = await fieldValue('Зліва');
+  const mouse = (type, x, y, extra = {}) => ({ type, duration: 60, origin: 'viewport', x: Math.round(x), y: Math.round(y), ...extra });
+  await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
+    mouse('pointerMove', from.x, from.y), { type: 'pointerDown', button: 0 }, mouse('pointerMove', from.x - 100 * from.zoom, from.y + 80 * from.zoom),
+    mouse('pointerMove', from.x - 200 * from.zoom, from.y + 150 * from.zoom), { type: 'pointerUp', button: 0 }] }] });
+  const moved = { x: start - await fieldValue('Зліва'), y: await fieldValue('Згори') - 32 };
+  check(Math.abs(moved.x - 200) <= 14 && Math.abs(moved.y - 150) <= 14, `a drag of 200 and 150 px moved the alert by ${moved.x} and ${moved.y}`);
+  await js('document.querySelector(".le-toolbar button").click();');
+  check(await fieldValue('Згори') === 32, 'undo does not return the dragged alert');
+
+  // Donations: their own place, larger, in the lower right corner; the shared place stays.
+  await choose('Вид сповіщення', 'support');
+  await until('the sample of a donation', async () => js('return /100,00/.test(document.querySelector(".ap-scene .alert-title")?.textContent || "");'));
+  await js('const own = [...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith("Своє місце")); own.querySelector("input").click();');
+  await until('the frame of the own place', async () => js('return Boolean(document.querySelector(".le-frame"));'));
+  await setField('Розмір', 150);
+  await press('Знизу праворуч');
+  // A longer text keeps the corner and stays on the scene.
+  const corner = 'const scene = document.querySelector(".ap-scene").getBoundingClientRect(); const card = document.querySelector(".ap-scene .alert-place .alert-spot").getBoundingClientRect(); const zoom = scene.width / 1920; return { right: Math.round((scene.right - card.right) / zoom), bottom: Math.round((scene.bottom - card.bottom) / zoom), left: Math.round((card.left - scene.left) / zoom) };';
+  const short = await js(corner);
+  await js('[...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith("Довге")).querySelector("input").click();');
+  await until('the long sample', async () => js('return /Мандрівниця/.test(document.querySelector(".ap-scene .alert-title").textContent);'));
+  const longer = await js(corner);
+  for (const seen of [short, longer]) check(Math.abs(seen.right - 32) <= 1 && Math.abs(seen.bottom - 32) <= 1, `the lower right corner of a donation: ${JSON.stringify(seen)}`);
+  check(longer.left < short.left && longer.left >= 0, `the long donation grows to the left: ${JSON.stringify([short, longer])}`);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  writeFileSync(join(results, 'webkit-alert-places.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // The film card is an element of its own.
+  await js('const picker = document.querySelector(".le-picker"); picker.value = "film"; picker.dispatchEvent(new Event("change"));');
+  check(await fieldValue('Зліва') === 48, 'the first place of the film card');
+  await setField('Зліва', 400);
+  await press('Зберегти');
+  await until('the places saved', async () => js('return /Збережено/.test(document.querySelector(".le-full [role=status]").textContent);'));
+  const saved = await inPage(session, 'fetch("/api/v1/alerts/settings").then((r) => r.json()).then(arguments[0]);', []);
+  check(saved.place === null, `the shared place changed by itself: ${JSON.stringify(saved.place)}`);
+  const wanted = { x: 1888, y: 1048, hold_x: 'end', hold_y: 'end', scale: 150, rotate: 0 };
+  check(Object.entries(wanted).every(([key, value]) => saved.kinds.support.place?.[key] === value), `the place of donations: ${JSON.stringify(saved.kinds.support.place)}`);
+  check(saved.film_place?.x === 400 && saved.film_place.hold_y === 'end', `the place of the film card: ${JSON.stringify(saved.film_place)}`);
+  await press('Закрити конструктор');
+  check(await js('return !document.querySelector(".le-full") && /«Підтримка» — правий нижній кут: 1888 px зліва/.test(document.body.textContent);'), 'the panel does not tell the places in words');
+
+  // The page for OBS: the same corner, scaled to its window; others stay where they were.
+  errors = errors.concat(await visit(session, '/alerts?sound=0', '#alerts', 'alerts-placed'));
+  const test = (kind) => inPage(session, 'fetch("/api/v1/admin/alerts/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: arguments[0], variant: null }) }).then((r) => arguments[1](r.status));', [kind]);
+  await until('the settings on the alert page', async () => js('return document.getElementById("alerts").className !== "alert-place";'));
+  check(await test('support') === 200, 'a test donation');
+  await until('the donation on the page for OBS', async () => js('return Boolean(document.querySelector("#alerts.placed > .alert-spot > .alert-card"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const shown = await js('const spot = document.querySelector(".alert-spot"); const box = spot.getBoundingClientRect(); const inner = spot.firstChild.offsetWidth; const scale = Math.min(innerWidth / 1920, innerHeight / 1080); return { right: (innerWidth - box.right) / scale, bottom: (innerHeight - box.bottom) / scale, grown: box.width / spot.offsetWidth, scale, innerWidth, layer: document.getElementById("alerts").offsetWidth, own: spot.offsetWidth, inner };');
+  writeFileSync(join(results, 'webkit-alert-placed.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  check(Math.abs(shown.right - 32) <= 2 && Math.abs(shown.bottom - 32) <= 2 && Math.abs(shown.grown - 1.5 * shown.scale) < 0.02, `the donation on the page for OBS: ${JSON.stringify(shown)}`);
+  // A new film: its card stands where the constructor put it. The page is told of a film without one
+  // being ordered; the event is the server's own, sent when the settings of «Кінозал» are saved.
+  await js('const ask = window.fetch.bind(window); window.fetch = (address, options) => (String(address).endsWith("/api/v1/cinema") ? Promise.resolve(new Response(JSON.stringify({ now: { id: "film-1", title: "Тіні забутих предків", year: 1965, minutes: 97, person_name: "Оля", poster: "/assets/syrnyk-64.png" } }))) : ask(address, options));');
+  const cinema = await inPage(session, 'fetch("/api/v1/admin/cinema").then((r) => r.json()).then((answer) => fetch("/api/v1/admin/cinema", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer.settings || answer) })).then((r) => arguments[0](r.status));', []);
+  check(cinema === 200, `saving the settings of the cinema: ${cinema}`);
+  await until('the film card', async () => js('return Boolean(document.querySelector(".film-place > .alert-spot > .film-alert"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const film = await js('const box = document.querySelector(".film-place > .alert-spot").getBoundingClientRect(); const scale = Math.min(innerWidth / 1920, innerHeight / 1080); return { left: box.left / scale, bottom: (innerHeight - box.bottom) / scale };');
+  check(Math.abs(film.bottom - 48) <= 2 && Math.abs(film.left - 400) <= 2, `the film card on the page for OBS: ${JSON.stringify(film)}`);
+
+  // A stripe goes from edge to edge whatever its size and place.
+  const change = (script) => inPage(session, `fetch("/api/v1/alerts/settings").then((r) => r.json()).then((settings) => { ${script} return fetch("/api/v1/admin/alerts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }); }).then((r) => arguments[0](r.status));`);
+  check(await change('settings.look.card = "banner"; settings.place = { x: 300, y: 900, hold_x: "start", hold_y: "end", scale: 180, rotate: 20 };') === 200, 'saving a stripe with a place');
+  errors = errors.concat(await visit(session, '/alerts?sound=0', '#alerts', 'alerts-stripe'));
+  await until('the settings on the page with a stripe', async () => js('return document.getElementById("alerts").className !== "alert-place";'));
+  await test('follow');
+  await until('the stripe', async () => js('return Boolean(document.querySelector("#alerts.placed .card-banner"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const stripe = await js('const box = document.querySelector(".alert-spot").getBoundingClientRect(); const scale = Math.min(innerWidth / 1920, innerHeight / 1080); return { left: box.left, right: innerWidth - box.right, bottom: (innerHeight - box.bottom) / scale };');
+  check(Math.abs(stripe.left) <= 1 && Math.abs(stripe.right) <= 1 && Math.abs(stripe.bottom - 180) <= 2, `the stripe on the page for OBS: ${JSON.stringify(stripe)}`);
+  check(await change('settings.look.card = "theme"; settings.place = null;') === 200, 'the first look again');
+  // The address of one source still wins, and other kinds are not touched.
+  errors = errors.concat(await visit(session, '/alerts?sound=0&position=center', '#alerts', 'alerts-simple'));
+  await until('the settings on the second page', async () => js('return document.getElementById("alerts").classList.contains("center");'));
+  await test('support');
+  await until('the donation in the middle', async () => js('return Boolean(document.querySelector("#alerts.center > .alert-card"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  writeFileSync(join(results, 'webkit-alert-simple.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+
+  await change('settings.film_place = null; settings.kinds.support.place = null;');
+  if (errors.length) throw new Error(`alert places: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -932,7 +1038,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

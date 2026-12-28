@@ -108,7 +108,7 @@ there.
 
 **Site currency** — the site's own money with a name the streamer chooses (such as «coins»). A viewer gets it for a donation with their code at the streamer's rate and pays with it for a subscription and stickers.
 
-**Smart guide** — a thin magenta line in the badge constructor. It appears when a dragged element comes near an edge or the centre of the stage or of another element; the element snaps to it and lines up without fiddling.
+**Smart guide** — a thin magenta line in the constructors of badges and alerts. It appears when a dragged element comes near an edge or the centre of the stage or of another element; the element snaps to it and lines up without fiddling.
 
 **SSD** — a fast disk without moving parts. It writes several times faster than a hard disk and tens of times faster than a USB 2 stick.
 
