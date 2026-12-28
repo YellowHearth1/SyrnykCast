@@ -18,6 +18,7 @@ mod cinema;
 mod commands;
 mod country_allowlist;
 mod directory;
+mod donatello;
 mod frequent;
 mod games;
 mod go;
@@ -668,6 +669,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(security::routes())
         .merge(subscriptions::routes())
         .merge(media_requests::routes())
+        .merge(donatello::routes())
         .merge(cinema::routes())
         .merge(push::routes())
         .merge(nudity::routes())

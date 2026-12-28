@@ -295,6 +295,24 @@ struct Donation {
     goal: Value,
     #[serde(default)]
     goal_widget_name: Value,
+    /// The donation is one month of a Donatello subscription (В-543).
+    #[serde(default)]
+    is_subscription: Value,
+    /// The video the donor picked and the second it starts from (`donatello_media`).
+    #[serde(default)]
+    interaction_media: Value,
+    #[serde(default)]
+    interaction_media_start_time: Value,
+}
+
+/// A mark Donatello may send as `true`, as a number or as text, like its amounts.
+fn marked(value: &Value) -> bool {
+    match value {
+        Value::Bool(mark) => *mark,
+        Value::Number(number) => number.as_i64() == Some(1),
+        Value::String(text) => matches!(text.trim(), "1" | "true"),
+        _ => false,
+    }
 }
 
 impl Donation {
@@ -323,6 +341,18 @@ impl Donation {
             .into_iter()
             .find_map(|value| value.as_str().filter(|name| !name.trim().is_empty()))
             .unwrap_or("")
+    }
+
+    /// The video that came with the donation, if any.
+    fn video(&self) -> crate::donatello_media::Video {
+        crate::donatello_media::Video {
+            donation_id: format!("dn-{}", self.pub_id),
+            name: shorten(&self.client_name, MAX_NAME_CHARS),
+            message: self.message.clone(),
+            link: self.interaction_media.clone(),
+            start: self.interaction_media_start_time.clone(),
+            shown: self.is_published,
+        }
     }
 }
 
@@ -524,7 +554,9 @@ async fn check(app: &App, token: &str, seen: &mut VecDeque<String>) -> Result<()
             seen.pop_front();
         }
         app.save_setting(SEEN_KEY, &Vec::from(seen.clone())).await?;
+        let video = donation.video();
         announce(app, donation).await?;
+        crate::donatello_media::take(app, video).await?;
     }
     Ok(())
 }
@@ -616,21 +648,22 @@ async fn announce(app: &App, donation: Donation) -> Result<(), AppError> {
     } else {
         (String::new(), String::new())
     };
-    crate::chat::announce_donation(
-        app,
-        crate::chat::Donation {
-            id: format!("dn-{}", donation.pub_id),
-            name: if name.is_empty() {
-                ANONYMOUS.to_owned()
-            } else {
-                name
-            },
-            amount: amount_text(&donation.amount, &donation.currency),
-            message: words,
-            source: "Donatello",
+    let line = crate::chat::Donation {
+        id: format!("dn-{}", donation.pub_id),
+        name: if name.is_empty() {
+            ANONYMOUS.to_owned()
+        } else {
+            name
         },
-    )
-    .await
+        amount: amount_text(&donation.amount, &donation.currency),
+        message: words,
+        source: "Donatello",
+    };
+    if marked(&donation.is_subscription) {
+        crate::chat::announce_monthly_donation(app, line).await
+    } else {
+        crate::chat::announce_donation(app, line).await
+    }
 }
 
 /// Reads the totals, the donors and the latest public donations for the board.
@@ -882,6 +915,14 @@ async fn latest(app: &App, token: &str, page: u32) -> Result<Vec<Donation>, Dona
     Ok(page.content.into_iter().map(Donation::numbered).collect())
 }
 
+/// Asks Donatello something only the panel needs, with the saved key; `None` when there is none.
+pub(crate) async fn ask(app: &App, path: &str) -> Result<Option<Value>, DonatelloError> {
+    let Some(stored) = app.load_secret::<StoredKey>(SECRET_KEY.into()).await? else {
+        return Ok(None);
+    };
+    get(app, &stored.token, path, &[]).await.map(Some)
+}
+
 async fn get(
     app: &App,
     token: &str,
@@ -1051,6 +1092,24 @@ mod tests {
     }
 
     #[test]
+    fn a_monthly_payment_is_marked_in_any_of_the_forms_donatello_may_use() {
+        for yes in [json!(true), json!(1), json!("1"), json!(" true ")] {
+            assert!(marked(&yes), "{yes}");
+        }
+        for no in [
+            json!(false),
+            json!(0),
+            json!("0"),
+            json!(""),
+            json!("false"),
+            json!(null),
+            json!({"a": 1}),
+        ] {
+            assert!(!marked(&no), "{no}");
+        }
+    }
+
+    #[test]
     fn names_lose_control_characters_and_extra_length() {
         assert_eq!(shorten("  Оля\u{202e}\n ", 40), "Оля");
         assert_eq!(shorten(&"я".repeat(60), MAX_NAME_CHARS).chars().count(), 40);
@@ -1197,6 +1256,12 @@ struct CallbackBody {
     goal: Value,
     #[serde(default)]
     goal_widget_name: Value,
+    #[serde(default)]
+    is_subscription: Value,
+    #[serde(default)]
+    interaction_media: Value,
+    #[serde(default)]
+    interaction_media_start_time: Value,
 }
 
 /// The callback settings for the panel; `origin` is the site's own address.
@@ -1248,7 +1313,7 @@ pub async fn disable_callback(app: &App, actor: &str) -> Result<(), AppError> {
 /// [`CallbackError::Off`], [`CallbackError::WrongKey`], [`CallbackError::Malformed`], or a
 /// database failure.
 pub async fn receive_callback(
-    app: &App,
+    app: &Arc<App>,
     key: Option<&str>,
     body: &[u8],
 ) -> Result<(), CallbackError> {
@@ -1292,10 +1357,22 @@ pub async fn receive_callback(
         is_published: body.show,
         goal: body.goal,
         goal_widget_name: body.goal_widget_name,
+        is_subscription: body.is_subscription,
+        interaction_media: body.interaction_media,
+        interaction_media_start_time: body.interaction_media_start_time,
     }
     .numbered();
     credit(app, &donation).await?;
+    let video = donation.video();
     announce(app, donation).await?;
     app.save_setting(CALLBACK_AT_KEY, &now_ms()).await?;
+    // YouTube is asked about the video after Donatello has its answer: a slow YouTube must not
+    // look like a failed callback.
+    let app = Arc::clone(app);
+    tokio::spawn(async move {
+        if let Err(error) = crate::donatello_media::take(&app, video).await {
+            tracing::error!(%error, "the video of a donation could not be stored");
+        }
+    });
     Ok(())
 }

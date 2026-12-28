@@ -2213,6 +2213,7 @@ async function donatelloPanel() {
       field('Ключ API Donatello', key, 'Сервер зберігає його зашифрованим і більше ніде не показує. Не надсилайте ключ у чат чи листом. Або скриптом: scripts/donatello.sh'),
       el('div', { class: 'row' }, save, remove)),
     await donatelloCallbackCard(),
+    ...await lazy('./admin-donatello.js', 'donatelloExtras')(Boolean(status), () => show('donatello')),
     status ? await supportBoardCard() : null,
     await qrCodesCard(),
     card('Що налаштовується де',

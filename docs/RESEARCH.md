@@ -90,6 +90,10 @@ panel.
 - In real answers (December 2026): `page` in `/me` is either the page's name or its whole address; `pubId` may be empty;
   a fundraiser's name comes with its templates in braces; `message` may be longer than 300 characters; `/clients` names
   only the ten who gave most.
+- The callback adds `isSubscription`, `isPaidFee` and `show`. `interactionMedia` is empty when there is no video;
+  `interactionMediaStartTime` is the second to start from, be it as text. How many seconds were paid for is not said.
+- No open client reads `/subscribers` (28.12.2026: donatello-py and one more library know only `me`, `donates` and
+  `clients`), so there is nothing yet to check the names of its fields against, except `twitchName`.
 
 ## Donations and fundraisers (checked 5 December 2026)
 

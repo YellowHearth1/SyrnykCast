@@ -10,6 +10,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 [README](README.md) describes. Added most recently:
 
 - **A short break in OBS** no longer splits the stream: the site waits and goes on with the same broadcast.
+- **Donatello donations:** the video of a donation plays through the queue of requests, and a subscription payment is
+  called monthly.
 - **Backups** every day and before an update that changes the database, with a way back from the panel.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.

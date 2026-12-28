@@ -65,6 +65,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0054_broadcast_seen.sql"),
     include_str!("../migrations/0055_subscription_later.sql"),
     include_str!("../migrations/0056_kept_clip_ids.sql"),
+    include_str!("../migrations/0057_requests_from_donations.sql"),
 ];
 
 /// How many migrations this version knows: the schema version a database ends up with. An
@@ -252,6 +253,61 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(after_big > 20 * 1024 * 1024, "{after_big}");
         assert!(after_small <= 16 * 1024 * 1024, "{after_small}");
+    }
+
+    /// The queue of requests moves to a new table (migration 57): what people ordered and paid
+    /// stays as it was, and a request may then belong to nobody.
+    #[test]
+    fn requests_keep_their_owners_when_the_table_is_rebuilt() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for migration in &MIGRATIONS[..56] {
+            db.execute_batch(migration).unwrap();
+        }
+        db.execute_batch(
+            "INSERT INTO people (id, display_name, name_key, created_at) VALUES ('p1', 'Оля', 'оля', 1);
+             INSERT INTO media_requests (id, person_id, person_name, video_id, title, start_s, end_s,
+               charged_subscription, charged_bought, state, created_at, instant, points_paid, resumed_s)
+             VALUES ('r1', 'p1', 'Оля', 'dQw4w9WgXcQ', 'Пісня', 5, 65, 40, 20, 'queued', 7, 1, 30, 9);",
+        )
+        .unwrap();
+        db.execute_batch(MIGRATIONS[56]).unwrap();
+        let kept: (String, i64, i64, i64, i64, i64, i64) = db
+            .query_row(
+                "SELECT person_id, charged_subscription, charged_bought, created_at, instant, points_paid, \
+                 resumed_s FROM media_requests WHERE id = 'r1' AND start_s = 5 AND end_s = 65",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(kept, ("p1".into(), 40, 20, 7, 1, 30, 9));
+        db.execute(
+            "INSERT INTO media_requests (id, person_id, person_name, video_id, start_s, end_s, created_at)
+             VALUES ('r2', NULL, 'Анонім', 'dQw4w9WgXcQ', 0, 60, 8)",
+            [],
+        )
+        .unwrap();
+        // A deleted account still takes its own requests with it, and only those.
+        db.execute("DELETE FROM people WHERE id = 'p1'", [])
+            .unwrap();
+        let left: Vec<String> = db
+            .prepare("SELECT id FROM media_requests")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(left, ["r2"]);
     }
 
     #[tokio::test]

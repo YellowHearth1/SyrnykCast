@@ -963,6 +963,49 @@ async function sharedLinks(session) {
   if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
 }
 
+/**
+ * What comes with Donatello donations beside the money (В-543, В-578): the switch for their videos,
+ * the reason the last one was not taken, and the subscribers, whose names stay text.
+ */
+async function donatelloExtras(session) {
+  const js = (script, args = []) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const card = 'const card = [...document.querySelectorAll(".card")].find((node) => node.querySelector("h2")?.textContent === arguments[0]);';
+  let errors = await visit(session, '/admin#donatello', 'input[max="600"]', 'admin-donatello');
+  check(await js(`${card} return !card;`, ['Підписники Donatello']), 'the subscribers wait for a saved key');
+  await js(`${card} card.querySelector("input[type=checkbox]").click(); card.querySelector("input[type=number]").value = "45"; card.querySelector("button.primary").click();`, ['Відео з донатів']);
+  await until('a note that requests are closed', async () => js(`${card} return /Замовлення відео зараз вимкнено/.test(card?.textContent || "");`, ['Відео з донатів']));
+  check(await js(`${card} return card.querySelector("input[type=checkbox]").checked && card.querySelector("input[type=number]").value === "45";`, ['Відео з донатів']), 'the choice was not kept');
+  const sent = await inPage(session, `const done = arguments[arguments.length - 1];
+    fetch("/api/v1/admin/donatello/callback", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json())
+      .then(({ key }) => fetch("/api/v1/donatello/callback", { method: "POST", headers: { "Content-Type": "application/json", "X-Key": key }, body: JSON.stringify({ pubId: "WK-1", clientName: "Оля", message: "Привіт", amount: "50", currency: "UAH", interactionMedia: "https://youtu.be/dQw4w9WgXcQ", interactionMediaStartTime: "0", isSubscription: true, show: true }) }))
+      .then((r) => done(r.status));`);
+  check(sent === 200, `a donation by callback: ${sent}`);
+  await until('the reason in the panel', async () => inPage(session, 'fetch("/api/v1/admin/donatello/video").then((r) => r.json()).then(({ last }) => arguments[0](last.reason.includes("вимкнено")));'));
+  errors = errors.concat(await visit(session, '/', '.notice-line', 'donatello-monthly'));
+  check(await js('return /(Щомісячна підтримка: Оля, |Monthly support from Оля: )50/.test([...document.querySelectorAll(".notice-line")].map((node) => node.textContent).join(" "));'), 'a subscription payment is not called monthly');
+  errors = errors.concat(await visit(session, '/admin#donatello', 'input[max="600"]', 'admin-donatello-refused'));
+  check(await js(`${card} return /не стало в чергу: замовлення відео вимкнено/.test(card.textContent);`, ['Відео з донатів']), 'the panel does not say why the video was not taken');
+  await js(`${card} card.scrollIntoView();`, ['Відео з донатів']);
+  writeFileSync(join(results, 'webkit-admin-donatello-video.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // Donatello itself is out of reach here, so the page gets its two kinds of answer from the test.
+  for (const [answer, expected] of [
+    [{ people: [{ name: '<b>Тарас</b>', tier: 'Вареник', twitch: 'taras_live', discord: '' }], more: true, unknown: [] }, /<b>Тарас<\/b>.*Вареник.*Twitch: taras_live.*Це не всі/s],
+    [{ people: [], more: false, unknown: ['fullName', 'since'] }, /Назви полів: fullName, since\./],
+    [{ people: [], more: false, unknown: [] }, /поки немає підписників/],
+  ]) {
+    const text = await inPage(session, `const [answer, done] = arguments;
+      const real = window.fetch;
+      window.fetch = (url, options) => (String(url).endsWith("/donatello/subscribers") ? Promise.resolve(new Response(JSON.stringify(answer), { headers: { "Content-Type": "application/json" } })) : real(url, options));
+      import("/assets/admin-donatello.js").then(({ donatelloExtras }) => donatelloExtras(true, () => {})).then(([, list]) => {
+        document.querySelector(".card").before(list);
+        list.querySelector("button").click();
+        setTimeout(() => { window.fetch = real; const { textContent } = list; const drawn = list.querySelector("[role=status] b b"); list.remove(); done(drawn ? "HTML drawn" : textContent); }, 300);
+      });`, [answer]);
+    check(expected.test(text), `the subscribers' card: ${text}`);
+  }
+  if (errors.length) throw new Error(`donatello-extras: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -998,6 +1041,7 @@ async function main() {
     for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons]) {
       if (!only || only.includes(part.name)) await part(session);
     }
+    if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);

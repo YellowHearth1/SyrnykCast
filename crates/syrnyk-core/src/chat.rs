@@ -168,7 +168,8 @@ pub struct ClipCard {
 pub struct ChatNotice {
     /// What happened.
     pub kind: NoticeKind,
-    /// Number that belongs to the event: months, gifts or raiders. Zero when there is none.
+    /// Number that belongs to the event: months, gifts or raiders; 1 on support that is paid every
+    /// month. Zero when there is none.
     #[serde(default)]
     pub count: u32,
     /// Amount as the platform writes it, for example `5,00 €`.
@@ -211,6 +212,9 @@ impl ChatNotice {
             }
             NoticeKind::Raid => format!("Рейд: {name}"),
             NoticeKind::Announcement => format!("Оголошення: {name}"),
+            NoticeKind::Support if self.count > 0 && !self.amount.is_empty() => {
+                format!("Щомісячна підтримка: {name}, {}", self.amount)
+            }
             NoticeKind::Support if !self.amount.is_empty() => {
                 format!("Підтримка: {name}, {}", self.amount)
             }
