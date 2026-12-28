@@ -21,3 +21,4 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
 - **A new version:** the panel says when one is out.
 - **Donations to a monobank jar without a token on the server:** the site reads them from a file another program writes.
+- **Where alerts stand:** a constructor puts them anywhere on a scene of 1920×1080, resizes and turns them.

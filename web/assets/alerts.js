@@ -9,8 +9,9 @@
 import { t } from './i18n.js';
 import { amountCount } from './alert-amount.js';
 import {
-  LEAVE_MS, SAMPLES, buildCard, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, shows, throwParticles, values,
+  LEAVE_MS, SAMPLES, buildCard, buildFilmCard, filmWords, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, showAlert, shows, throwParticles, values,
 } from './alert-render.js';
+import { standAt } from './alert-place.js';
 
 const params = new URLSearchParams(location.search);
 const number = (name, min, max) => {
@@ -37,6 +38,8 @@ const effects = document.getElementById('alert-effects');
 const waiting = [];
 let config = null;
 let showing = false;
+/** The alert on screen now, to move it when the settings change. */
+let current = null;
 
 async function next() {
   const alert = waiting.shift();
@@ -44,7 +47,7 @@ async function next() {
   showing = true;
   const style = resolveStyle(config, alert.kind, alert.variant);
   const node = await buildCard(config, style, alert);
-  place.replaceChildren(node);
+  current = showAlert(place, node, config, alert.kind, override);
   const seconds = override.duration ?? style.duration;
   if (!override.mute) playSound(style.sound, style.volume);
   // Not tied to animation frames: a hidden OBS source would hold them back and throw them late.
@@ -54,6 +57,8 @@ async function next() {
     node.classList.add('leaving');
     setTimeout(() => {
       node.remove();
+      current?.stop();
+      current = null;
       setTimeout(next, config.gap * 100);
     }, LEAVE_MS);
   }, seconds * 1000);
@@ -124,27 +129,22 @@ async function showFilm() {
   const same = !first && (now?.id ?? null) === (filmOnNow?.id ?? null);
   filmOnNow = now;
   if (first || same || !now) return;
-  const poster = document.createElement('img');
-  poster.className = 'film-alert-poster';
-  poster.alt = '';
-  poster.src = now.poster;
-  poster.addEventListener('error', () => poster.remove());
-  const text = document.createElement('div');
-  text.className = 'film-alert-text';
-  const facts = [now.year > 0 ? String(now.year) : '', now.minutes > 0 ? t('filmMinutes').replace('{n}', String(now.minutes)) : ''].filter(Boolean).join(' · ');
-  for (const [name, value] of [['film-alert-label', t('cinemaNow')], ['film-alert-title', now.title], ['film-alert-facts', facts], ['film-alert-by', t('requestBy').replace('{name}', now.person_name)]]) {
-    if (!value) continue;
-    const line = document.createElement('span');
-    line.className = name;
-    line.textContent = value;
-    text.append(line);
+  const card = buildFilmCard(now, filmWords(t));
+  let remove = () => card.remove();
+  if (config?.film_place) {
+    // Where the constructor put it (В-705): a layer over the whole source, with the card on it.
+    const layer = document.createElement('div');
+    layer.className = 'film-place';
+    const standing = standAt(layer, card, config.film_place);
+    layer.append(standing.box);
+    document.body.append(layer);
+    standing.settle();
+    remove = () => { standing.stop(); layer.remove(); };
+  } else {
+    document.body.append(card);
   }
-  const card = document.createElement('div');
-  card.className = 'film-alert';
-  card.append(poster, text);
-  document.body.append(card);
   setTimeout(() => card.classList.add('leaving'), FILM_MS);
-  setTimeout(() => card.remove(), FILM_MS + 800);
+  setTimeout(remove, FILM_MS + 800);
 }
 
 /** The streamer's own CSS, as a style sheet of this site; reloaded when the settings change. */
@@ -159,7 +159,8 @@ async function loadConfig() {
     if (!response.ok) return;
     config = await response.json();
   } catch { return; }
-  placeAlerts(place, config, override);
+  if (current) current.follow(config);
+  else placeAlerts(place, config, override);
   reloadCustomCss();
 }
 

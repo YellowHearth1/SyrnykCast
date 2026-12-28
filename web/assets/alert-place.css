@@ -1,0 +1,27 @@
+/* The constructor of places for alerts (admin-alert-place.js, В-705, В-709): the drawn scene behind the
+   cards and the choices above it. Loaded only when the constructor is opened. */
+.ap-scene { height: 1080px; overflow: hidden; }
+.ap-scene .alert-place, .ap-scene .film-place { position: absolute; }
+.ap-back { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+/* A made-up game: sky, sun, three hills and grass. avoid-ai-design-ignore: C6 */
+.ap-game { background:
+  radial-gradient(circle at 1420px 250px, #ffe9b8 0 70px, transparent 72px),
+  conic-gradient(from 135deg at 420px 330px, #33506b 0 90deg, transparent 0) 0 0 / 100% 760px no-repeat,
+  conic-gradient(from 135deg at 1010px 430px, #3f6180 0 90deg, transparent 0) 0 0 / 100% 760px no-repeat,
+  conic-gradient(from 135deg at 1640px 380px, #33506b 0 90deg, transparent 0) 0 0 / 100% 760px no-repeat,
+  linear-gradient(#22334d 0, #6d7f9b 420px, #d9a27a 760px, #2f4a33 760px, #1c2f21 100%); }
+/* The same light video as in the preview of «Сповіщення». */
+.ap-light { background: linear-gradient(135deg, #cfe3ff, #ffe7c2 55%, #d6f5e3); }
+.ap-part { position: absolute; display: grid; place-items: center; border: 3px solid rgba(255, 255, 255, .4); border-radius: 12px; background: rgba(11, 15, 23, .53); color: rgba(255, 255, 255, .8); font-size: 34px; font-weight: 700; }
+.ap-camera { right: 48px; bottom: 48px; width: 440px; height: 300px; }
+.ap-chat { right: 48px; top: 48px; width: 380px; height: 560px; }
+.ap-scene div.film-alert-poster { background: radial-gradient(circle at 50% 30%, #ffd166 0 16%, transparent 17%), linear-gradient(#5c2b1f 0 55%, #1c3a2b 55%); }
+
+.ap-choices { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; }
+.ap-choices > * { flex: 0 1 auto; }
+.ap-choices > label:not(.check) { flex: 1 1 13rem; max-width: 20rem; }
+.ap-choice { display: grid; gap: 4px; }
+.ap-nine { display: grid; grid-template-columns: repeat(3, 44px); gap: 3px; }
+.ap-nine button { position: relative; min-width: 0; min-height: 30px; padding: 0; }
+.ap-nine button::after { content: ""; position: absolute; inset: 11px 14px; border-radius: 2px; background: var(--muted); }
+.ap-nine button:hover::after, .ap-nine button:focus-visible::after { background: var(--accent); }
