@@ -97,6 +97,7 @@ pub mod restreaming;
 pub mod rewards;
 pub mod rtmp_ingest;
 pub mod sandbox;
+pub mod scene;
 pub mod security;
 pub mod server;
 pub mod set_marks;

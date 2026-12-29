@@ -1,0 +1,5 @@
+/* The scene for OBS (/scene, В-705): elements in boxes of the width the streamer set, moved, resized
+   and turned by alert-place.js. The constructor in the panel uses the same rules. */
+.scene { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.scene .alert-spot { max-width: none; }
+.scene-part { box-sizing: border-box; width: var(--part-width); height: var(--part-height, auto); }

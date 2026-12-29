@@ -389,7 +389,7 @@ async function namedButtons(session) {
     if (fields.length) problems.push(`fields with no label on ${path}: ${JSON.stringify(fields)}`);
   }
   // Every other page, overlays for OBS included, opens without an error in its code.
-  for (const path of ['/setup', '/offline', '/privacy', '/recordings', '/clips', '/region', '/chat', '/emotes', '/alerts', '/chat-overlay', '/votes-overlay', '/goals-overlay', '/qr', '/check', '/requests/player', '/latency', '/latency/source']) {
+  for (const path of ['/setup', '/offline', '/privacy', '/recordings', '/clips', '/region', '/chat', '/emotes', '/alerts', '/scene', '/chat-overlay', '/votes-overlay', '/goals-overlay', '/qr', '/check', '/requests/player', '/latency', '/latency/source']) {
     const errors = await visit(session, path, 'body', `page-${path.slice(1).replaceAll('/', '-')}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
     const late = await js('return window.__errors || [];');
@@ -1014,7 +1014,7 @@ async function helperPanel(session) {
   try {
     problems.push(...await visit(session, '/admin', '.card', 'helper-panel'));
     const sections = await js('return [...document.querySelectorAll("#tabs button")].map((button) => button.dataset.panel);');
-    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'people', 'quotes', 'rewards', 'timers', 'votes', 'words'];
+    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'people', 'quotes', 'rewards', 'scene', 'timers', 'votes', 'words'];
     check(JSON.stringify([...sections].sort()) === JSON.stringify(expected), `the helper's sections: ${sections}`);
     for (const name of sections) {
       problems.push(...(await visit(session, `/admin#${name}`, '.card', `helper-${name}`)).map((error) => `${name}: ${error}`));
@@ -1268,6 +1268,97 @@ async function siteMarks(session) {
   if (errors.length) throw new Error(`site marks: ${errors.join('; ')}`);
 }
 
+/**
+ * The scene for OBS (В-705, В-709): one page with the chat, the goals, the poll and the alerts. In the
+ * constructor a part is dragged, gets a width and goes to a ready place; the page shows each part where
+ * the constructor put it, follows a new place without starting anew, and loads nothing that is off.
+ */
+async function obsScene(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const send = (method, path, body) => inPage(session, 'fetch(arguments[1], { method: arguments[0], headers: { "Content-Type": "application/json" }, body: JSON.stringify(arguments[2]) }).then((r) => arguments[3](r.status));', [method, path, body]);
+  const read = (path) => inPage(session, 'fetch(arguments[0]).then((r) => r.json()).then(arguments[1]);', [path]);
+  check(await send('PUT', '/api/v1/admin/channel-goals', { goals: [] }) === 200, 'a channel without goals');
+  let errors = await visit(session, '/admin#scene', '.card', 'admin-scene');
+  await until('the word about goals that are not there', async () => js('return /Цілей ще немає/.test(document.body.textContent);'));
+  check(await send('PUT', '/api/v1/admin/channel-goals', { goals: [{ kind: 'followers', title: 'До Нового року', target: 50 }] }) === 200, 'a goal for the scene');
+  check(!(await js('return performance.getEntriesByType("resource").some((entry) => /admin-scene-editor|layout-editor/.test(entry.name));')), 'the constructor of the scene loads before it is opened');
+  const press = (text) => js('const button = [...(document.querySelector(".le-full") || document).querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0] || each.getAttribute("aria-label") === arguments[0]); button?.click(); return Boolean(button);', text);
+  check(await press('Відкрити конструктор'), 'no button that opens the constructor of the scene');
+  await until('the parts on the stage', async () => js('return document.querySelectorAll(".ap-scene .scene-part").length === 3 && Boolean(document.querySelector(".le-frame")) && Boolean(document.querySelector(".ap-scene .scene-alert .alert-card"));'));
+  check(await js('return document.querySelectorAll(".scene-chat .co-msg").length > 2 && /До Нового року/.test(document.querySelector(".scene-goals").textContent) && /Куди йдемо/.test(document.querySelector(".scene-votes").textContent);'), 'the parts are not drawn on the stage');
+  const pick = async (name) => { await js('const picker = document.querySelector(".le-picker"); picker.value = arguments[0]; picker.dispatchEvent(new Event("change"));', name); };
+  const FIELDS = ['Зліва', 'Згори', 'Розмір', 'Кут'];
+  const fieldValue = (name) => js('return Number(document.querySelectorAll(".le-number")[arguments[0]].value);', FIELDS.indexOf(name));
+  const setField = (name, value) => js('const input = document.querySelectorAll(".le-number")[arguments[0]]; input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true }));', FIELDS.indexOf(name), value);
+  const measure = (label, value) => js('const input = [...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith(arguments[0])).querySelector("input"); if (arguments[1] !== null) { input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true })); } return input.value;', label, value);
+
+  // The chat: another width and height, held by the lower left corner.
+  check(await fieldValue('Зліва') === 32 && await fieldValue('Згори') === 448, `the first place of the chat: ${await fieldValue('Зліва')}, ${await fieldValue('Згори')}`);
+  await measure('Ширина', 600);
+  await until('the wider chat', async () => js('return document.querySelector(".scene-chat").offsetWidth === 600;'));
+  await measure('Висота', 400);
+  await until('the lower chat', async () => js('return document.querySelector(".scene-chat").offsetHeight === 400;'));
+  check(await fieldValue('Згори') === 648, `a lower chat left its corner: ${await fieldValue('Згори')}`);
+  // The poll goes to a ready place, turned and larger; the goals are dragged with the mouse.
+  await pick('votes');
+  await setField('Розмір', 120);
+  await press('Праворуч');
+  await setField('Кут', 5);
+  await pick('goals');
+  const from = await js('const frame = document.querySelector(".le-frame"); frame.scrollIntoView({ block: "center" }); const box = frame.getBoundingClientRect(); const zoom = document.querySelector(".le-canvas").clientWidth / 1920; return { x: box.left + box.width / 2, y: box.top + box.height / 2, zoom };');
+  const mouse = (type, x, y, extra = {}) => ({ type, duration: 60, origin: 'viewport', x: Math.round(x), y: Math.round(y), ...extra });
+  await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
+    mouse('pointerMove', from.x, from.y), { type: 'pointerDown', button: 0 }, mouse('pointerMove', from.x + 60 * from.zoom, from.y + 60 * from.zoom),
+    mouse('pointerMove', from.x + 140 * from.zoom, from.y + 160 * from.zoom), { type: 'pointerUp', button: 0 }] }] });
+  check(Math.abs(await fieldValue('Зліва') - 172) <= 14 && Math.abs(await fieldValue('Згори') - 192) <= 14, `the goals dragged to ${await fieldValue('Зліва')}, ${await fieldValue('Згори')}`);
+  await setField('Зліва', 180);
+  await setField('Згори', 200);
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  writeFileSync(join(results, 'webkit-obs-scene.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await press('Зберегти');
+  await until('the scene saved', async () => js('return /Збережено/.test(document.querySelector(".le-full [role=status]").textContent);'));
+  const saved = await read('/api/v1/scene/settings');
+  check(saved.widgets.chat.width === 600 && saved.widgets.chat.height === 400 && saved.widgets.chat.place.y === 1048, `the chat of the scene: ${JSON.stringify(saved.widgets.chat)}`);
+  check(saved.widgets.goals.place.x === 180 && saved.widgets.goals.place.y === 200 && saved.widgets.goals.height === null, `the goals of the scene: ${JSON.stringify(saved.widgets.goals)}`);
+  check(saved.widgets.votes.place.hold_x === 'end' && saved.widgets.votes.place.x === 1888 && saved.widgets.votes.place.scale === 120 && saved.widgets.votes.place.rotate === 5, `the poll of the scene: ${JSON.stringify(saved.widgets.votes)}`);
+  await press('Закрити конструктор');
+  check(await js('return !document.querySelector(".le-full") && /Цілі й збори — лівий верхній кут: 180 px зліва, 200 px згори/.test(document.body.textContent);'), 'the panel does not tell the places in words');
+
+  // The page for OBS: the same places, scaled to its window.
+  errors = errors.concat(await visit(session, '/scene?sound=0', '#scene[data-ready]', 'scene'));
+  await until('the goal on the scene', async () => js('return /До Нового року/.test(document.getElementById("goals").textContent);'));
+  check(await send('POST', '/api/v1/admin/chat-overlay/test') === 200, 'sample messages');
+  check(await send('POST', '/api/v1/admin/alerts/test', { kind: 'follow', variant: null }) === 200, 'a sample alert');
+  await until('the messages and the alert on the scene', async () => js('return document.querySelectorAll("#chat-overlay .co-msg").length > 2 && Boolean(document.querySelector("#alerts .alert-card"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  writeFileSync(join(results, 'webkit-obs-scene-page.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  const where = () => js('const factor = Math.min(innerWidth / 1920, innerHeight / 1080); const at = (name) => { const box = document.querySelector(`.scene-${name}`).getBoundingClientRect(); return { left: box.left / factor, top: box.top / factor, right: (innerWidth - box.right) / factor, bottom: (innerHeight - box.bottom) / factor, width: box.width / factor, height: box.height / factor }; }; return { chat: at("chat"), goals: at("goals") };');
+  const seen = await where();
+  const near = (value, wanted) => Math.abs(value - wanted) <= 2;
+  check(near(seen.chat.left, 32) && near(seen.chat.bottom, 32) && near(seen.chat.width, 600) && near(seen.chat.height, 400), `the chat on the page: ${JSON.stringify(seen.chat)}`);
+  check(near(seen.goals.left, 180) && near(seen.goals.top, 200) && near(seen.goals.width, 480), `the goals on the page: ${JSON.stringify(seen.goals)}`);
+  const alert = await js('const box = document.querySelector("#alerts .alert-card").getBoundingClientRect(); const factor = Math.min(innerWidth / 1920, innerHeight / 1080); return { middle: (box.left + box.width / 2 - innerWidth / 2) / factor, top: box.top / factor, placed: document.getElementById("alerts").classList.contains("placed") };');
+  check(alert.placed && near(alert.middle, 0) && alert.top < 60, `the alert on the scene: ${JSON.stringify(alert)}`);
+  const loaded = (name) => js('return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith(arguments[0]));', name);
+  check(await loaded('/votes-overlay.js') && !(await loaded('/emote-wall.js')), 'the scene loads something else than what is on');
+
+  // A new place moves the part at once, and the messages stay on the screen.
+  await js('window.sameScene = true;');
+  saved.widgets.chat.place = { x: 1888, y: 1048, hold_x: 'end', hold_y: 'end', scale: 100, rotate: 0 };
+  check(await send('PUT', '/api/v1/admin/scene', saved) === 200, 'saving a new place');
+  await until('the chat in the other corner', async () => near((await where()).chat.right, 32));
+  check(await js('return window.sameScene === true && document.querySelectorAll("#chat-overlay .co-msg").length > 2;'), 'a new place starts the page anew');
+  // What is switched off leaves the page with its code.
+  saved.widgets.votes.on = false;
+  check(await send('PUT', '/api/v1/admin/scene', saved) === 200, 'switching the poll off');
+  await until('the page without the poll', async () => js('return window.sameScene === undefined && Boolean(document.querySelector("#scene[data-ready]")) && !document.getElementById("votes");'));
+  check(!(await loaded('/votes-overlay.js')), 'the code of a part that is off is loaded');
+  const first = await read('/api/v1/scene/settings?defaults=1');
+  check(await send('PUT', '/api/v1/admin/scene', first) === 200, 'the first scene again');
+  await send('PUT', '/api/v1/admin/channel-goals', { goals: [] });
+  if (errors.length) throw new Error(`the scene for OBS: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -1300,7 +1391,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

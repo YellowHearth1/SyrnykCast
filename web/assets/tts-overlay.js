@@ -7,9 +7,9 @@
 // then plays the server's reading of the message. Strings are Ukrainian like the rest of the
 // streamer's tools.
 import { api } from './common.js';
+import { listen } from './overlay-socket.js';
 
 const MAX_QUEUE = 20;
-const MAX_RECONNECT_MS = 15000;
 const VOICE_KEY = 'syrnyk-tts-voice';
 const $ = (id) => document.getElementById(id);
 const state = $('tts-state');
@@ -116,15 +116,6 @@ export function handle(event) {
   }
 }
 
-function connect(delay = 1000) {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
-  let opened = false;
-  socket.onopen = () => { opened = true; };
-  socket.onmessage = (event) => handle(JSON.parse(event.data));
-  socket.onclose = () => setTimeout(() => connect(opened ? 1000 : Math.min(delay * 2, MAX_RECONNECT_MS)), opened ? 1000 : delay);
-}
-
 voiceBox.addEventListener('change', () => { localStorage.setItem(VOICE_KEY, voiceBox.value); showState(); });
 start.addEventListener('click', () => {
   started = !started;
@@ -140,4 +131,4 @@ enabled = Boolean((await api('/api/v1/tts').catch(() => null))?.enabled);
 serverVoices = (await api('/api/v1/tts/voices').catch(() => null))?.voices || [];
 fillVoices();
 document.getElementById('tts').dataset.ready = 'true';
-connect();
+listen(handle);

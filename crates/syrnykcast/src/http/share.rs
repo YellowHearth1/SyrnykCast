@@ -31,6 +31,7 @@ Disallow: /chat-overlay
 Disallow: /votes-overlay
 Disallow: /tts-overlay
 Disallow: /goals-overlay
+Disallow: /scene
 Disallow: /requests/
 Disallow: /latency
 Disallow: /qr

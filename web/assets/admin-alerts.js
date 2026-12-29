@@ -7,6 +7,7 @@
 // preview, drawn by the same code as the OBS page (alert-render.js).
 import { api, el, icon } from './common.js';
 import { card, check, copyRow, field, flash, input, run } from './admin-ui.js';
+import { placeInWords } from './admin-stage.js';
 import { piperCard, ttsCard } from './admin-tts.js';
 import {
   FITS, FONT_TYPES, GENERIC_FONTS, IMAGE_TYPES, WEIGHTS, choose, colour, fileSlot, grid, hasUkrainianLetters, listLocalFonts, options, section, shownWhen, slider, toggle, upload,
@@ -630,16 +631,6 @@ function kindEditor([kind, title, hint], settings, { save, test, datalist }) {
 
 // ---------------------------------------------------------------------------------------------
 // Where on the scene: three simple places, or any place set in the constructor (В-705, В-709).
-
-/** The part of the card that stands at the point of a place, by its sides across and down. */
-const HELD = {
-  start: { start: 'лівий верхній кут', middle: 'середина лівого краю', end: 'лівий нижній кут' },
-  middle: { start: 'середина верхнього краю', middle: 'середина картки', end: 'середина нижнього краю' },
-  end: { start: 'правий верхній кут', middle: 'середина правого краю', end: 'правий нижній кут' },
-};
-
-/** «правий нижній кут: 1888 px зліва, 1048 px згори, розмір 150 %», so a place can be read without the constructor. */
-const placeInWords = (place) => `${HELD[place.hold_x][place.hold_y]}: ${place.x} px зліва, ${place.y} px згори, розмір ${place.scale} %${place.rotate ? `, поворот ${place.rotate}°` : ''}`;
 
 /** The card of places; `refresh` redraws the previews after the constructor changed something. */
 function placeCard(settings, simple, save, refresh) {

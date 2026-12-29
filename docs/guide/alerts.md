@@ -14,6 +14,9 @@ sound, one at a time. They are drawn by a page of your site that OBS shows.
 
 OBS picks up changes by itself as soon as you press **Зберегти сповіщення** (Save alerts).
 
+Would you rather not add several sources? [The scene for OBS](scene.md) shows the alerts, the chat, the goals and the
+poll at one address.
+
 ## Where an alert stands
 
 The **Місце на екрані** (Place on the screen) card has two ways.

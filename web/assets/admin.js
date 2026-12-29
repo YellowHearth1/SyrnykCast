@@ -48,14 +48,14 @@ let isOwner = true;
 /** Opened when the address names no section. */
 let firstPanel = 'start';
 const PANELS = {
-  home: ['Головна', homePanel], stats: ['Статистика', () => lazy('./admin-stats.js', 'statsPanel')()], alerts: ['Сповіщення', () => lazy('./admin-alerts.js', 'alertsPanel')(isOwner)], chat_overlay: ['Чат на екрані', () => lazy('./admin-chat-overlay.js', 'chatOverlayPanel')(data?.settings.bot_name || 'Бот')], commands: ['Команди бота', () => lazy('./admin-commands.js', 'commandsPanel')(data?.settings.game_title || '')], friends: ['Друзі каналу', lazy('./admin-friends.js', 'friendsPanel')], timers: ['Таймери бота', lazy('./admin-timers.js', 'timersPanel')], auto_replies: ['Авто-відповіді', lazy('./admin-auto-replies.js', 'autoRepliesPanel')], quotes: ['Цитати', lazy('./admin-quotes.js', 'quotesPanel')],
+  home: ['Головна', homePanel], stats: ['Статистика', () => lazy('./admin-stats.js', 'statsPanel')()], alerts: ['Сповіщення', () => lazy('./admin-alerts.js', 'alertsPanel')(isOwner)], chat_overlay: ['Чат на екрані', () => lazy('./admin-chat-overlay.js', 'chatOverlayPanel')(data?.settings.bot_name || 'Бот')], scene: ['Сцена для OBS', () => lazy('./admin-scene.js', 'scenePanel')(data?.settings.bot_name || 'Бот')], commands: ['Команди бота', () => lazy('./admin-commands.js', 'commandsPanel')(data?.settings.game_title || '')], friends: ['Друзі каналу', lazy('./admin-friends.js', 'friendsPanel')], timers: ['Таймери бота', lazy('./admin-timers.js', 'timersPanel')], auto_replies: ['Авто-відповіді', lazy('./admin-auto-replies.js', 'autoRepliesPanel')], quotes: ['Цитати', lazy('./admin-quotes.js', 'quotesPanel')],
   start: ['Що зробити спершу', () => startPanel(() => show('start'))], security: ['Безпека', securityPanel], channel: ['Канал', channelPanel], stream: ['Трансляція', streamPanel],
   login: ['Вхід', () => lazy('./admin-login.js', 'loginPanel')(data, refresh)], accounts: ['Бот і платформи', accountsPanel], donations: ['Донати й збори', () => lazy('./admin-donations.js', 'donationsPanel')((section) => show(section))], donatello: ['Donatello', donatelloPanel], monobank: ['monobank', () => lazy('./admin-monobank.js', 'monobankPanel')(() => show('monobank'))], fluxer: ['Спільнота Fluxer', () => lazy('./admin-fluxer.js', 'fluxerPanel')(() => show('fluxer'))], privatbank: ['ПриватБанк', () => lazy('./admin-privatbank.js', 'privatbankPanel')(() => show('privatbank'))], kofi: ['Ko-fi', () => lazy('./admin-kofi.js', 'kofiPanel')(() => show('kofi'))], buy_me_a_coffee: ['Buy Me a Coffee', () => lazy('./admin-buy-me-a-coffee.js', 'buyMeACoffeePanel')(() => show('buy_me_a_coffee'))], patreon: ['Patreon', () => lazy('./admin-patreon.js', 'patreonPanel')(() => show('patreon'))], requests: ['Замовлення відео', requestsPanel], cinema: ['Кінозал', cinemaPanel], votes: ['Голосування й ставки', lazy('./admin-votes.js', 'votesPanel')], space: ['Місце на диску', lazy('./admin-space.js', 'spacePanel')], backups: ['Резервні копії', lazy('./admin-backups.js', 'backupsPanel')], moving: ['Перенесення сайту', lazy('./admin-moving.js', 'movingPanel')], subscriptions: ['Підписки', subscriptionsPanel], emotes: ['Емоджі', emotesPanel], look: ['Вигляд', lookPanel], site: ['Сайт', sitePanel],
   words: ['Заборонені слова', wordsPanel], caught: ['Видалено фільтром', caughtPanel], admission: ['Допуск у чат', () => lazy('./admin-admission.js', 'admissionPanel')(data.settings, saveSettings)], people: ['Люди й ролі', peoplePanel], rewards: ['Нагороди', rewardsPanel], achievements: ['Досягнення', achievementsPanel], webhooks: ['Вебхуки', webhooksPanel], messaging: ['Особисті повідомлення', lazy('./admin-messaging.js', 'messagingPanel')], network: ['Домен і мережа', networkPanel],
 };
 /** An icon for every section, so the menu can be scanned by shape as well as by word. */
 const NAV_ICONS = {
-  home: 'home-outline', stats: 'monitor-dashboard', start: 'rocket-launch-outline', stream: 'video-outline', alerts: 'bell-outline', chat_overlay: 'chat-outline', requests: 'music-note', cinema: 'video-outline', votes: 'forum-outline', space: 'monitor-dashboard', backups: 'history', moving: 'upload',
+  home: 'home-outline', stats: 'monitor-dashboard', start: 'rocket-launch-outline', stream: 'video-outline', alerts: 'bell-outline', chat_overlay: 'chat-outline', scene: 'theater', requests: 'music-note', cinema: 'video-outline', votes: 'forum-outline', space: 'monitor-dashboard', backups: 'history', moving: 'upload',
   channel: 'card-account-details-outline', look: 'palette-outline', people: 'account-group-outline', commands: 'robot-outline', timers: 'timer-sand', auto_replies: 'reply-outline', friends: 'heart-outline', quotes: 'message-text-outline',
   rewards: 'star-four-points-outline', achievements: 'trophy-outline', emotes: 'emoticon-happy-outline', words: 'comment-remove-outline',
   caught: 'shield-alert-outline', admission: 'account-plus-outline', accounts: 'robot-outline', donations: 'calendar-heart', donatello: 'heart-outline', monobank: 'heart', fluxer: 'account-group-outline', privatbank: 'bank-outline', kofi: 'coffee-outline', buy_me_a_coffee: 'gift-outline', patreon: 'star-outline', subscriptions: 'diamond-stone', login: 'login', webhooks: 'webhook', messaging: 'send',
@@ -64,7 +64,7 @@ const NAV_ICONS = {
 /** The left menu of the creator's panel, grouped as on Twitch. Sections not named here go last. */
 const GROUPS = [
   ['', ['home', 'stats']],
-  ['Етер', ['stream', 'alerts', 'chat_overlay', 'requests', 'cinema', 'votes', 'channel', 'look']],
+  ['Етер', ['stream', 'scene', 'alerts', 'chat_overlay', 'requests', 'cinema', 'votes', 'channel', 'look']],
   ['Спільнота', ['people', 'commands', 'timers', 'auto_replies', 'quotes', 'friends', 'subscriptions', 'rewards', 'achievements', 'emotes', 'words', 'caught', 'admission']],
   ['Підключення', ['accounts', 'donations', 'donatello', 'monobank', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'fluxer', 'login', 'webhooks', 'network']],
   ['Сайт і безпека', ['site', 'security', 'messaging', 'space', 'backups', 'moving', 'start']],
@@ -543,6 +543,7 @@ function streamPanel() {
     processingCard(),
     restreamCard(),
     recordingsCard(),
+    sceneCard(),
     alertsCard(),
     chatOverlayCard(),
     emoteWallCard(),
@@ -571,6 +572,14 @@ function obsManual() {
       'Якщо OBS каже, що ключ хибний, вставте ключ зверху ще раз. Після «Створити новий ключ» старий перестає працювати одразу.',
     ],
   });
+}
+
+/** A pointer to «Сцена для OBS»: one browser source instead of the separate ones below it. */
+function sceneCard() {
+  return card('Сцена для OBS',
+    el('p', { class: 'note', text: 'Чат, цілі, голосування й сповіщення однією адресою, а місця вибираються в панелі. Хто додає її, тому окремі адреси нижче не потрібні.' }),
+    copyRow('Адреса для OBS', `${location.origin}/scene`).node,
+    el('a', { href: '#scene', text: 'Налаштувати сцену' }));
 }
 
 /** A pointer to «Сповіщення», where every alert is set up. */

@@ -16,6 +16,8 @@ person's badges from it, so viewers see at once who writes from where.
 One source can show just one platform. For that, add `?platforms=twitch`, `?platforms=youtube` or
 `?platforms=syrnykcast` to the address.
 
+The chat can also come together with the alerts, the goals and the poll at one address: [the scene for OBS](scene.md).
+
 ## What you can set up
 
 - **What to show:** which platforms, how many messages on screen, after how many seconds a message disappears. You turn

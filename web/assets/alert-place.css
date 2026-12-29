@@ -1,7 +1,7 @@
 /* The constructor of places for alerts (admin-alert-place.js, В-705, В-709): the drawn scene behind the
    cards and the choices above it. Loaded only when the constructor is opened. */
 .ap-scene { height: 1080px; overflow: hidden; }
-.ap-scene .alert-place, .ap-scene .film-place { position: absolute; }
+.ap-scene .alert-place, .ap-scene .film-place, .ap-scene .scene { position: absolute; }
 .ap-back { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 /* A made-up game: sky, sun, three hills and grass. avoid-ai-design-ignore: C6 */
 .ap-game { background:

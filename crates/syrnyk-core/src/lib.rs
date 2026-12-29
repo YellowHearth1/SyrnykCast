@@ -43,6 +43,7 @@ pub mod quotes;
 pub mod relay;
 pub mod rewards;
 pub mod roles;
+pub mod scene;
 pub mod sticker_access;
 pub mod streaks;
 pub mod subscriptions;
