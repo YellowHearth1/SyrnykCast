@@ -83,7 +83,7 @@ Open **Settings → Output** and choose the **Advanced** mode:
 - keyframe interval: **1 s**;
 - B-frames: **0**;
 - profile: **baseline** or **main** (Firefox plays only baseline in WebRTC; with the main profile it gets only the
-  qualities the server makes in «Server» mode).
+  qualities the server makes in «Server» mode, and without them the stream the backup way, a few seconds later).
 
 The **«Перевірити комп'ютер»** (Check the computer) button on the «Трансляція» (Broadcast) tab finds the graphics card,
 tries the encoders and suggests a quality for each chosen platform. **«Виміряти навантаження»** (Measure the load) checks

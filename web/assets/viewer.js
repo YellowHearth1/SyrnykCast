@@ -16,7 +16,7 @@ trackViewport();
 registerServiceWorker();
 
 const video = $('#video');
-const player = new Player({ video, message: $('#player-message'), latency: $('#latency'), quality: $('#quality'), frame: $('#player'), onFallback: () => fallBack() });
+const player = new Player({ video, message: $('#player-message'), latency: $('#latency'), quality: $('#quality'), frame: $('#player'), onFallback: () => fallBack(), onDirect: () => rewind?.endFallback() });
 // Economy mode (В-486) changes the automatic quality at once.
 document.addEventListener('syrnyk-look-change', () => player.fitScreen());
 
@@ -219,7 +219,8 @@ function showQualities(status) {
   // Only what this browser plays (В-498…В-500): the relay sends nothing else either.
   const layers = offered.filter(playable);
   const unplayable = offered.find((layer) => !playable(layer));
-  player.setNotice(offered.length && !layers.length ? t('unplayable').replace('{codec}', codecLabel(unplayable)) : '');
+  player.setUnplayable(offered.length && !layers.length
+    ? { codec: codecLabel(unplayable), lacking: unplayable.codec === 'h264' && !receivable.names.has('h264') } : null);
   const sized = layers.length > 0 && layers.every((layer) => layer.height > 0);
   const decimal = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 1 });
   const rate = (kbps) => (kbps >= 1000 ? `${decimal.format(kbps / 1000)} ${t('mbps')}` : `${kbps} ${t('kbps')}`);

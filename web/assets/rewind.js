@@ -148,6 +148,15 @@ export class Rewind {
     this.refresh();
   }
 
+  /** The direct way works again, so the backup one is over. */
+  endFallback() {
+    if (!this.fallback) return;
+    this.fallback = false;
+    clearInterval(this.fallbackTimer);
+    this.toLive();
+    this.draw();
+  }
+
   /**
    * On the backup way the picture should stay a few seconds behind the newest piece. A media
    * source that stalls with pieces ahead, or a viewer who fell far behind, is moved on to them.
@@ -252,9 +261,8 @@ export class Rewind {
     this.toLiveButton.hidden = !this.away;
     this.frame.classList.toggle('rewound', this.away);
     this.video.dataset.fallback = this.fallback && this.away ? 'yes' : '';
-    const why = this.player.noDecoder ? 'fallbackNoDecoder' : 'fallbackNote';
-    if (this.fallback && this.away) { clearTimeout(this.noteTimer); this.note.textContent = t(why); this.note.hidden = false; }
-    else if ([t('fallbackNote'), t('fallbackNoDecoder')].includes(this.note.textContent)) this.note.hidden = true;
+    if (this.fallback && this.away) { clearTimeout(this.noteTimer); this.note.textContent = this.player.fallbackWords(); this.note.dataset.fallback = 'yes'; this.note.hidden = false; }
+    else if (this.note.dataset.fallback) { delete this.note.dataset.fallback; this.note.hidden = true; }
     this.drawPlay();
     this.showPosition();
   }
@@ -283,6 +291,7 @@ export class Rewind {
     const reason = this.state?.reason || (this.state ? 'unsupported' : 'waiting');
     const words = { off: 'rewindOff', waiting: 'rewindWaiting', stopped: 'rewindStopped', unsupported: 'rewindUnsupported' };
     this.note.textContent = t(words[reason] || 'rewindWaiting');
+    delete this.note.dataset.fallback;
     this.note.hidden = false;
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => { this.note.hidden = true; }, 8000);

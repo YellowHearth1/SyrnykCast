@@ -331,6 +331,7 @@ export default {
   rewindSeek: 'Stream timeline',
   // Button: at most 6 characters.
   fallbackNote: 'The direct connection to the stream did not work, so the video comes the backup way through the site, a few seconds later.',
+  fallbackUnplayable: 'The live stream comes as {codec}, which this browser does not show live, so the video comes the backup way, a few seconds later.',
   fallbackNoDecoder: 'The browser has nothing to show the direct stream with (H.264), so the video comes the backup way, a few seconds later. Firefox downloads the needed part by itself: reload the page in a few minutes.',
   fallbackQuality: 'Backup way: {h}p',
   fallbackQualityUnknown: 'Backup way',

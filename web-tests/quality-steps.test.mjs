@@ -73,6 +73,6 @@ test('video that never becomes a picture is noticed, and only then', () => {
   assert.equal(blindLooks(2, { packets: 0, frames: 0 }), 2);
   // One picture is enough to know that the decoder is there.
   assert.equal(blindLooks(3, { packets: 300, frames: 1 }), 0);
-  // A browser that does not count pictures is not called blind.
-  assert.equal(blindLooks(3, { packets: 300, frames: undefined }), 0);
+  // The player asks only while nothing was shown, so a browser that does not count is no better.
+  assert.equal(blindLooks(3, { packets: 300, frames: undefined }), 4);
 });

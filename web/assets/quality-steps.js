@@ -39,10 +39,11 @@ export const BLIND_LOOKS = 4;
  * How many looks in a row brought video that did not become a picture. Firefox downloads its H.264
  * decoder some minutes after its first start; until then the connection works, the sound plays, and the
  * picture never comes. `packets` came since the last look, `frames` were decoded since the start.
- * A browser that does not count frames is never called blind.
+ * The player asks only while no picture was shown yet, so a browser that does not count frames is as
+ * blind as one that counted none.
  */
 export function blindLooks(before, { packets, frames }) {
-  if (frames === undefined || frames > 0) return 0;
+  if (frames > 0) return 0;
   return packets > 0 ? before + 1 : before;
 }
 
