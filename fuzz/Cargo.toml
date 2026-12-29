@@ -23,6 +23,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "donation_text"
+path = "fuzz_targets/donation_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "page_info"
 path = "fuzz_targets/page_info.rs"
 test = false

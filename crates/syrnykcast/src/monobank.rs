@@ -745,7 +745,7 @@ async fn take(app: &App, movement: &Movement) -> Result<(), AppError> {
         Vec::from(seen.clone())
     };
     app.save_setting(SEEN_KEY, &remembered).await?;
-    let fresh = now_ms() - movement.time * 1000 <= FRESH_MS;
+    let fresh = now_ms().saturating_sub(movement.time.saturating_mul(1000)) <= FRESH_MS;
     let choice = start_choice(
         app,
         &movement.id,

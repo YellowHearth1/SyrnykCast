@@ -742,6 +742,57 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_file_gives_only_sound_rows() {
+        let now = now_s();
+        let file = json!({ "rows": [
+            {"id": id(1), "at": now, "sum": 5_000, "text": "Привіт \"світе\" \u{202e}", "wallet": "SC-7F3K9Q"},
+            {"id": id(2), "at": now - 60, "sum": 10_050, "text": null},
+        ]})
+        .to_string()
+        .into_bytes();
+        // The same «random» changes on every run: a linear congruential generator.
+        let mut seed = 1_u64;
+        let mut below = |limit: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % limit
+        };
+        let telling = br#"{}[]",:0189-.eEun\x"#;
+        let (mut read, mut damaged) = (0, 0);
+        for _ in 0..5_000 {
+            let mut bytes = file.clone();
+            for _ in 0..=below(3) {
+                let at = below(bytes.len());
+                match below(4) {
+                    0 => bytes[at] = u8::try_from(below(256)).unwrap(),
+                    1 => bytes[at] = telling[below(telling.len())],
+                    2 => {
+                        bytes.remove(at);
+                    }
+                    _ => bytes.insert(at, telling[below(telling.len())]),
+                }
+            }
+            let Ok(rows) = parse(&bytes) else {
+                damaged += 1;
+                continue;
+            };
+            read += 1;
+            assert!(rows.good.len() + rows.skipped <= 4, "{rows:?}");
+            for row in rows.good {
+                assert!(row.id.len() == ID_CHARS && row.id.bytes().all(|b| b.is_ascii_hexdigit()));
+                assert!((1..=now_s() + CLOCK_MARGIN_S).contains(&row.at));
+                assert!((1..=MAX_SUM).contains(&row.sum));
+                assert!(row.text.chars().count() <= MAX_TEXT_CHARS);
+                assert!(!row.text.chars().any(|c| c.is_control() || c == '\u{202e}'));
+                assert!(row.wallet.is_empty() || row.wallet.starts_with("SC-"));
+            }
+        }
+        assert!(
+            read > 500 && damaged > 500,
+            "{read} read, {damaged} damaged"
+        );
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_says_why() {
         let folder = std::env::temp_dir().join(format!(
             "syrnyk-look-{}",

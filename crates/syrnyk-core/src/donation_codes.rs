@@ -353,6 +353,7 @@ pub fn read(comment: &str) -> Comment {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn a_code_has_eight_characters_and_reads_back() {
@@ -516,5 +517,79 @@ mod tests {
         assert_eq!(sound_name("  Оплески \n залу ").unwrap(), "Оплески залу");
         assert_eq!(sound_name(&"я".repeat(90)).unwrap().chars().count(), 40);
         assert_eq!(sound_name(" \t\u{0} "), None);
+    }
+
+    /// What must hold for a comment from anyone; the fuzz target `donation_text` checks the same.
+    fn check_comment(comment: &str) -> Result<(), TestCaseError> {
+        let found = read(comment);
+        prop_assert!(found.codes.len() <= MAX_CODES);
+        for (index, code) in found.codes.iter().enumerate() {
+            prop_assert_eq!(read(code).codes, [code.clone()]);
+            prop_assert!(!found.codes[..index].contains(code), "a code twice");
+        }
+        let again = read(&found.text);
+        prop_assert!(again.codes.is_empty(), "a code is left in the words");
+        prop_assert_eq!(again.typos, 0);
+        prop_assert_eq!(again.text, found.text, "reading twice changes the words");
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+
+        #[test]
+        fn any_comment_gives_its_codes_once_and_clean_words(comment in any::<String>()) {
+            check_comment(&comment)?;
+        }
+
+        #[test]
+        fn codes_among_marks_and_look_alikes_are_all_taken_out(
+            parts in proptest::collection::vec(prop_oneof![
+                (0..CODES).prop_map(code_of),
+                (0..CODES).prop_map(|number| code_of(number).to_uppercase()),
+                (0..CODES).prop_map(|number| code_of(number).replace('m', "м").replace('k', "к")),
+                "[zm2-9a-z]{0,9}",
+                "[ ,;:+|./@=_\\-–—!жʼ'ßİŉ\u{301}\u{200d}]{0,3}",
+            ], 0..30)
+        ) {
+            check_comment(&parts.concat())?;
+        }
+
+        #[test]
+        fn one_wrong_character_or_two_changed_over_never_make_another_code(
+            number in 0..CODES,
+            place in PREFIX.len()..CODE_CHARS,
+            other in 0..ALPHABET.len(),
+        ) {
+            let code = code_of(number);
+            let mut wrong = code.clone().into_bytes();
+            wrong[place] = ALPHABET[other];
+            let mut swapped = code.clone().into_bytes();
+            swapped.swap(place, (place + 1).min(CODE_CHARS - 1));
+            for changed in [wrong, swapped] {
+                let changed = String::from_utf8(changed).unwrap();
+                if changed != code {
+                    let found = read(&changed);
+                    prop_assert_eq!((found.codes.len(), found.typos), (0, 1), "{}", changed);
+                }
+            }
+        }
+
+        #[test]
+        fn a_jar_address_leads_only_to_the_bank(text in "(https://)?send.monobank.ua/jar/[a-zA-Z0-9/?#.@:]{0,20}") {
+            if let Some(address) = jar_address(&text) {
+                let id = address.strip_prefix("https://send.monobank.ua/jar/").unwrap();
+                prop_assert!(!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+                prop_assert_eq!(jar_address(&address), Some(address));
+            }
+        }
+
+        #[test]
+        fn a_sound_name_is_one_short_line(text in any::<String>()) {
+            if let Some(name) = sound_name(&text) {
+                prop_assert!(name.chars().count() <= MAX_SOUND_NAME_CHARS);
+                prop_assert!(!name.chars().any(char::is_control));
+            }
+        }
     }
 }
