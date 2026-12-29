@@ -279,6 +279,8 @@ fn event_visible(event: &ServerEvent, staff: bool, viewer_id: Option<&str>) -> b
         // The chat overlay listens the same way; samples hold no real names either.
         | ServerEvent::ChatOverlayChanged
         | ServerEvent::ChatOverlayTest
+        // So does the scene for OBS: only places of its elements changed.
+        | ServerEvent::SceneChanged
         // The request queue is public: the player in OBS and every viewer show it.
         | ServerEvent::RequestsChanged
         | ServerEvent::CinemaChanged

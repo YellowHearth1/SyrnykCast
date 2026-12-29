@@ -8,12 +8,12 @@
 import { fitCapHeight, watchCapHeights } from './cap-height.js';
 import { api } from './common.js';
 import { channelEmotes } from './chat.js';
+import { listen } from './overlay-socket.js';
 import { LEAVE_MS, applyOverlay, messageNode, redemptionNode, sampleMessage, shows, usesLightNames } from './chat-overlay-render.js';
 
 const params = new URLSearchParams(location.search);
 const onlyPlatforms = (params.get('platforms') || '').split(',').filter((name) => ['syrnykcast', 'twitch', 'youtube'].includes(name));
 const demo = params.get('demo') === '1';
-const MAX_RECONNECT_MS = 15000;
 /** A new sample every few seconds on the demo page, so the column fills up and moves. */
 const DEMO_EVERY_MS = 2200;
 
@@ -113,18 +113,9 @@ function handle(event) {
   else if (event.t === 'chat_overlay_test') addSamples();
 }
 
-function connect(delay = 1000) {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
-  let opened = false;
-  socket.onopen = () => { opened = true; };
-  socket.onmessage = (event) => handle(JSON.parse(event.data));
-  socket.onclose = () => setTimeout(() => connect(opened ? 1000 : Math.min(delay * 2, MAX_RECONNECT_MS)), opened ? 1000 : delay);
-}
-
 await Promise.all([loadSettings(), loadEmotes()]);
 root.dataset.ready = 'true';
-connect();
+listen(handle);
 if (demo) {
   addSamples();
   setInterval(() => addMessage(sampleMessage(samples++, botName)), DEMO_EVERY_MS);

@@ -384,7 +384,7 @@ pub struct Place {
 impl Place {
     /// The place with every number in range: a card never stands off the scene.
     #[must_use]
-    fn kept_in_range(self) -> Self {
+    pub(crate) fn kept_in_range(self) -> Self {
         Self {
             x: self.x.clamp(0, SCENE.0),
             y: self.y.clamp(0, SCENE.1),

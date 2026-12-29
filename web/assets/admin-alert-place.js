@@ -8,6 +8,7 @@
 import { el } from './common.js';
 import { t } from './i18n.js';
 import { check, field } from './admin-ui.js';
+import { backdrop, readyPlaces, settled, stageSheet } from './admin-stage.js';
 import { SAMPLES, buildCard, buildFilmCard, filmWords, resolveStyle, values } from './alert-render.js';
 import { FILM_HOME, SCENE, drawnAt, placeOf, readyPlace, simplePlace, standAt } from './alert-place.js';
 import { openLayoutEditor } from './layout-editor.js';
@@ -17,40 +18,16 @@ const SIZES = [30, 300];
 const SAMPLE_FILM = { poster: '', title: 'Тіні забутих предків', year: 1965, minutes: 97, person_name: 'Оля' };
 const LONG_NAME = 'Мандрівниця з Карпат і Полісся';
 const LONG_WORDS = 'Дивлюся вас щовечора після роботи. Дякую за спокійні етери, за жарти й за те, що читаєте чат. Нехай новий рік буде добрим, а мікрофон новим!';
-const NINE = [
-  ['Згори ліворуч', 'start', 'start'], ['Згори', 'middle', 'start'], ['Згори праворуч', 'end', 'start'],
-  ['Ліворуч', 'start', 'middle'], ['Посередині', 'middle', 'middle'], ['Праворуч', 'end', 'middle'],
-  ['Знизу ліворуч', 'start', 'end'], ['Знизу', 'middle', 'end'], ['Знизу праворуч', 'end', 'end'],
-];
 const ACROSS = { start: 'вправо', middle: 'в обидва боки', end: 'вліво' };
 const DOWN = { start: 'вниз', middle: 'вгору й униз', end: 'вгору' };
 const samePlace = (a, b) => ['x', 'y', 'hold_x', 'hold_y', 'scale', 'rotate'].every((key) => a[key] === b[key]);
-
-/** Links alert-place.css once: only the constructor needs it. */
-function loadStyles() {
-  if (document.querySelector('link[data-alert-place]')) return;
-  document.head.append(el('link', { rel: 'stylesheet', href: '/assets/alert-place.css', 'data-alert-place': '' }));
-}
-
-/** The streamer's picture cut to the whole scene, as a canvas: no address of it exists anywhere. */
-async function sceneFromFile(file) {
-  const picture = await createImageBitmap(file);
-  const canvas = el('canvas', { class: 'ap-back', width: SCENE.width, height: SCENE.height });
-  const scale = Math.max(SCENE.width / picture.width, SCENE.height / picture.height);
-  const width = picture.width * scale;
-  const height = picture.height * scale;
-  canvas.getContext('2d').drawImage(picture, (SCENE.width - width) / 2, (SCENE.height - height) / 2, width, height);
-  picture.close();
-  return canvas;
-}
 
 /**
  * Opens the constructor over the whole window. `kinds` lists `[id, name]` of the alerts, `save()`
  * stores the panel's settings and tells whether it worked, `closed()` runs when the sheet is gone.
  */
 export function openPlaces({ settings, kinds, save, closed }) {
-  loadStyles();
-  const view = { kind: 'all', long: false, picture: 'game', own: null, entrance: false };
+  const view = { kind: 'all', long: false, entrance: false };
   const standing = {};
   let editor = null;
 
@@ -109,12 +86,10 @@ export function openPlaces({ settings, kinds, save, closed }) {
       standing.film = standAt(filmHolder, film, placeFor('film'));
       holder.append(standing.alert.box);
       filmHolder.append(standing.film.box);
-      const back = view.picture === 'own' && view.own ? view.own : el('div', { class: `ap-back ap-${view.picture}` });
-      const parts = view.picture === 'own' ? [] : [el('div', { class: 'ap-part ap-camera', text: 'Камера' }), el('div', { class: 'ap-part ap-chat', text: 'Чат' })];
       stage.classList.add('ap-scene');
-      stage.replaceChildren(back, ...parts, filmHolder, holder);
+      stage.replaceChildren(...behind.nodes(), filmHolder, holder);
       // Fonts and pictures of the look change the size of the card, so they are waited for.
-      await Promise.all([document.fonts.ready, ...[...stage.querySelectorAll('img')].map((image) => image.decode().catch(() => {}))]);
+      await settled(stage);
       standing.alert.settle();
       standing.film.settle();
     },
@@ -159,8 +134,7 @@ export function openPlaces({ settings, kinds, save, closed }) {
   const kind = el('select', {}, el('option', { value: 'all', text: 'Усі види: спільне місце' }), ...kinds.map(([id, name]) => el('option', { value: id, text: name })));
   const own = check('Своє місце для цього виду', false);
   const long = check('Довге ім\'я й повідомлення', false);
-  const picture = el('select', {}, el('option', { value: 'game', text: 'Гра, камера й чат' }), el('option', { value: 'light', text: 'Світле відео' }), el('option', { value: 'own', text: 'Свій знімок сцени…' }));
-  const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+  const behind = backdrop({ game: 'Гра, камера й чат', parts: [['camera', 'Камера'], ['chat', 'Чат']], status, redraw: () => redraw() });
 
   function sync() {
     own.hidden = view.kind === 'all';
@@ -179,31 +153,7 @@ export function openPlaces({ settings, kinds, save, closed }) {
     redraw();
   });
   long.box.addEventListener('change', () => { view.long = long.box.checked; redraw(); });
-  picture.addEventListener('change', () => {
-    if (picture.value === 'own' && !view.own) { picture.value = view.picture; file.click(); return; }
-    view.picture = picture.value;
-    redraw();
-  });
-  file.addEventListener('change', async () => {
-    const [chosen] = file.files;
-    file.value = '';
-    if (!chosen) return;
-    try {
-      view.own = await sceneFromFile(chosen);
-    } catch {
-      status.textContent = 'Браузер не зміг прочитати цю картинку. Спробуйте PNG або JPEG.';
-      return;
-    }
-    view.picture = 'own';
-    picture.value = 'own';
-    status.textContent = 'Знімок лишається у вашому браузері й на сервер не йде.';
-    redraw();
-  });
-
-  const nine = el('div', { class: 'ap-nine', role: 'group', 'aria-label': 'Швидке місце' }, ...NINE.map(([name, holdX, holdY]) => el('button', {
-    type: 'button', title: name, 'aria-label': name,
-    onclick: () => editor.put('alert', valueAt('alert', readyPlace(holdX, holdY, placeFor('alert').scale))),
-  })));
+  const nine = readyPlaces((holdX, holdY) => editor.put('alert', valueAt('alert', readyPlace(holdX, holdY, placeFor('alert').scale))));
 
   const play = el('button', { type: 'button', text: 'Програти появу', onclick: async () => { view.entrance = true; await redraw(); } });
   const reset = el('button', { type: 'button', text: 'Скинути все', title: 'Повернути прості місця для всіх видів і картки фільму', onclick: () => {
@@ -220,26 +170,20 @@ export function openPlaces({ settings, kinds, save, closed }) {
   const saving = el('button', { type: 'button', class: 'primary', text: 'Зберегти', onclick: async () => {
     status.textContent = await save() ? 'Збережено. Сповіщення в OBS оновилися самі.' : 'Не збережено: причина внизу сторінки, її видно після закриття.';
   } });
-  const close = () => {
-    editor?.close();
-    for (const each of Object.values(standing)) each.stop();
-    sheet.remove();
-    document.documentElement.classList.remove('le-locked');
-    closed();
-  };
 
   const host = el('div', { class: 'le-host' });
-  const sheet = el('section', { class: 'card stack le-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Конструктор сповіщень' },
-    el('div', { class: 'row wrap le-sheet-head' }, el('h2', { text: 'Конструктор сповіщень' }), play, reset, saving,
-      el('button', { type: 'button', text: 'Закрити конструктор', onclick: close })),
-    el('div', { class: 'ap-choices' }, field('Вид сповіщення', kind), own, el('div', { class: 'ap-choice' }, el('span', { text: 'Швидке місце' }), nine), field('Що позаду', picture), file, long),
+  const sheet = stageSheet({ name: 'Конструктор сповіщень', buttons: [play, reset, saving], closing() {
+    editor?.close();
+    for (const each of Object.values(standing)) each.stop();
+    closed();
+  } });
+  sheet.show(
+    el('div', { class: 'ap-choices' }, field('Вид сповіщення', kind), own, nine, ...behind.controls, long),
     // The line about growth changes while a card is dragged, so it stands below: above, a second
     // line of it would push the scene away from under the finger.
     status, host, growth);
-  document.body.append(sheet);
-  document.documentElement.classList.add('le-locked');
   sync();
   editor = openLayoutEditor(host, scene);
   editor.ready.then(() => { editor.select('alert'); describe(); });
-  return { close };
+  return { close: sheet.close };
 }

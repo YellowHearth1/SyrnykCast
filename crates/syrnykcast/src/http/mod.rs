@@ -50,6 +50,7 @@ mod recordings;
 mod restream;
 mod rewards;
 mod rtmp_ingest;
+mod scene;
 mod security;
 mod share;
 mod stats;
@@ -667,6 +668,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(rewards::routes())
         .merge(alerts::routes(&app))
         .merge(chat_overlay::routes())
+        .merge(scene::routes())
         .merge(security::routes())
         .merge(subscriptions::routes())
         .merge(media_requests::routes())

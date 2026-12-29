@@ -11,7 +11,8 @@ import { amountCount } from './alert-amount.js';
 import {
   LEAVE_MS, SAMPLES, buildCard, buildFilmCard, filmWords, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, showAlert, shows, throwParticles, values, withChoice,
 } from './alert-render.js';
-import { standAt } from './alert-place.js';
+import { FILM_HOME, simplePlace, standAt } from './alert-place.js';
+import { listen } from './overlay-socket.js';
 
 const params = new URLSearchParams(location.search);
 const number = (name, min, max) => {
@@ -31,10 +32,11 @@ const override = {
 };
 /** More waiting alerts than this are dropped, so a wave of follows cannot block the screen for an hour. */
 const MAX_WAITING = 30;
-const MAX_RECONNECT_MS = 15000;
 
 const place = document.getElementById('alerts');
 const effects = document.getElementById('alert-effects');
+/** This page is the scene with the other parts beside the alerts (scene.js, В-705). */
+const onScene = Boolean(document.getElementById('scene'));
 const waiting = [];
 let config = null;
 let showing = false;
@@ -159,20 +161,14 @@ async function loadConfig() {
     if (!response.ok) return;
     config = await response.json();
   } catch { return; }
+  if (onScene) {
+    // On the scene everything grows and shrinks with the source, so the simple places do too.
+    config.place ||= simplePlace(config);
+    config.film_place ||= FILM_HOME;
+  }
   if (current) current.follow(config);
   else placeAlerts(place, config, override);
   reloadCustomCss();
-}
-
-let delay = 1000;
-function connect() {
-  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/ws`);
-  socket.onopen = () => { delay = 1000; loadConfig(); showFilm(); };
-  socket.onmessage = (frame) => { try { fromEvent(JSON.parse(frame.data)); } catch { /* ignore a broken frame */ } };
-  socket.onclose = () => {
-    setTimeout(connect, delay);
-    delay = Math.min(delay * 2, MAX_RECONNECT_MS);
-  };
 }
 
 function demo() {
@@ -191,5 +187,5 @@ function demo() {
 }
 
 await loadConfig();
-connect();
+listen(fromEvent, () => { loadConfig(); showFilm(); });
 if (override.demo) demo();

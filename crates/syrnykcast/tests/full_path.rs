@@ -9510,6 +9510,76 @@ async fn the_channel_joins_the_shared_list_with_a_signed_note() {
     );
 }
 
+/// The scene for OBS (В-705): one page holds the chat, the goals, the poll and the alerts. Its places
+/// are public like the page, only the staff who manage the site change them, numbers are kept in
+/// range, and open pages hear of a change.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_page_for_obs_holds_the_whole_scene() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let anonymous = Browser::new(&h.base);
+    let first = anonymous.get("/api/v1/scene/settings").await.1;
+    assert_eq!(first["alerts"], true, "{first}");
+    assert_eq!(first["emotes"], false, "{first}");
+    assert_eq!(first["widgets"]["chat"]["height"], 600, "{first}");
+    assert_eq!(first["widgets"]["votes"]["place"]["hold_x"], "end");
+
+    let mut changed = first.clone();
+    changed["widgets"]["chat"] = json!({"on": true, "width": 9000, "height": 1,
+        "place": {"x": -7, "y": 5000, "hold_x": "start", "hold_y": "end", "scale": 1000, "rotate": 10}});
+    changed["widgets"]["votes"]["on"] = json!(false);
+    changed["widgets"].as_object_mut().unwrap().remove("goals");
+    let path = "/api/v1/admin/scene";
+    assert_eq!(anonymous.put(path, changed.clone()).await.0, 401);
+    let mut unknown = changed.clone();
+    unknown["widgets"]["camera"] = changed["widgets"]["chat"].clone();
+    let (status, _) = owner.put(path, unknown).await;
+    assert!(matches!(status, 400 | 422), "{status}");
+    let mut listener = anonymous.socket().await;
+    let (status, saved) = owner.put(path, changed).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(
+        saved["widgets"]["chat"],
+        json!({"on": true, "width": 1920, "height": 120,
+            "place": {"x": 0, "y": 1080, "hold_x": "start", "hold_y": "end", "scale": 300, "rotate": 10}})
+    );
+    assert_eq!(
+        saved["widgets"]["goals"], first["widgets"]["goals"],
+        "a part left out of the request keeps its first place"
+    );
+    expect(&mut listener, |frame| frame["t"] == "scene_changed").await;
+    assert_eq!(
+        anonymous.get("/api/v1/scene/settings").await.1,
+        saved,
+        "the page reads what was saved"
+    );
+    assert_eq!(
+        anonymous.get("/api/v1/scene/settings?defaults=1").await.1,
+        first,
+        "the first places for the constructor"
+    );
+
+    // The page itself: every element its parts draw into, and nothing that starts them all.
+    let page = anonymous
+        .raw(reqwest::Method::GET, "/scene", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    for part in [
+        "id=\"scene\"",
+        "id=\"alerts\"",
+        "id=\"wall\"",
+        "/assets/scene.js",
+    ] {
+        assert!(page.contains(part), "{part}");
+    }
+    assert!(
+        !page.contains("/assets/alerts.js"),
+        "a part loads by itself"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
     let h = harness().await;

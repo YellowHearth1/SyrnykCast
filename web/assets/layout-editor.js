@@ -170,7 +170,7 @@ function button(label, onclick, { text = label, pressed } = {}) {
  * with `x`/`y` in stage pixels and each limit a `[min, max]` pair. An item with `live: true` is
  * measured again after every change, for elements whose own size depends on their place.
  * `options.onChange(id, value)` receives every change and may return the value as it was stored
- * (rounded, for example).
+ * (rounded, for example). `options.onSelect(id)` hears which element is selected, null for none.
  *
  * `options.scene` is for a stage that stands for the whole picture of the stream: the number fields
  * count from its left and top edges, the zoom goes below 50 % and «Fit» shows all of its width.
@@ -315,7 +315,10 @@ export function openLayoutEditor(host, options) {
     redoButton.disabled = state.at >= state.history.length - 1;
   }
 
+  /** The element the caller was last told of. */
+  let told = null;
   function setTool(tool) {
+    if (state.selected !== told) { told = state.selected; options.onSelect?.(told); }
     state.tool = state.hand || state.spaceHand ? 'hand' : tool || (state.selected ? 'move' : 'select');
     const [name, text, list] = words.tools[state.tool];
     const hint = text.replace('{min}', smallest).replace('{max}', largest);

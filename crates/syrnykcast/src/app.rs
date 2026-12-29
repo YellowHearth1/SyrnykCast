@@ -138,6 +138,8 @@ pub enum ServerEvent {
     AlertsChanged,
     /// The streamer changed the chat on the stream screen; overlays redraw with the new settings.
     ChatOverlayChanged,
+    /// The streamer changed the scene for OBS; its open pages move what stands on them.
+    SceneChanged,
     /// The streamer pressed «Показати зразок»: chat overlays show sample messages.
     ChatOverlayTest,
     /// The streamer pressed «Перевірити»: overlays show a sample alert of this kind.

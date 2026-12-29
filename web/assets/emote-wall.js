@@ -7,6 +7,7 @@
 // per: emoji taken from one message; life: seconds; events=0 turns bursts off; emoji=0 leaves
 // out ordinary emoji and keeps the site's own; demo=1 shows test emoji without a chat.
 
+import { listen } from './overlay-socket.js';
 import { ownEmojiById, ownEmojiForFlag, ownEmojiSrc } from './own-emoji.js';
 
 const params = new URLSearchParams(location.search);
@@ -29,7 +30,6 @@ const settings = {
 /** The same emoji this many times within COMBO_MS makes one big one. */
 const COMBO_COUNT = 3;
 const COMBO_MS = 2500;
-const MAX_RECONNECT_MS = 15000;
 /** Shown when a burst has nothing of its own to throw. */
 const FALLBACK = ['🎉', '✨', '💛', '💙', '🧀'];
 const BURST_KINDS = new Set(['subscription', 'gift', 'raid', 'follow', 'support', 'membership', 'milestone']);
@@ -228,17 +228,6 @@ function handle(event) {
   }
 }
 
-let delay = 1000;
-function connect() {
-  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/ws`);
-  socket.onopen = () => { delay = 1000; };
-  socket.onmessage = (frame) => { try { handle(JSON.parse(frame.data)); } catch { /* ignore a broken frame */ } };
-  socket.onclose = () => {
-    setTimeout(connect, delay);
-    delay = Math.min(delay * 2, MAX_RECONNECT_MS);
-  };
-}
-
 function demo() {
   const note = document.createElement('div');
   note.className = 'wall-note';
@@ -256,5 +245,5 @@ function demo() {
 }
 
 await loadEmotes();
-connect();
+listen(handle);
 if (settings.demo) demo();
