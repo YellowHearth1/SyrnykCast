@@ -2,11 +2,11 @@
 //! encodes it again as Opus in Ogg, so cover pictures, tags, chapters, other tracks and anything
 //! hidden after the end of the file are left behind, and a damaged file is refused.
 
+use crate::aside;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::process::Command;
 use tokio::time::timeout;
 
 /// The longest sound kept; anything longer is cut, so a tiny file cannot unpack into hours.
@@ -86,7 +86,7 @@ pub async fn clean_sound(
     source: &Path,
     target: &Path,
 ) -> Result<(), String> {
-    let mut command = Command::new(ffmpeg);
+    let mut command = aside::command(ffmpeg, aside::LATER);
     command
         .args([
             "-nostdin",

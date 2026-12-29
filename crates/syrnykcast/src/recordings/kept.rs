@@ -19,7 +19,6 @@ use std::time::Duration;
 use syrnyk_bridge::now_ms;
 use syrnyk_core::chat::ClipCard;
 use syrnyk_core::roles::Permission;
-use syrnyk_media::clip::low_priority;
 
 /// The longest title, in characters.
 pub const TITLE_CHARS: usize = 100;
@@ -465,14 +464,7 @@ async fn make_frame(app: &App, id: i64, seconds: f64) -> bool {
 /// lowest priority. Returns whether the file is there.
 pub(super) async fn still(app: &App, input: &Path, at: f64, height: u32, output: &Path) -> bool {
     let ffmpeg = &app.config.media.ffmpeg;
-    let mut command = match low_priority() {
-        Some(nice) => {
-            let mut command = tokio::process::Command::new(nice);
-            command.args(["-n", "19"]).arg(ffmpeg);
-            command
-        }
-        None => tokio::process::Command::new(ffmpeg),
-    };
+    let mut command = crate::aside::command(ffmpeg, crate::aside::LAST);
     command
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss"])
         .arg(format!("{:.3}", at.max(0.0)))

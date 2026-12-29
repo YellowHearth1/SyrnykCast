@@ -264,7 +264,7 @@ pub async fn speak(app: &App, id: &str, voice: &str) -> Result<axum::body::Bytes
         "syrnyk-piper-{}.wav",
         crate::crypto::random_id().map_err(|_| PiperError::Failed)?
     ));
-    let mut command = tokio::process::Command::new(program);
+    let mut command = crate::aside::command(program, crate::aside::SOON);
     command
         .arg("--model")
         .arg(folder(&data_dir).join(format!("{model}.onnx")))
