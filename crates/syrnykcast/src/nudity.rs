@@ -365,7 +365,8 @@ pub async fn check(app: &App, frames: Vec<u8>) -> Result<Verdict, AppError> {
     let Some(plan) = model(app) else {
         return Ok(Verdict::Unavailable);
     };
-    let verdict = tokio::task::spawn_blocking(move || {
+    // A core for a second or more per picture: the broadcast goes first.
+    let verdict = crate::aside::thread(move || {
         let mut worst: Option<(usize, f32)> = None;
         for frame in frames.as_chunks::<FRAME_BYTES>().0 {
             // A frame the model cannot read is treated as suspicious, never as clean.

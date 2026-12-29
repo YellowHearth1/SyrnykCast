@@ -1,5 +1,6 @@
 //! Checks and compresses pictures so one oversized file cannot slow down everybody's chat.
 
+use crate::aside;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Stdio;
@@ -572,7 +573,7 @@ const STILL_VIEWS: &str = "[0:v]format=rgb24,split=4[a][b][c][d];\
 pub async fn frames_for_check(ffmpeg: &str, source: &Path, target: &Path) -> Result<(), String> {
     let info = prepare_source(source).await?;
     let format = input_format(info.mime).ok_or("Цей формат не підтримується.")?;
-    let mut command = Command::new(ffmpeg);
+    let mut command = aside::command(ffmpeg, aside::LATER);
     command
         .args([
             "-nostdin",
@@ -646,7 +647,7 @@ pub async fn optimize(
     let mut retime = false;
     let mut attempts = ladder(kind, animated).iter().copied().peekable();
     while let Some(attempt) = attempts.peek().copied() {
-        let mut command = Command::new(ffmpeg);
+        let mut command = aside::command(ffmpeg, aside::LATER);
         command
             .args([
                 "-nostdin",

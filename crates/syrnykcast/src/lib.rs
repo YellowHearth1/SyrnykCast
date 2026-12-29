@@ -8,6 +8,7 @@ pub mod alerts;
 pub mod app;
 pub mod app_pairing;
 pub mod app_tokens;
+pub mod aside;
 pub mod auto_replies;
 pub mod avatars;
 pub mod backups;

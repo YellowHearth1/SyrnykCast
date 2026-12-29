@@ -18,6 +18,10 @@ Measured on 24–25 December 2026 with a release build in a cloud container with
 
 Memory grows only by the size of the last minutes in memory and then stays flat: nothing leaks.
 
+Everything the server does besides the stream itself and the chat gives way to OBS, the game and the stream when the
+processor is short: uploaded pictures and sounds, the check of stickers, the picture for the link card, clips, speech.
+There is nothing to turn on. On a busy computer such work takes longer, on a free one it takes the usual time.
+
 ## Measure your own computer
 
 One command, run in the source folder, measures the chat, the opening of the page and the video relay with test viewers on this computer and
