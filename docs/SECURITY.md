@@ -44,6 +44,7 @@ Files in the home folder, browser cookies and passwords, platform keys, the owne
 | A fake channel in the shared feed | Records are signed with BIP-340, the app accepts a record only when the site itself confirms the key through `/api/v1/directory`; addresses only `https://`, pictures only from the same site |
 | Channel pages in the app | Remote pages have no access to the app's commands; only channels from the list open |
 | Memory exhaustion by video sessions | The session list is limited, old entries are forgotten |
+| A mistake of the program in one request ends the stream for everybody | Such a mistake ends only its own request (a 500 answer) or its own chat or program connection, and the database transaction rolls back (`one_request`). A mistake in the server's background work still stops it, and the service starts it again: a server that half works is worse than a short break. The log gets the place in the code, and only fixed words of the error, as the rest may hold somebody's message or a key |
 
 ## Threat model by feature (В-714)
 
@@ -145,6 +146,21 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
   chat waited: 1.7 s for the chat history with a million messages. They now use a read-only connection.
 - **Checks.** ESLint (when installed) and WebKit now also look for failing code in every panel card and on every page.
   A card in the emoji section did not open because of such an error, and is fixed.
+
+## Audit of 29 December 2026
+
+Every sum on numbers and every cut of a text that the compiler cannot check by itself was reviewed
+(`clippy::arithmetic_side_effects`, `string_slice`, `indexing_slicing`). Each fix has a test.
+
+- **The moment in links to videos.** It was read with no check of the limits; a number that is too large is now no moment.
+- **A mistake in one request.** A release build stopped the whole server after any mistake of the program. A mistake now
+  ends only its own request or its own connection (the row in the table above).
+- **Records of the shared feed from the future.** The time in a channel's record is set by whoever signed it. A record from
+  the far future stayed «live» and first in the list until its time came, and a record with the smallest possible number
+  stopped a debug build of the app. A record may now be at most an hour ahead, and a start or joining time outside the
+  limits is not taken.
+- **Numbers from other services.** The lifetime of a key and the dates in answers from Twitch, YouTube and sign-in servers
+  do not overflow either.
 
 ## What remains a risk
 

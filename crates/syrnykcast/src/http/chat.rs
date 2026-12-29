@@ -164,7 +164,7 @@ async fn websocket(
         .max_frame_size(MAX_FRAME_BYTES)
         .read_buffer_size(READ_BUFFER_BYTES)
         .on_upgrade(move |socket| async move {
-            run_socket(Arc::clone(&app), socket, viewer).await;
+            crate::one_request::alone(run_socket(Arc::clone(&app), socket, viewer)).await;
             drop(slot);
         })
         .into_response())

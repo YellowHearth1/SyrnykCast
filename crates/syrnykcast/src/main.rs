@@ -491,6 +491,7 @@ fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(syrnykcast::privacy::log_filter())
         .init();
+    syrnykcast::one_request::guard_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("network-apply") {
         let Some(plan) = option(&args, "--plan") else {
