@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from 'playwright-core';
-import { check, until, startProcess, watchConsole, publishTestVideo } from './support.mjs';
+import { check, until, startProcess, watchConsole, publishTestVideo, livePicture, skip, withoutDecoder } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const results = join(root, 'web-tests', 'test-results');
@@ -116,6 +116,7 @@ async function testViewer(browser) {
     window.RTCPeerConnection.prototype = Native.prototype;
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (window.testHidden ? 'hidden' : 'visible') });
   });
+  if (process.env.NO_DECODER) await withoutDecoder(context);
   const page = await context.newPage();
   watchConsole(page, 'viewer', problems);
   const qualities = [];
@@ -123,11 +124,13 @@ async function testViewer(browser) {
     if (request.method() === 'POST' && /\/whep\/[^/]+\/quality$/.test(new URL(request.url()).pathname)) qualities.push(JSON.stringify(request.postDataJSON().quality));
   });
   await page.goto(base);
-  await until('the picture', () => page.evaluate(() => { const video = document.querySelector('#video'); return video.videoWidth > 0 && video.currentTime > 0.3; }), 20000)
+  const way = await livePicture(page)
     .catch(async (error) => {
       const state = await page.evaluate(() => { const video = document.querySelector('#video'); return { width: video.videoWidth, ready: video.readyState, time: video.currentTime, peers: window.testPeers.map((peer) => peer.connectionState) }; });
       throw new Error(`${error.message}: ${JSON.stringify(state)}`);
     });
+  // The backup way has a player of its own: no small window, and the sound of a hidden page goes on.
+  if (way === 'backup') return null;
   check(await page.evaluate(() => navigator.mediaSession?.metadata?.title) === TITLE, 'the lock screen does not get the stream title');
   check((await flow(page, 'video')) > PICTURE_BYTES, 'the picture does not come in at the start');
   const view = visibility(context, page);
@@ -214,6 +217,7 @@ async function main() {
   const outcome = await testViewer(browser);
   await browser.close();
   check(problems.length === 0, `browser errors:\n${problems.join('\n')}`);
+  if (!outcome) { skip(`картинка в картинці в ${engine}: браузер не має H.264 для WebRTC, картинка йде запасним шляхом`); return; }
   console.log(`Картинка в картинці й фонове слухання: усе гаразд (${engine}, ${realWindows ? 'справжні вікна' : 'без вікон'}, картинка в картинці ${outcome.pipWorks ? 'перевірена' : 'браузер не вміє'}, без картинки прийшло ${outcome.hiddenVideo} байтів відео).`);
 }
 

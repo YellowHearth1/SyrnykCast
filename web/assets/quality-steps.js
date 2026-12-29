@@ -17,6 +17,20 @@ export const STABLE_CHECKS_TO_STEP_UP = 15;
  */
 export const DECODER_REST_CHECKS = 120;
 
+/** Looks in a row with packets of video and not one picture: this browser cannot decode them (8 s). */
+export const BLIND_LOOKS = 4;
+
+/**
+ * How many looks in a row brought video that did not become a picture. Firefox downloads its H.264
+ * decoder some minutes after its first start; until then the connection works, the sound plays, and the
+ * picture never comes. `packets` came since the last look, `frames` were decoded since the start.
+ * A browser that does not count frames is never called blind.
+ */
+export function blindLooks(before, { packets, frames }) {
+  if (frames === undefined || frames > 0) return 0;
+  return packets > 0 ? before + 1 : before;
+}
+
 /**
  * The next state. `state` holds `step`, `stable` (calm looks in a row), `limit` (the strongest
  * step the decoder allows, or -1) and `rest` (looks left before that limit lifts). `cap` is the

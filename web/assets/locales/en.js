@@ -60,6 +60,7 @@ export default {
   connecting: 'Connecting…',
   signInToWatch: 'Only signed-in people can watch this stream. Sign in to see it.',
   noWebrtc: 'This browser has no WebRTC, so the live stream cannot play here. Open the page in Firefox, Chrome or Safari. Stream recordings work here too.',
+  noDecoder: 'The browser receives the video but has nothing to show it with (H.264), so only the sound plays. Firefox downloads the needed part by itself a few minutes after its first start: wait and reload the page, or open it in Chrome or Safari.',
   // Shown in: player, viewer page.
   high: 'High',
   // Shown in: «Cinema» window, player, «Subscribe» window, viewer page.
@@ -330,6 +331,7 @@ export default {
   rewindSeek: 'Stream timeline',
   // Button: at most 6 characters.
   fallbackNote: 'The direct connection to the stream did not work, so the video comes the backup way through the site, a few seconds later.',
+  fallbackNoDecoder: 'The browser has nothing to show the direct stream with (H.264), so the video comes the backup way, a few seconds later. Firefox downloads the needed part by itself: reload the page in a few minutes.',
   fallbackQuality: 'Backup way: {h}p',
   fallbackQualityUnknown: 'Backup way',
   rewindLive: 'Live',

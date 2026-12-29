@@ -3,12 +3,12 @@
 // the parts on one timeline, jumps across them and moves on to the next part by itself, at
 // phone and desktop width. The owner's card shows the estimate and the list. One engine per run:
 // `FIREFOX=<path> node recordings.mjs` for Firefox, Chromium otherwise.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from 'playwright-core';
-import { check, until, startProcess, watchConsole, publishTestVideo } from './support.mjs';
+import { check, until, startProcess, watchConsole, publishTestVideo, removeFolder } from './support.mjs';
 
 const engineName = process.env.FIREFOX ? 'firefox' : 'chromium';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -192,5 +192,5 @@ try {
 } finally {
   await openBrowser?.close().catch(() => {});
   for (const child of children) child.kill('SIGKILL');
-  rmSync(dataDir, { recursive: true, force: true });
+  await removeFolder(dataDir);
 }

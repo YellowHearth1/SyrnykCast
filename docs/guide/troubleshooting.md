@@ -71,6 +71,10 @@ Open `/check` from a phone without Wi-Fi.
   tries the page shows the stream the backup way, through the site's own address, a few seconds later, with a line
   about it over the video. The backup way takes the newest pieces of the clip buffer, so it works while the buffer is
   not switched off in «Записи» (Recordings), 90 seconds by default.
+- **One viewer hears the sound and sees no picture:** their browser has no H.264 decoder. Firefox downloads it by itself a
+  few minutes after its first start. The site notices this within 8 seconds and shows the stream the backup way, a few
+  seconds later; if the browser cannot do that either, a line over the video says what to do. Reloading the page a
+  little later helps, and on Linux so does FFmpeg from the system's packages.
 - **The video stopped for everybody after an update, while the chat works:** since 27 December 2026 the server hands a
   viewer's packets to the system in batches (UDP GSO) where the system says it can. A network card that cannot split
   them is noticed and gets them one by one, but if the picture still does not come, start the server with the

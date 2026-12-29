@@ -360,6 +360,11 @@ repository under GPL-3.0 and talk to the server through the public API.
 - `iptables` and `nftables` were not changed in this session. Applying the rules was checked only on a system imitation.
 - On the test computer `/etc/caddy/Caddyfile` already held another site. The wizard does not overwrite this file, and for
   an existing domain it stops.
+- Firefox shows H.264 over WebRTC through the graphics card or through the OpenH264 module, which Mozilla downloads in an
+  idle moment after the first start and not when it is needed
+  ([bug 1766638](https://bugzilla.mozilla.org/show_bug.cgi?id=1766638)). Playwright's Firefox on a computer without a
+  graphics card (GitHub, 29 December 2026) connects and plays the sound with no picture; ordinary H.264 videos play
+  there through the system's FFmpeg.
 
 ## Twitch clips and shoutouts
 

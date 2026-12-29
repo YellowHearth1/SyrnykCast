@@ -601,7 +601,7 @@ async function rtmpDoor(session) {
     // WebKitGTK here has no WebRTC: the picture comes the backup way, the clip buffer's pieces.
     // Its media source plays H.264 with Opus only with gstreamer1.0-libav and -plugins-bad.
     // The other engines have it, so there the broadcast itself plays.
-    if (ENGINE !== 'webkit') await until('the RTMP broadcast playing', async () => js('const video = document.querySelector("video"); return video.videoWidth === 320 && video.currentTime > 1;'));
+    if (ENGINE !== 'webkit') await until('the RTMP broadcast playing', async () => js('return ["video", "rewind-video"].map((id) => document.getElementById(id)).some((video) => video?.videoWidth === 320 && video.currentTime > 1);'), 45000);
     else if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
     else console.log('webkit smoke: this browser plays no H.264 with Opus from a media source, the backup way is skipped');
 

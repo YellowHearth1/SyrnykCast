@@ -1,6 +1,6 @@
 // Helpers shared by the browser checks: child processes, waiting, console watching, test video.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -96,6 +96,52 @@ export function measureLatency(page, samples) {
       video.requestVideoFrameCallback(onFrame);
     });
   }, samples);
+}
+
+/** Says what a test could not check here; `scripts/check-browser.sh` names it among the skipped. */
+export const skip = (what) => console.log(`Пропущено: ${what}`);
+
+/**
+ * How the viewer's page shows the broadcast: `direct` over WebRTC, or `backup` through the site when
+ * the browser has no H.264 for WebRTC. So it is with Playwright's Firefox on a computer without a
+ * video decoder of its own: Mozilla's OpenH264 comes only to an ordinary Firefox.
+ */
+export async function livePicture(page, wait = 45_000) {
+  let way = '';
+  await until('the live picture', async () => {
+    way = await page.evaluate(() => {
+      const live = document.querySelector('#video');
+      const backup = document.getElementById('rewind-video');
+      if (live.videoWidth > 2 && live.currentTime > 0.3) return 'direct';
+      return backup?.dataset.fallback === 'yes' && backup.videoWidth > 2 && backup.currentTime > 0 ? 'backup' : '';
+    });
+    return way;
+  }, wait);
+  return way;
+}
+
+/**
+ * Takes the video away between the network and the decoder, which only Chromium lets a page do. With
+ * `NO_DECODER=1` the tests of the live picture run as in a browser without H.264.
+ */
+export const withoutDecoder = (target) => target.addInitScript(() => {
+  const Real = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends Real {
+    constructor(options) {
+      super({ ...options, encodedInsertableStreams: true });
+      this.addEventListener('track', ({ receiver, track }) => {
+        const { readable, writable } = receiver.createEncodedStreams();
+        readable.pipeTo(track.kind === 'video' ? new WritableStream({ write() {} }) : writable).catch(() => {});
+      });
+    }
+  };
+});
+
+/** Removes a test's folder. FFmpeg of a server that was just killed may write one more file, so it is tried again. */
+export async function removeFolder(folder) {
+  for (let left = 20; left > 0; left -= 1) {
+    try { rmSync(folder, { recursive: true, force: true }); return; } catch { await new Promise((resolve) => setTimeout(resolve, 200)); }
+  }
 }
 
 export const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];

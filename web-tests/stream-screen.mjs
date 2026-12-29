@@ -64,7 +64,7 @@ async function testGoalsOverlay(browser, cookie) {
   check(text.includes('Новий мікрофон'), `the fundraising plate: ${text}`);
   const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   check(background === 'rgba(0, 0, 0, 0)' || background === 'transparent', `the page is not transparent: ${background}`);
-  await page.screenshot({ path: join(results, `screen-${engineName}-goals.png`), omitBackground: true });
+  await page.screenshot({ path: join(results, `screen-${engineName}-goals.png`), omitBackground: engineName !== 'firefox' });
   await page.goto(`${base}/goals-overlay?kind=fund`);
   await page.locator('#goals[data-ready="true"]').waitFor();
   check(await page.locator('.go-goal').count() === 1 && (await page.locator('.go-goal').textContent()).includes('Новий мікрофон'), '?kind=fund keeps only the fundraising goal');
@@ -83,7 +83,7 @@ async function testVotesOverlay(browser, cookie) {
   await page.locator('.go-goal h2', { hasText: 'Яку гру далі?' }).waitFor();
   const text = await page.locator('#votes').textContent();
   check(text.includes('Hitman') && text.includes('Stalker') && /Голосуйте на .* · ще \d+:\d\d/.test(text), `the poll on screen: ${text}`);
-  await page.screenshot({ path: join(results, `screen-${engineName}-votes.png`), omitBackground: true });
+  await page.screenshot({ path: join(results, `screen-${engineName}-votes.png`), omitBackground: engineName !== 'firefox' });
   await call(cookie, 'POST', '/api/v1/votes/poll/end', {});
   await page.locator('#votes', { hasText: 'Голосування завершено' }).waitFor();
   await context.close();
