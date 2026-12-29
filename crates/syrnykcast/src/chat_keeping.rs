@@ -149,36 +149,41 @@ fn forget_step(db: &mut Connection, cutoff: i64) -> rusqlite::Result<usize> {
         return Ok(0);
     };
     let mark = (last.sent_at, last.id.clone());
+    // Compiled once per batch: compiling a statement costs more than running it for one row.
+    let mut tally = transaction.prepare_cached(
+        "INSERT INTO chat_tallies (day, kind, platform, author_id, person_id, author_name, n, last_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)
+         ON CONFLICT(day, kind, platform, author_id) DO UPDATE SET n = n + 1,
+           person_id = COALESCE(excluded.person_id, person_id),
+           author_name = CASE WHEN excluded.last_at >= last_at THEN excluded.author_name ELSE author_name END,
+           last_at = MAX(last_at, excluded.last_at)",
+    )?;
+    let mut strip = transaction.prepare_cached(
+        "UPDATE messages SET text = '', reply_excerpt = NULL, own_emotes = NULL WHERE id = ?1",
+    )?;
+    let mut forget_copies =
+        transaction.prepare_cached("DELETE FROM relay_copies WHERE source_id = ?1")?;
+    let mut forget = transaction.prepare_cached("DELETE FROM messages WHERE id = ?1")?;
     for row in &rows {
         if row.counted {
-            transaction.execute(
-                "INSERT INTO chat_tallies (day, kind, platform, author_id, person_id, author_name, n, last_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)
-                 ON CONFLICT(day, kind, platform, author_id) DO UPDATE SET n = n + 1,
-                   person_id = COALESCE(excluded.person_id, person_id),
-                   author_name = CASE WHEN excluded.last_at >= last_at THEN excluded.author_name ELSE author_name END,
-                   last_at = MAX(last_at, excluded.last_at)",
-                params![
-                    row.sent_at.div_euclid(DAY_MS),
-                    if row.person { "people" } else { "other" },
-                    row.platform,
-                    row.author_id,
-                    row.person_id,
-                    row.author_name,
-                    row.sent_at,
-                ],
-            )?;
+            tally.execute(params![
+                row.sent_at.div_euclid(DAY_MS),
+                if row.person { "people" } else { "other" },
+                row.platform,
+                row.author_id,
+                row.person_id,
+                row.author_name,
+                row.sent_at,
+            ])?;
         }
         if row.kept_bare {
-            transaction.execute(
-                "UPDATE messages SET text = '', reply_excerpt = NULL, own_emotes = NULL WHERE id = ?1",
-                [&row.id],
-            )?;
+            strip.execute([&row.id])?;
         } else {
-            transaction.execute("DELETE FROM relay_copies WHERE source_id = ?1", [&row.id])?;
-            transaction.execute("DELETE FROM messages WHERE id = ?1", [&row.id])?;
+            forget_copies.execute([&row.id])?;
+            forget.execute([&row.id])?;
         }
     }
+    drop((tally, strip, forget_copies, forget));
     transaction.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",

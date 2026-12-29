@@ -163,6 +163,16 @@ Every sum on numbers and every cut of a text that the compiler cannot check by i
   the far future stayed «live» and first in the list until its time came, and a record with the smallest possible number
   stopped a debug build of the app. A record may now be at most an hour ahead, and a start or joining time outside the
   limits is not taken.
+- **A crowd of requests to the database.** Every request that waited for the database held a thread of its own, up to 512
+  together. A few hundred visitors, or one program that floods the site with requests, took them all, and work with files
+  or passwords waited behind them. Now at most three threads stand at each connection to the database, and the other
+  requests wait without a thread.
+- **One address that floods the site with requests.** The limit of connections from one address does not see the visitor
+  behind Caddy, and one HTTP/2 connection carries hundreds of requests. The database does one thing at a time, so 1500
+  requests of a stranger's program stood in front of everybody else's. Now one address (for IPv6, a /64) has at most 32
+  reading requests in work at the same time, and the next ones wait for their turn (`http/turns.rs`). Only an address that
+  already has 4000 waiting is refused: a whole mobile network can stand behind one address. A home network and this
+  computer have no limit.
 - **Numbers from other services.** The lifetime of a key and the dates in answers from Twitch, YouTube and sign-in servers
   do not overflow either.
 

@@ -6,6 +6,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use thiserror::Error;
+use tokio::sync::Semaphore;
 
 /// Ordered schema migrations; `PRAGMA user_version` stores how many were applied.
 pub(crate) const MIGRATIONS: &[&str] = &[
@@ -92,6 +93,10 @@ pub enum DbError {
 
 /// Only the account running the server may read the database. SQLite gives its `-wal` and `-shm`
 /// files the mode of the main file, so protecting that one first covers new companions too.
+/// How many statements each connection keeps compiled (`prepare_cached`): the ones every page, message
+/// and donation runs. Compiling one takes longer than reading a row by its key.
+const KEPT_STATEMENTS: usize = 64;
+
 const PRIVATE_FILE_MODE: u32 = 0o600;
 
 fn protect_files(path: &Path) -> std::io::Result<()> {
@@ -119,8 +124,29 @@ fn protect_files(path: &Path) -> std::io::Result<()> {
 /// with a million messages the chat history waited 1.7 s while the statistics were counted.
 #[derive(Clone)]
 pub struct Db {
-    writer: Arc<Mutex<Connection>>,
-    reader: Arc<Mutex<Connection>>,
+    writer: Line,
+    reader: Line,
+}
+
+/// One connection and the short line to it.
+#[derive(Clone)]
+struct Line {
+    connection: Arc<Mutex<Connection>>,
+    places: Arc<Semaphore>,
+}
+
+/// How many threads stand at one connection: the one that works and two ready to go on at once. The
+/// rest of the requests wait without a thread. When three hundred viewers opened the page at the
+/// same moment, five hundred threads used to stand here, and nothing else that needs one could start.
+const PLACES: usize = 3;
+
+impl Line {
+    fn new(connection: Connection) -> Self {
+        Self {
+            connection: Arc::new(Mutex::new(connection)),
+            places: Arc::new(Semaphore::new(PLACES)),
+        }
+    }
 }
 
 /// How many migrations the database at `path` has had, without changing it; `None` when there is no
@@ -172,9 +198,12 @@ impl Db {
         reader.execute_batch(
             "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY; PRAGMA query_only = ON;",
         )?;
+        for connection in [&connection, &reader] {
+            connection.set_prepared_statement_cache_capacity(KEPT_STATEMENTS);
+        }
         Ok(Self {
-            writer: Arc::new(Mutex::new(connection)),
-            reader: Arc::new(Mutex::new(reader)),
+            writer: Line::new(connection),
+            reader: Line::new(reader),
         })
     }
 
@@ -187,7 +216,7 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
-        Self::on(Arc::clone(&self.writer), work).await
+        Self::on(&self.writer, work).await
     }
 
     /// Like [`Db::run`] on the connection that only reads, for long counts that must not hold
@@ -200,15 +229,22 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
-        Self::on(Arc::clone(&self.reader), work).await
+        Self::on(&self.reader, work).await
     }
 
-    async fn on<T, F>(shared: Arc<Mutex<Connection>>, work: F) -> Result<T, DbError>
+    async fn on<T, F>(line: &Line, work: F) -> Result<T, DbError>
     where
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
+        let shared = Arc::clone(&line.connection);
+        // The place goes with the work, so it stays taken when the request behind it is dropped.
+        let place = Arc::clone(&line.places)
+            .acquire_owned()
+            .await
+            .map_err(|_| DbError::Worker)?;
         tokio::task::spawn_blocking(crate::one_request::carried(move || {
+            let _place = place;
             let mut connection = shared.lock().unwrap_or_else(PoisonError::into_inner);
             work(&mut connection)
         }))
@@ -392,6 +428,61 @@ mod tests {
                 .await
                 .is_err()
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_crowd_at_the_database_leaves_threads_for_the_rest() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-db-crowd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("test.db")).unwrap();
+        // Eight threads for blocking work stand for the five hundred of a real server.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(8)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (open, gate) = std::sync::mpsc::channel::<()>();
+            let long = tokio::spawn({
+                let db = db.clone();
+                async move { db.run(move |_| Ok(gate.recv().is_ok())).await }
+            });
+            let mut crowd: Vec<_> = (0..200)
+                .map(|number: i64| {
+                    let db = db.clone();
+                    tokio::spawn(async move {
+                        db.run(move |db| db.query_row("SELECT ?1", [number], |row| row.get(0)))
+                            .await
+                    })
+                })
+                .collect();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let other = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                tokio::task::spawn_blocking(|| 7),
+            );
+            assert_eq!(other.await.expect("no thread was left").unwrap(), 7);
+            // Requests that were given up while they waited hold no place.
+            for given_up in crowd.drain(..50) {
+                given_up.abort();
+            }
+            open.send(()).unwrap();
+            assert!(long.await.unwrap().unwrap());
+            for (number, waiting) in (50..).zip(crowd) {
+                let answer: i64 = waiting.await.unwrap().unwrap();
+                assert_eq!(answer, number);
+            }
+            let every_place = db
+                .writer
+                .places
+                .acquire_many(u32::try_from(PLACES).unwrap());
+            let taken = tokio::time::timeout(std::time::Duration::from_secs(5), every_place)
+                .await
+                .expect("a place was lost");
+            assert!(taken.is_ok());
+        });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
