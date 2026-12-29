@@ -223,13 +223,14 @@ async function testChatTools(context, phonePage) {
   await phonePage.waitForSelector('.notice-announcement:has-text("За 10 хвилин нова гра")');
   await phonePage.screenshot({ path: join(results, 'phone-chat-events.png') });
   // «Режим фільму» (requirement В-586): one button, and the open board RustTheater reads says so.
-  const filmMode = studio.locator('#tools button[role=switch]');
+  const filmTools = studio.locator('#tools .stack:has(> h3:has-text("Режим фільму"))');
+  const filmMode = filmTools.locator('button[role=switch]');
   await filmMode.click();
-  await studio.waitForSelector('#tools button[role=switch][aria-checked="true"]');
+  await filmTools.locator('button[aria-checked="true"]').waitFor();
   check((await (await fetch(`${base}/api/v1/cinema`)).json()).film_mode === true, 'the board does not show «режим фільму»');
-  await studio.locator('#tools .stack:has(> h3:has-text("Режим фільму"))').screenshot({ path: join(results, 'studio-film-mode.png') });
+  await filmTools.screenshot({ path: join(results, 'studio-film-mode.png') });
   await filmMode.click();
-  await studio.waitForSelector('#tools button[role=switch][aria-checked="false"]');
+  await filmTools.locator('button[aria-checked="false"]').waitFor();
   await studio.click('.msg:has-text("Повідомлення з телефона номер 14") .author-button');
   await studio.waitForSelector('#user-card h2');
   check(await studio.isVisible('#user-card button:has-text("Забанити")'), 'the card lists no actions');
@@ -348,18 +349,18 @@ async function testPointsMenu(ownerPage, phonePage) {
 }
 
 /**
- * «Етер на Twitch і YouTube» (requirement В-483): a pasted key comes back only as its last four
+ * «Етер на Twitch, YouTube й інші сервіси» (requirement В-483): a pasted key comes back only as its last four
  * characters, a switched-on platform waits for the broadcast, and the forwarding is switched off
  * again so that no later step of this test connects to the real YouTube.
  */
 async function testRestream(page) {
-  const card = page.locator('section.card', { has: page.locator('h2', { hasText: /^Етер на Twitch і YouTube$/ }) });
+  const card = page.locator('section.card', { has: page.locator('h2', { hasText: /^Етер на Twitch, YouTube й інші сервіси$/ }) });
   await card.locator('label.check', { hasText: 'Пересилати етер на YouTube' }).waitFor();
   const youtube = () => card.locator('fieldset', { has: page.locator('legend', { hasText: 'YouTube' }) });
   await youtube().locator('summary', { hasText: 'Вставити ключ вручну' }).click();
   await youtube().locator('input[type=password]').fill('abcd-efgh-ijkl-mnop-WXYZ');
   await youtube().locator('button', { hasText: 'Зберегти ключ' }).click();
-  await card.locator('text=закінчується на WXYZ').waitFor();
+  await card.locator('text=Ключ етеру збережено (закінчується на WXYZ)').waitFor();
   check(!(await card.innerText()).includes('abcd-efgh'), 'the panel shows a stream key in full');
   await youtube().locator('label.check', { hasText: 'Пересилати етер на YouTube' }).click();
   await card.locator('button.primary', { hasText: /^Зберегти$/ }).click();
@@ -406,7 +407,7 @@ async function testFreeSite(page) {
   await page.click('#tabs >> text="Підписки"');
   await page.waitForSelector('h2:has-text("Сайт безплатний")');
   // The streamer's tools for one person: a trial until a day and a donation that never arrived (В-585).
-  await page.fill('input[type=search][placeholder="Ім\'я глядача"]', 'Олена');
+  await page.fill('input[type=search][aria-label="Пошук глядача"]', 'Олена');
   await page.locator('.list-row:has-text("Олена") button', { hasText: 'Відкрити' }).click();
   await page.waitForSelector('h3:has-text("Донат не дійшов до гаманця")');
   await page.fill('input[placeholder="25"]', '40');

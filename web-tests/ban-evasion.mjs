@@ -116,7 +116,7 @@ async function testEnglish(browser, cookie) {
   await page.goto(base);
   await page.locator('.evasion-button').click();
   await page.locator('dialog#ban-evasion h2', { hasText: 'Looks like ban evasion' }).waitFor();
-  await page.getByRole('button', { name: 'Another person — unban' }).waitFor();
+  await page.getByRole('button', { name: 'Another person, unban' }).waitFor();
   await context.close();
 }
 
