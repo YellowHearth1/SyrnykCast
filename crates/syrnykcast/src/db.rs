@@ -208,10 +208,10 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
-        tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(crate::one_request::carried(move || {
             let mut connection = shared.lock().unwrap_or_else(PoisonError::into_inner);
             work(&mut connection)
-        })
+        }))
         .await
         .map_err(|_| DbError::Worker)?
         .map_err(DbError::from)

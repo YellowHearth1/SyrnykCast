@@ -685,7 +685,8 @@ pub async fn exchange_code(
     Ok(OAuthTokens {
         access_token: answer.access_token,
         refresh_token: answer.refresh_token,
-        expires_at_ms: now_ms() + answer.expires_in.unwrap_or(3_600) * 1_000,
+        expires_at_ms: now_ms()
+            .saturating_add(answer.expires_in.unwrap_or(3_600).saturating_mul(1_000)),
         scopes: scopes_from(&answer.scope),
     })
 }
