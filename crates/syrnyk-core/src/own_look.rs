@@ -1,14 +1,17 @@
 //! The streamer's own typefaces and the space behind the chat (В-322…В-325): a font file
 //! uploaded to this server, so every viewer sees it at once whatever is installed on their device,
-//! a separate font for the chat, and a colour, gradient or picture behind the messages.
+//! a separate font for the chat, and a colour, gradient or picture behind the messages. Also the
+//! places of the badges before names in the site's chat (В-705).
 //!
 //! Viewers keep the last word: `web/assets/look.js` marks the page with `data-streamer-fonts="off"`
 //! or `data-streamer-chat-bg="off"` (or turns off the whole streamer layout), and the rules this
 //! module writes stop applying.
 
 use crate::alerts::valid_hash;
+use crate::chat_overlay::{Mark, Placement, normalize_marks};
 use crate::look::{FontChoice, Rgb};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 /// Family name of the streamer's site font inside the style sheet.
@@ -57,6 +60,9 @@ pub struct OwnLook {
     pub chat_image: Option<String>,
     /// How much of the background shows, percent; the text always stays solid.
     pub chat_opacity: u8,
+    /// Badges of the site's chat moved, resized or turned by the streamer (В-705); a badge not
+    /// listed keeps the aligned place. The chat on the stream screen has places of its own.
+    pub marks: BTreeMap<Mark, Placement>,
 }
 
 impl Default for OwnLook {
@@ -71,6 +77,7 @@ impl Default for OwnLook {
             chat_angle: 180,
             chat_image: None,
             chat_opacity: 100,
+            marks: BTreeMap::new(),
         }
     }
 }
@@ -93,6 +100,7 @@ impl OwnLook {
         }
         self.chat_opacity = self.chat_opacity.min(MAX_OPACITY);
         self.chat_angle = self.chat_angle.min(MAX_ANGLE);
+        normalize_marks(&mut self.marks);
     }
 
     /// Whether viewers have anything of this to switch off.
@@ -150,7 +158,35 @@ impl OwnLook {
                 f32::from(self.chat_opacity) / 100.0
             );
         }
+        self.push_marks(&mut css);
         css
+    }
+
+    /// One rule for each badge the streamer placed, so a page draws them without any code of its
+    /// own, and a site that placed none sends nothing. `transform` leaves the line where it is;
+    /// `markTransform` in `web/assets/admin-chat-marks.js` writes the same for the constructor.
+    fn push_marks(&self, css: &mut String) {
+        if self.marks.is_empty() {
+            return;
+        }
+        const LAYOUT: &str = ":root:not([data-streamer-layout=\"off\"])";
+        // `content-visibility` in app.css cuts a message at its edges, where a moved badge may stand;
+        // without it the line still keeps its layout to itself.
+        let _ = writeln!(
+            css,
+            "{LAYOUT} .messages > .msg {{ content-visibility: visible; contain: layout style; }}"
+        );
+        for (mark, placement) in &self.marks {
+            let _ = writeln!(
+                css,
+                "{LAYOUT} :is(.msg, .notice-line) > {} {{ transform: translate(calc(var(--cap-h, var(--cap-default)) * {}), calc(var(--cap-h, var(--cap-default)) * {})) rotate({}deg) scale({}); }}",
+                mark_selector(*mark),
+                hundredths(placement.dx),
+                hundredths(placement.dy),
+                placement.rotate,
+                f64::from(placement.scale) / 100.0,
+            );
+        }
     }
 
     fn chat_background(&self) -> Option<String> {
@@ -169,6 +205,27 @@ impl OwnLook {
                 .map(|hash| format!("url(\"/avatars/{hash}\") center / cover no-repeat")),
         }
     }
+}
+
+/// The class a badge has in the site's chat (`platformMark` and `roleBadge` in
+/// `web/assets/badges.js`).
+const fn mark_selector(mark: Mark) -> &'static str {
+    match mark {
+        Mark::Logo => ".tag",
+        Mark::Owner => ".badge.owner",
+        Mark::Moderator => ".badge.moderator",
+        Mark::Vip => ".badge.vip",
+        Mark::Subscriber => ".badge.subscriber",
+        Mark::Member => ".badge.member",
+        Mark::Follower => ".badge.follower",
+        Mark::Verified => ".badge.verified",
+        Mark::Bot => ".badge.bot",
+    }
+}
+
+/// A shift in hundredths as a CSS number.
+fn hundredths(value: i32) -> f64 {
+    f64::from(value) / 100.0
 }
 
 #[cfg(test)]
@@ -265,5 +322,24 @@ mod tests {
         assert_eq!(look.css("serif"), "");
         // Colours cannot carry CSS either: they are read only as #rrggbb.
         assert!(serde_json::from_str::<OwnLook>(r##"{"chat_color": "red;}body{"}"##).is_err());
+    }
+    #[test]
+    fn a_placed_badge_is_one_rule_that_viewers_switch_off_with_the_streamers_layout() {
+        let mut look: OwnLook = serde_json::from_str(
+            r#"{"marks": {"logo": {"dx": 25, "dy": -900, "scale": 150, "rotate": -15}, "follower": {"scale": 9999}, "bot": {}}}"#,
+        )
+        .unwrap();
+        look.sanitize();
+        assert_eq!(look.marks.len(), 2, "a badge left in place is forgotten");
+        let css = look.css("serif");
+        assert!(css.contains(":root:not([data-streamer-layout=\"off\"]) :is(.msg, .notice-line) > .tag { transform: translate(calc(var(--cap-h, var(--cap-default)) * 0.25), calc(var(--cap-h, var(--cap-default)) * -1)) rotate(-15deg) scale(1.5); }"), "{css}");
+        assert!(css.contains("> .badge.follower { transform: translate(calc(var(--cap-h, var(--cap-default)) * 0), calc(var(--cap-h, var(--cap-default)) * 0)) rotate(0deg) scale(2); }"), "{css}");
+        assert!(!css.contains(".badge.bot"), "{css}");
+        assert_eq!(css.lines().count(), 3, "{css}");
+        // Only the known badges can be named: a name is never copied into the style sheet.
+        assert!(
+            serde_json::from_str::<OwnLook>(r#"{"marks": {"} body { display: none": {}}}"#)
+                .is_err()
+        );
     }
 }

@@ -158,6 +158,13 @@ with «Запропонувати стримеру» (Offer to the streamer) in 
 «Відхилити» (Turn down) removes it. Nothing reaches other viewers before your choice; each viewer can have three offers
 waiting.
 
+**«Значки в чаті сайту» (Badges in the site's chat):** the platform logo and each role badge before a name can be moved to
+the pixel, resized and rotated. The card → **«Відкрити конструктор»** (Open the editor); it works like the
+[badge editor of the chat for OBS](chat-overlay.md#the-badge-editor), but each chat has places of its own. After
+**«Зберегти»** (Save) viewers see the new places once they reload the page; **«Скинути»** (Reset) puts the badges back on
+their level places. A viewer who switched off “Streamer's font, sizes, chat position and badge places” in the «Appearance»
+window sees the badges level.
+
 ## «Сайт» (Site)
 
 - **The shared SyrnykCast feed:** the apps show all SyrnykCast streamers and, separately, newcomers. The site itself

@@ -1210,6 +1210,64 @@ async function alertPlaces(session) {
   if (errors.length) throw new Error(`alert places: ${errors.join('; ')}`);
 }
 
+/**
+ * The badges of the site's own chat (В-705): the constructor in «Вигляд» loads its editor only when it
+ * is opened, a placed badge moves in the preview and on the viewer's page by the same amount, the rest
+ * stays aligned, and a viewer who switches the streamer's layout off sees every badge in line.
+ */
+async function siteMarks(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  let errors = await visit(session, '/admin#look', '.look-preview .messages .msg', 'admin-look');
+  check(!(await js('return performance.getEntriesByType("resource").some((entry) => /layout-editor/.test(entry.name));')), 'the editor of badges loads before it is opened');
+  const card = 'const card = document.querySelector(".le-full") || [...document.querySelectorAll("section.card")].find((each) => each.querySelector("h2")?.textContent === "Значки в чаті сайту");';
+  const press = (text) => js(`${card} const button = [...card.querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0]); button?.click(); return Boolean(button);`, text);
+  check(await press('Відкрити конструктор'), 'no button that opens the constructor of badges');
+  await until('the lines of the constructor', async () => js('return document.querySelectorAll(".le-stage .marks-scene .msg").length === 5 && Boolean(document.querySelector(".le-spot"));'));
+  const pick = (key) => js('const picker = document.querySelector(".le-picker"); picker.value = arguments[0]; picker.dispatchEvent(new Event("change")); return picker.value;', key);
+  const keys = await js('return [...document.querySelector(".le-picker").options].map((option) => option.value).filter(Boolean);');
+  check(keys.join() === 'logo,owner,moderator,vip,subscriber,member,follower,verified,bot', `the badges to place: ${keys}`);
+  const setField = (index, value) => js('const input = document.querySelectorAll(".le-number")[arguments[0]]; input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true }));', index, value);
+  await pick('owner');
+  for (const [index, value] of [[0, 4], [1, -3], [2, 150], [3, 20]]) await setField(index, value);
+  // How far a badge stands from where the line keeps it, in capital heights, and its matrix.
+  const matrixOf = (where) => js(`const node = document.querySelector(arguments[0]); const probe = document.createElement('span');
+    probe.style.cssText = 'display: inline-block; width: 0; height: var(--cap-h, var(--cap-default))'; node.after(probe);
+    const cap = probe.getBoundingClientRect().height; probe.remove();
+    const each = new DOMMatrix(getComputedStyle(node).transform); return [each.a, each.b, each.c, each.d, each.e / cap, each.f / cap].map((value) => Math.round(value * 100) / 100);`, where);
+  await until('the badge moved on the preview', async () => js('return /rotate/.test(document.querySelector(".look-preview .badge.owner").style.transform);'));
+  const [stage, preview] = [await js('return document.querySelector(".le-stage .badge.owner").style.transform;'), await js('return document.querySelector(".look-preview .badge.owner").style.transform;')];
+  check(stage === preview && /scale\(1\.5\)/.test(stage), `the badge on the stage and in the preview: ${stage}, ${preview}`);
+  const placed = await matrixOf('.look-preview .badge.owner');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  writeFileSync(join(results, 'webkit-site-marks.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await press('Зберегти');
+  await until('the places saved', async () => js('return /Збережено/.test(document.querySelector(".le-full [role=status]").textContent);'));
+  await press('Закрити конструктор');
+  check(await js('return !document.querySelector(".le-full");'), 'the constructor does not close');
+
+  errors = errors.concat(await visit(session, '/', '.composer-field input', 'viewer-marks'));
+  const mine = '[...document.querySelectorAll(".messages .msg")].find((each) => each.textContent.includes("Значок не в рядку"))';
+  await js('const input = document.querySelector(".composer-field input"); input.value = "Значок не в рядку"; input.dispatchEvent(new Event("input", { bubbles: true })); input.closest("form").requestSubmit();');
+  await until('the message with the placed badge', async () => js(`const line = ${mine}; if (line) line.id = 'marked-line'; return Boolean(line?.querySelector(".badge.owner"));`));
+  const seen = await matrixOf('#marked-line > .badge.owner');
+  check(seen.every((value, index) => Math.abs(value - placed[index]) <= 0.03), `the badge in the chat ${JSON.stringify(seen)}, in the constructor ${JSON.stringify(placed)}`);
+  check(await js('return getComputedStyle(document.querySelector("#marked-line > .tag")).transform === "none";'), 'a badge nobody placed has moved');
+  check(await js('return getComputedStyle(document.querySelector("#marked-line")).contentVisibility === "visible";'), 'the line cuts a moved badge at its edges');
+  await until('the pictures of the badges', async () => js('return [...document.querySelectorAll("#marked-line img")].every((each) => each.complete && each.naturalWidth > 0);'));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  writeFileSync(join(results, 'webkit-site-marks-chat.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.documentElement.dataset.streamerLayout = "off";');
+  check(await js('return getComputedStyle(document.querySelector("#marked-line > .badge.owner")).transform === "none";'), 'a viewer without the streamer\'s layout still sees the badge moved');
+
+  // «Скинути» on the card puts everything back and the style sheet names no badge again.
+  errors = errors.concat(await visit(session, '/admin#look', '.look-preview .messages .msg', 'admin-look-again'));
+  await until('the saved place in the preview', async () => js('return /rotate/.test(document.querySelector(".look-preview .badge.owner").style.transform);'));
+  await press('Скинути');
+  await press('Зберегти');
+  await until('the style sheet without badges', async () => inPage(session, 'fetch("/theme.css", { cache: "no-store" }).then((r) => r.text()).then((css) => arguments[0](!css.includes(".badge.")));', []));
+  if (errors.length) throw new Error(`site marks: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -1242,7 +1300,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

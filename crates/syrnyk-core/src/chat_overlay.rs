@@ -357,6 +357,8 @@ pub enum Mark {
     Subscriber,
     /// A channel member on YouTube.
     Member,
+    /// Somebody who follows this site's channel.
+    Follower,
     /// A verified account.
     Verified,
     /// A bot.
@@ -623,7 +625,7 @@ pub fn normalize(mut settings: OverlaySettings) -> Result<OverlaySettings, Overl
 
 /// Brings every placement inside its ranges and forgets those that change nothing, so «Скинути»
 /// and an untouched badge both mean the aligned place.
-fn normalize_marks(marks: &mut BTreeMap<Mark, Placement>) {
+pub fn normalize_marks(marks: &mut BTreeMap<Mark, Placement>) {
     for placement in marks.values_mut() {
         placement.dx = clamp_signed(placement.dx, &MARK_SHIFT_RANGE);
         placement.dy = clamp_signed(placement.dy, &MARK_SHIFT_RANGE);
