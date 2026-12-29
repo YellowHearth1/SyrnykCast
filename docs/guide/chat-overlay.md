@@ -97,6 +97,9 @@ If your own account serves as the bot, its messages stay yours and are signed wi
 
 - Messages hidden by the filter do not reach the screen. A message deleted by a moderator disappears from the screen
   too.
+- When the connection between OBS and the site breaks, the page comes back by itself, also when it broke without a word
+  (the router reconnected, the computer slept), and shows the messages it missed in the last 10 minutes. The source
+  needs no reload.
 - Twitch and YouTube badges are drawn with the site's own icons. On plates («Кольори значків» → «Свої кольори ролей»,
   Badge colours → Own role colours) each role has its own colour, the same for all platforms: owner amber, moderator
   turquoise, VIP orange, subscriber blue, verified and bot grey. The platform logo before the name shows where the

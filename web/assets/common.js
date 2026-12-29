@@ -1,11 +1,12 @@
 // Helpers shared by every page. All text reaches the page through textContent.
 
-/** Calls the JSON API and throws an Error with a readable message on failure. */
+const FAILED = 'Не вдалося виконати запит.';
 /** Reads that are on their way, by address: parts of a page that ask at once share one request. */
 const inflight = new Map();
 /** The last answer of each read and when it came, for parts of the page that can take it a little old. */
 const recent = new Map();
 
+/** Calls the JSON API and throws an Error with a readable message on failure. */
 export function api(path, options = {}) {
   if ((options.method || 'GET') !== 'GET' || options.body !== undefined) return request(path, options);
   let shared = inflight.get(path);
@@ -25,17 +26,46 @@ export function apiRecent(path, maxAgeMs) {
   return kept.shared.then((data) => (data && typeof data === 'object' ? structuredClone(data) : data));
 }
 
+/** How long a read waits for its answer; over a connection that died without a word it would wait for good. */
+const READ_WAITS = [60_000];
+/**
+ * The same for a while after the page noticed that its live connection had died that way
+ * (`steady-socket.js`). The ones that carry requests died with it, up to six of them, and a browser
+ * notices only while it waits: each request that is given up ends one.
+ */
+const READ_WAITS_AFTER_DEATH = [...Array(6).fill(2000), 60_000];
+const AFTER_DEATH_MS = 30_000;
+let diedAt = 0;
+globalThis.addEventListener?.('connections-died', () => { diedAt = Date.now(); inflight.clear(); });
+
+/** `fetch` for a read, over another connection when the first ones turn out dead. */
+async function read(path, init) {
+  const waits = Date.now() - diedAt < AFTER_DEATH_MS ? READ_WAITS_AFTER_DEATH : READ_WAITS;
+  for (let tries = 0; ; tries += 1) {
+    try {
+      const response = await fetch(path, { ...init, signal: AbortSignal.timeout?.(waits[tries]) });
+      return { response, text: await response.text() };
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      if (tries === waits.length - 1) throw new Error(FAILED);
+    }
+  }
+}
+
 async function request(path, options) {
   const init = { method: options.method || 'GET', headers: {}, credentials: 'same-origin' };
   if (options.body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(options.body);
   }
-  const response = await fetch(path, init);
-  const text = await response.text();
+  let response;
+  let text;
+  // Only a read may be asked twice.
+  if (init.method === 'GET') ({ response, text } = await read(path, init));
+  else { response = await fetch(path, init); text = await response.text(); }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
-  if (!response.ok) throw Object.assign(new Error(data?.error || 'Не вдалося виконати запит.'), { data });
+  if (!response.ok) throw Object.assign(new Error(data?.error || FAILED), { data });
   return data;
 }
 

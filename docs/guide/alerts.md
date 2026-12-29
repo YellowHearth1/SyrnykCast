@@ -76,4 +76,5 @@ Example: `https://stream.example.ua/alerts?kinds=raid&position=center&sound=0`.
 | No alert appears | Press **Перевірити в OBS**. Still nothing: check the address of the source and whether another source covers it |
 | It stands elsewhere than in the constructor | Remove `position` and `scale` from the address of the source; the source has to be as large as the scene |
 | It is cut at the edge | The source is smaller than the scene: set 1920 and 1080 |
+| The internet was gone during the stream | Nothing: the page comes back by itself within a minute and a half and shows the alerts of the last 10 minutes. Channel point rewards of that time stay in the panel's queue |
 | No Donatello donations | Donatello's own widget shows them by default; our alerts are turned on in the **Загальне** (General) card ([more](donatello.md)) |

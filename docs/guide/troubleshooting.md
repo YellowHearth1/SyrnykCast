@@ -107,6 +107,12 @@ at the lightest (a higher one can still be picked in the quality menu), and chat
 are not loaded. When the browser or the phone saves data, economy mode turns on by itself until the viewer chooses
 otherwise.
 
+## A viewer's internet was gone
+
+Nothing needs doing. The page notices by itself that the connection has died, even when nobody said so: the router
+reconnected, the phone slept, the network changed from Wi-Fi to mobile. The chat comes back and reads what it missed. A
+message that did not get through stays in the box with an explanation, so it can be sent again.
+
 ## A service does not accept the keys
 
 The «Зберегти й перевірити» (Save and check) button says what exactly is wrong:

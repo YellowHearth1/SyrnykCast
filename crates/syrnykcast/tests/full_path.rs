@@ -8199,6 +8199,32 @@ async fn a_flooding_socket_is_closed_and_the_chat_goes_on() {
     assert_eq!(viewer.get("/healthz").await.0, 200);
 }
 
+#[tokio::test]
+async fn a_page_learns_that_the_site_is_there_and_that_its_message_was_taken() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut socket = owner.socket().await;
+    // The page counts from it when it stopped hearing the site.
+    let beat = expect(&mut socket, |frame| frame["t"] == "beat").await;
+    let at = beat["at"].as_i64().unwrap();
+    assert!((at - syrnyk_bridge::now_ms()).abs() < 60_000, "{beat}");
+    say(&mut socket, "привіт", None).await;
+    let answer = expect(&mut socket, |frame| {
+        frame["t"] == "sent" || frame["t"] == "error"
+    })
+    .await;
+    assert_eq!(answer, json!({ "t": "sent" }));
+    say(&mut socket, "", None).await;
+    let answer = expect(&mut socket, |frame| {
+        frame["t"] == "sent" || frame["t"] == "error"
+    })
+    .await;
+    assert_eq!(
+        answer["t"], "error",
+        "a refused message is not said to be sent"
+    );
+}
+
 /// No message breaks the server or a page (В-700, В-701): the site's own setting decides how long a
 /// message may be, «Zalgo» keeps two marks per letter, a flood of emoji is cut to a hundred,
 /// direction controls are removed, and a message from Twitch is tamed the same way.

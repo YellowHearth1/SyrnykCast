@@ -318,6 +318,9 @@ impl Drop for Watching<'_> {
 
 /// What the server tells the one person whose frame it handled.
 enum Reply {
+    /// The message is in the chat. The page learns from this, or from another answer, that what it
+    /// sent arrived; without one it gives the text back to its writer (`steady-socket.js`).
+    Sent,
     /// Something did not work.
     Error(String),
     /// Good news, such as a chat command that worked.
@@ -347,8 +350,8 @@ async fn chat_command(app: &App, viewer: &Viewer, text: &str) -> Option<Reply> {
     }
 }
 
-async fn handle_frame(app: &Arc<App>, viewer: Option<&Viewer>, text: &str) -> Option<Reply> {
-    let refuse = |text: &str| Some(Reply::Error(text.to_owned()));
+async fn handle_frame(app: &Arc<App>, viewer: Option<&Viewer>, text: &str) -> Reply {
+    let refuse = |text: &str| Reply::Error(text.to_owned());
     let Ok(ClientFrame::Send { text, reply_to }) = serde_json::from_str(text) else {
         return refuse("Некоректне повідомлення.");
     };
@@ -361,24 +364,24 @@ async fn handle_frame(app: &Arc<App>, viewer: Option<&Viewer>, text: &str) -> Op
         _ => return refuse("Сеанс більше не дійсний."),
     };
     if let Some(reply) = chat_command(app, &current, &text).await {
-        return Some(reply);
+        return reply;
     }
     if let Some(asked) = crate::chat_clip::parse(&text) {
-        return Some(match asked {
+        return match asked {
             Err(usage) => Reply::Error(usage),
             Ok(seconds) => match crate::chat_clip::run(app, &current.id, seconds).await {
                 crate::chat_clip::Answer::Started { id, seconds } => Reply::Clip { id, seconds },
                 crate::chat_clip::Answer::Refused(why) => Reply::Error(why),
             },
-        });
+        };
     }
     match chat::post_local(app, &current, &text, reply_to).await {
-        Ok(()) => None,
+        Ok(()) => Reply::Sent,
         Err(ChatRefusal::Internal(error)) => {
             tracing::error!(%error, "chat message failed");
             refuse("Не вдалося надіслати повідомлення.")
         }
-        Err(refusal) => Some(Reply::Error(refusal.to_string())),
+        Err(refusal) => Reply::Error(refusal.to_string()),
     }
 }
 
@@ -405,7 +408,9 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                     heard = tokio::time::Instant::now();
                     let now = u64::try_from(syrnyk_bridge::now_ms()).unwrap_or(0);
                     let reply = match gate.admit(now) {
-                        Admission::Handle => handle_frame(&app, viewer.as_ref(), text.as_str()).await,
+                        Admission::Handle => {
+                            Some(handle_frame(&app, viewer.as_ref(), text.as_str()).await)
+                        }
                         Admission::Warn => Some(Reply::Error(ChatRefusal::TooFast.to_string())),
                         Admission::Drop => None,
                         Admission::Close => {
@@ -417,6 +422,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                     };
                     if let Some(reply) = reply {
                         let frame = match reply {
+                            Reply::Sent => json!({ "t": "sent" }),
                             Reply::Error(message) => json!({ "t": "error", "message": message }),
                             Reply::Notice(message) => json!({ "t": "notice", "message": message }),
                             Reply::Clip { id, seconds } => json!({ "t": "clip_started", "id": id, "seconds": seconds }),
@@ -452,8 +458,13 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
             _ = ping.tick() => {
                 // A browser answers every ping, even in a background tab; three unanswered ones
                 // mean the connection is gone, though no one closed it.
+                // Its own scripts never see a ping, so the page is told as well that the site is there:
+                // a connection that died without a word looks open to it (`steady-socket.js`). The
+                // time tells it from when on it missed messages.
+                let beat = json!({ "t": "beat", "at": syrnyk_bridge::now_ms() }).to_string();
                 if heard.elapsed() > PING_INTERVAL * 3
                     || !super::deliver(&mut sender, Message::Ping(Vec::new().into())).await
+                    || !super::deliver(&mut sender, Message::Text(beat.into())).await
                 {
                     return;
                 }

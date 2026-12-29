@@ -102,7 +102,7 @@ async function viewerPage(browser, details, answer) {
     return route.fulfill({ json: answer });
   });
   await page.goto(base);
-  await page.waitForSelector('.composer input:not([disabled])');
+  await page.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await page.click('.composer input');
   await page.waitForSelector('.admission-card');
   return { context, page, sent };
