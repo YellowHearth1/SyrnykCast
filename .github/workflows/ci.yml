@@ -13,8 +13,9 @@ jobs:
       - run: scripts/check.sh
   # The pages in WebKitGTK, Chromium and Firefox with a real server and a test stream.
   browsers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 24.04 is the newest Ubuntu here with a package of the WebKitGTK driver.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg cmake clang webkit2gtk-driver xvfb

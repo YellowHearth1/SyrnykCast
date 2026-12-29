@@ -1086,8 +1086,10 @@ button.votes-answer:hover { background: color-mix(in srgb, var(--panel) 82%, var
 .rewards-tabs { display: flex; gap: 4px; padding: 0 10px 6px; }
 .rewards-tab { flex: 1; min-height: 32px; padding: 0 10px; background: transparent; box-shadow: inset 0 -2px 0 var(--line); border-radius: 0; font-weight: 600; color: var(--muted); }
 .rewards-tab[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-.command-card { display: grid; gap: 2px; width: 100%; min-height: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--raised); text-align: left; font-weight: 400; }
-.command-card:hover { background: color-mix(in srgb, var(--raised) 82%, var(--text)); }
+/* Only the button of the viewers' menu: the panel's cards of commands, timers and replies carry the same name. */
+button.command-card { display: grid; gap: 2px; width: 100%; min-height: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--raised); text-align: left; font-weight: 400; }
+button.command-card:hover { background: color-mix(in srgb, var(--raised) 82%, var(--text)); }
+button.command-card:hover :is(.note, .command-menu-preview), button.votes-answer:hover .votes-numbers { color: var(--text); }
 .command-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .command-menu-preview { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 /* Every part of the menu keeps its row, so a hidden tab bar or hint never shifts the list into the wrong one. */

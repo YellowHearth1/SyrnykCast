@@ -10,10 +10,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { check, until, startProcess, UNNAMED, LOW_CONTRAST } from './support.mjs';
+import { check, until, startProcess, UNNAMED, LOW_CONTRAST, startDriver, engineResults, ENGINE, ENGINE_NAME } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const results = join(root, 'web-tests', 'test-results');
+const results = engineResults(root);
 const port = Number(process.env.PORT || 18680);
 const driverPort = port + 1;
 const base = `http://localhost:${port}`;
@@ -226,7 +226,7 @@ async function panelPicture(session) {
       await fetch('/api/v1/admin/emotes/syrnyk?mode=manual', { method: 'POST', body: emote });
       const overview = await (await fetch('/api/v1/admin/overview')).json();
       const settings = overview.settings;
-      settings.panels = [{ ...settings.panels[0], image: uploaded.hash, image_alt: 'Таблиця етерів', link_url: 'https://example.org/plan', text: 'Привіт :syrnyk: о 20:00' }, ...settings.panels.slice(1)];
+      settings.panels = [{ title: 'Розклад', link_title: '', ...settings.panels[0], image: uploaded.hash, image_alt: 'Таблиця етерів', link_url: 'https://example.org/plan', text: 'Привіт :syrnyk: о 20:00' }, ...settings.panels.slice(1)];
       const response = await fetch('/api/v1/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
       done(response.status);
     }, 'image/png');`, []);
@@ -435,9 +435,11 @@ async function chatReadAloud(session) {
   // WebKitGTK here has no speech at all, so the page gets a stand-in voice that writes down what it says.
   await js(`window.__spoken = [];
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-    window.speechSynthesis = { getVoices: () => [{ name: 'Тест', lang: 'uk-UA', localService: true, voiceURI: 'test' }],
+    const synthesis = { getVoices: () => [{ name: 'Тест', lang: 'uk-UA', localService: true, voiceURI: 'test' }],
       speak(utterance) { window.__spoken.push({ text: utterance.text, volume: utterance.volume }); setTimeout(() => utterance.onend?.(), 10); },
-      cancel() {}, addEventListener() {} };`);
+      cancel() {}, addEventListener() {} };
+    // Chromium and Firefox have their own, which only a definition replaces.
+    Object.defineProperty(window, 'speechSynthesis', { value: synthesis, configurable: true });`);
   const say = (text) => js(`const input = document.querySelector('.composer-field input'); input.value = ${JSON.stringify(text)};
     input.closest('form').querySelector('button[type=submit]').click();`);
   await say('%привіт глядачам');
@@ -598,8 +600,10 @@ async function rtmpDoor(session) {
     errors = errors.concat(await visit(session, '/', '#share', 'backup-way'));
     // WebKitGTK here has no WebRTC: the picture comes the backup way, the clip buffer's pieces.
     // Its media source plays H.264 with Opus only with gstreamer1.0-libav and -plugins-bad.
-    if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
-    else console.log('webkit smoke: this WebKitGTK plays no H.264 with Opus from a media source, the backup way is skipped');
+    // The other engines have it, so there the broadcast itself plays.
+    if (ENGINE !== 'webkit') await until('the RTMP broadcast playing', async () => js('const video = document.querySelector("video"); return video.videoWidth === 320 && video.currentTime > 1;'));
+    else if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
+    else console.log('webkit smoke: this browser plays no H.264 with Opus from a media source, the backup way is skipped');
 
     errors = errors.concat(await visit(session, '/studio', '.studio-main', 'studio-rtmp'));
     await until('the studio warning about B-frames', async () => js('const card = document.getElementById("health"); return !!card && !card.hidden && /B-кадри/.test(card.textContent);'), 30000);
@@ -1363,7 +1367,7 @@ async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
   await createOwner();
-  startProcess(children, 'WebKitWebDriver', [`--port=${driverPort}`], { env: process.env });
+  startDriver(children, driverPort);
   await until('the driver', async () => (await fetch(`${driver}/status`).catch(() => null))?.ok);
   const created = await wd('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: miniBrowser, args: ['--automation'] } } } });
   const session = created.sessionId;
@@ -1403,7 +1407,7 @@ async function main() {
     await wd('DELETE', `/session/${session}`).catch(() => {});
   }
   check(problems.length === 0, `script errors in WebKit:\n${problems.join('\n')}`);
-  console.log('Сторінки сайту у WebKitGTK під X11: усе гаразд.');
+  console.log(`Сторінки сайту, ${ENGINE_NAME}: усе гаразд.`);
 }
 
 try {
