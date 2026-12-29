@@ -11,8 +11,9 @@ failed=()
 # Runs one test in web-tests/. A failed one does not stop the rest: the end names them all.
 page() {
   (cd web-tests && env "$@") && return
-  failed+=("${*##*node }")
-  case "$*" in
+  local command="$*"
+  failed+=("${command##*node }")
+  case "$command" in
     *FIREFOX=*) failed[-1]+=" (Firefox)" ;;
     *SMOKE_ENGINE=chromium*) failed[-1]+=" (Chromium)" ;;
   esac
