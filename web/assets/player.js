@@ -15,14 +15,15 @@ const AUDIO = 'audio';
 const HEIGHT = 'h:';
 
 export class Player {
-  constructor({ video, message, latency, quality, frame, onFallback }) {
-    Object.assign(this, { video, message, latency, qualitySelect: quality, frame, onFallback });
+  constructor({ video, message, latency, quality, frame, onFallback, onDirect }) {
+    Object.assign(this, { video, message, latency, qualitySelect: quality, frame, onFallback, onDirect });
     // Failed tries since the last connection, and whether the backup way plays now.
     this.failures = 0;
     this.fellBack = false;
     // Looks in a row with video that never became a picture, and whether this browser is known to be so.
     this.blind = 0;
     this.noDecoder = false;
+    this.unplayable = null;
     // What the player found out by itself and says until it passes; the page's own note is `notice`.
     this.trouble = '';
     this.pc = null;
@@ -69,11 +70,32 @@ export class Player {
     this.message.hidden = !shown;
   }
 
-  /** A lasting note over the picture, such as a codec this browser cannot play; '' removes it. */
-  setNotice(text) {
-    if (this.notice === text) return;
-    this.notice = text;
+  /**
+   * Not one of the broadcast's qualities comes in a form this browser takes over WebRTC (В-498…В-500), or
+   * `null` when one does. `codec` is its name for people; `lacking` means a browser without H.264 for live
+   * video, as Firefox is for some minutes after its first start. The page says so at once and, when this
+   * lasts, takes the backup way: ordinary video goes through another decoder, which takes more.
+   */
+  setUnplayable(reason) {
+    if (JSON.stringify(reason) === JSON.stringify(this.unplayable)) return;
+    const back = !reason && this.fellBack && this.unplayable;
+    this.unplayable = reason;
+    this.blind = 0;
+    // The server's own qualities returned: the direct way is seconds nearer to the streamer.
+    if (back) { this.fellBack = false; this.noDecoder = false; this.failures = 0; this.onDirect?.(); if (this.wanted) this.connect(); }
+    this.notice = this.fellBack ? '' : this.unplayableWords();
     this.show('');
+  }
+
+  unplayableWords() {
+    if (!this.unplayable) return '';
+    return this.unplayable.lacking ? t('noDecoder') : t('unplayable').replace('{codec}', this.unplayable.codec);
+  }
+
+  /** Why the page took the backup way, for the note over it. */
+  fallbackWords() {
+    if (this.unplayable && !this.unplayable.lacking) return t('fallbackUnplayable').replace('{codec}', this.unplayable.codec);
+    return t(this.unplayable || this.noDecoder ? 'fallbackNoDecoder' : 'fallbackNote');
   }
 
   stop() {
@@ -104,6 +126,7 @@ export class Player {
   fallBack() {
     if (!this.onFallback || this.fellBack) return false;
     this.fellBack = true;
+    this.notice = '';
     this.show('');
     this.onFallback();
     return true;
@@ -115,10 +138,11 @@ export class Player {
     this.onFallback = null;
     this.fellBack = false;
     this.failures = 0;
+    this.notice = this.unplayableWords();
     if (!this.wanted) return;
     if (typeof RTCPeerConnection === 'undefined') { this.show(t('noWebrtc')); return; }
     // The sound goes on over WebRTC, and the page says why there is no picture.
-    if (this.noDecoder) this.trouble = t('noDecoder');
+    if (this.noDecoder && !this.unplayable) this.trouble = t('noDecoder');
     this.retry();
   }
 
@@ -269,6 +293,8 @@ export class Player {
 
   async readStats() {
     if (!this.pc) return;
+    // Nothing comes that this browser takes, so there is no video to measure.
+    if (this.unplayable) { this.cannotShow(1, 0); return; }
     const report = await this.pc.getStats();
     for (const entry of report.values()) {
       if (entry.type !== 'inbound-rtp' || entry.kind !== 'video') continue;
@@ -300,8 +326,9 @@ export class Player {
   }
 
   /**
-   * Video comes and never becomes a picture, because this browser has no decoder for it: the page
-   * takes the backup way, which plays through the decoder of ordinary videos. Tells whether it did.
+   * Video comes and never becomes a picture, because this browser has no decoder for it, or none can
+   * come at all (`setUnplayable`): the page takes the backup way, which plays through the decoder of
+   * ordinary videos. Tells whether it did.
    */
   cannotShow(packets, frames) {
     if (this.noDecoder && frames > 0) this.forgetDecoder();
@@ -310,7 +337,7 @@ export class Player {
     this.blind = blindLooks(this.blind, { packets, frames });
     if (this.blind < BLIND_LOOKS) return false;
     this.noDecoder = true;
-    if (!this.onFallback) { this.trouble = t('noDecoder'); this.show(''); return false; }
+    if (!this.onFallback) { if (!this.unplayable) this.trouble = t('noDecoder'); this.show(''); return false; }
     this.stop();
     return this.fallBack();
   }

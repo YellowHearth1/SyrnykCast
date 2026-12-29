@@ -648,11 +648,11 @@ async function explainWithoutRecordings(browser, cookie) {
  * A browser that receives the video and has no decoder for it, as Firefox in its first minutes: the
  * sound plays, no picture comes, and the page takes the backup way.
  */
-async function checkNoDecoder(browser, withBackup) {
+async function checkNoDecoder(browser, withBackup, how) {
   const context = await browser.newContext({ locale: 'uk-UA', viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   watchConsole(page, 'no decoder', problems);
-  await withoutDecoder(page);
+  await withoutDecoder(page, how);
   if (!withBackup) await page.addInitScript(() => { window.MediaSource.isTypeSupported = () => false; });
   await page.goto(base);
   const seen = () => page.evaluate(() => {
@@ -667,7 +667,35 @@ async function checkNoDecoder(browser, withBackup) {
     await until('the words about the missing decoder', async () => (await seen()).message.includes('H.264'), 40_000)
       .catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await seen())}`); });
   }
-  await page.screenshot({ path: join(results, `rewind-${engineName}-no-decoder-${withBackup ? 'backup' : 'words'}.png`) });
+  await page.screenshot({ path: join(results, `rewind-${engineName}-no-${how || 'decoder'}-${withBackup ? 'backup' : 'words'}.png`) });
+  await context.close();
+}
+
+/**
+ * A format this browser does not take over WebRTC (a Firefox viewer and H.264 High): the page says so,
+ * goes the backup way, and returns when the server's own qualities, which everybody plays, are there.
+ */
+async function checkWayBack(browser) {
+  const context = await browser.newContext({ locale: 'uk-UA' });
+  const page = await context.newPage();
+  await page.goto(base);
+  const { words, note, hidden, calls } = await page.evaluate(async () => {
+    const { Player } = await import('/assets/player.js');
+    const seen = [];
+    const parts = Object.fromEntries(['video', 'message', 'latency'].map((name) => [name, document.createElement(name === 'video' ? 'video' : 'p')]));
+    const player = new Player({ ...parts, onFallback: () => seen.push('backup'), onDirect: () => seen.push('direct') });
+    player.connect = () => seen.push('connect');
+    Object.assign(player, { wanted: true, pc: { close() {} } });
+    player.setUnplayable({ codec: 'H.264 High', lacking: false });
+    const said = player.message.textContent;
+    for (let look = 0; look < 6; look += 1) await player.readStats();
+    const during = { note: player.fallbackWords(), hidden: player.message.hidden };
+    player.setUnplayable({ codec: 'H.264 High', lacking: false });
+    player.setUnplayable(null);
+    return { words: said, ...during, calls: seen };
+  });
+  check(/не відтворює.*H\.264 High/.test(words) && /H\.264 High.*запасним шляхом/.test(note) && hidden, `the words about a format: ${JSON.stringify([words, note, hidden])}`);
+  check(calls.join() === 'backup,direct,connect', `the way there and back: ${calls}`);
   await context.close();
 }
 
@@ -717,7 +745,7 @@ async function main() {
     await goBack(browser, 'desktop', { viewport: { width: 1366, height: 900 }, deviceScaleFactor: 2, checkExtras: true });
     await checkClipEvent(browser, cookie, await checkBuffer(browser, cookie, phone));
   }
-  if (engineName !== 'firefox' && direct) await Promise.all([checkNoDecoder(browser, true), checkNoDecoder(browser, false)]);
+  if (engineName !== 'firefox' && direct) await Promise.all([checkNoDecoder(browser, true), checkNoDecoder(browser, false), checkNoDecoder(browser, true, 'codec'), checkNoDecoder(browser, false, 'codec'), checkWayBack(browser)]);
   if (direct) await explainWithoutRecordings(browser, cookie);
   else await call(cookie, 'PUT', '/api/v1/admin/recordings', { ...view.settings, min_free_gb: 1, enabled: false, buffer_seconds: 0 });
   // Switching the buffer on and recordings off completed two recordings: they are now on the

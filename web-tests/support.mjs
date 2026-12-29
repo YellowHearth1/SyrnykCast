@@ -108,6 +108,15 @@ export const skip = (what) => console.log(`Пропущено: ${what}`);
  */
 export async function livePicture(page, wait = 45_000) {
   let way = '';
+  const facts = () => page.evaluate(() => ({
+    h264: globalThis.RTCRtpReceiver?.getCapabilities('video')?.codecs.filter(({ mimeType }) => /h264/i.test(mimeType)).map(({ sdpFmtpLine }) => /profile-level-id=(\w+)/.exec(sdpFmtpLine || '')?.[1] || '?'),
+    source: ['video/mp4; codecs="avc1.42c01f,opus"', 'video/mp4; codecs="avc1.42c01f"'].map((mime) => globalThis.MediaSource?.isTypeSupported(mime)),
+    live: [document.querySelector('#video').videoWidth, document.querySelector('#video').currentTime],
+    tracks: document.querySelector('#video').srcObject?.getTracks().map((track) => `${track.kind} ${track.muted ? 'muted' : 'flows'}`),
+    backup: [document.getElementById('rewind-video')?.dataset.fallback, document.getElementById('rewind-video')?.videoWidth],
+    words: [document.querySelector('#player-message:not([hidden])')?.textContent, document.querySelector('#rewind-note:not([hidden])')?.textContent],
+    quality: [...document.querySelectorAll('#quality option')].map((option) => option.textContent),
+  }));
   await until('the live picture', async () => {
     way = await page.evaluate(() => {
       const live = document.querySelector('#video');
@@ -116,15 +125,27 @@ export async function livePicture(page, wait = 45_000) {
       return backup?.dataset.fallback === 'yes' && backup.videoWidth > 2 && backup.currentTime > 0 ? 'backup' : '';
     });
     return way;
-  }, wait);
+  }, wait).catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await facts().catch(String))}`); });
   return way;
 }
 
 /**
- * Takes the video away between the network and the decoder, which only Chromium lets a page do. With
- * `NO_DECODER=1` the tests of the live picture run as in a browser without H.264.
+ * Makes Chromium a browser without H.264 for live video, as `NO_DECODER` asks for the tests of the live
+ * picture. `codec`: the browser knows it and does not ask for H.264, so no video comes at all. Anything
+ * else: it asks and has nothing to show the video with, which is taken away between the network and the
+ * decoder.
  */
-export const withoutDecoder = (target) => target.addInitScript(() => {
+export const withoutDecoder = (target, how = process.env.NO_DECODER) => (how === 'codec' ? target.addInitScript(() => {
+  const real = RTCRtpReceiver.getCapabilities.bind(RTCRtpReceiver);
+  const others = (kind) => { const all = real(kind); return all && { ...all, codecs: all.codecs.filter(({ mimeType }) => !/h264/i.test(mimeType)) }; };
+  RTCRtpReceiver.getCapabilities = others;
+  const add = RTCPeerConnection.prototype.addTransceiver;
+  RTCPeerConnection.prototype.addTransceiver = function addWithoutH264(kind, options) {
+    const transceiver = add.call(this, kind, options);
+    if (kind === 'video') transceiver.setCodecPreferences(others('video').codecs);
+    return transceiver;
+  };
+}) : target.addInitScript(() => {
   const Real = window.RTCPeerConnection;
   window.RTCPeerConnection = class extends Real {
     constructor(options) {
@@ -135,7 +156,7 @@ export const withoutDecoder = (target) => target.addInitScript(() => {
       });
     }
   };
-});
+}));
 
 /** Removes a test's folder. FFmpeg of a server that was just killed may write one more file, so it is tried again. */
 export async function removeFolder(folder) {

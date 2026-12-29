@@ -1315,7 +1315,9 @@ async function obsScene(session) {
   const read = (path) => inPage(session, 'fetch(arguments[0]).then((r) => r.json()).then(arguments[1]);', [path]);
   check(await send('PUT', '/api/v1/admin/channel-goals', { goals: [] }) === 200, 'a channel without goals');
   let errors = await visit(session, '/admin#scene', '.card', 'admin-scene');
-  await until('the word about goals that are not there', async () => js('return /Цілей ще немає/.test(document.body.textContent);'));
+  // A jar connected by an earlier part of this run is a goal too.
+  const goals = await inPage(session, 'import("/assets/goals-overlay-render.js").then(({ readGoals }) => readGoals()).then(arguments[0]);');
+  if (!goals.length) await until('the word about goals that are not there', async () => js('return /Цілей ще немає/.test(document.body.textContent);'));
   check(await send('PUT', '/api/v1/admin/channel-goals', { goals: [{ kind: 'followers', title: 'До Нового року', target: 50 }] }) === 200, 'a goal for the scene');
   check(!(await js('return performance.getEntriesByType("resource").some((entry) => /admin-scene-editor|layout-editor/.test(entry.name));')), 'the constructor of the scene loads before it is opened');
   const press = (text) => js('const button = [...(document.querySelector(".le-full") || document).querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0] || each.getAttribute("aria-label") === arguments[0]); button?.click(); return Boolean(button);', text);
