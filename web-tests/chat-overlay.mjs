@@ -87,7 +87,7 @@ function measure({ scope, slack: SLACK }) {
 async function testCommandsPanel(owner) {
   await owner.goto(`${base}/admin#commands`);
   await owner.waitForSelector('.command-card');
-  check(await owner.locator('.command-card').count() === 4, 'the panel does not show the four starting commands');
+  check(await owner.locator('.command-card').count() === 6, 'the panel does not show the six starting commands');
   await owner.click('text=Додати команду');
   const added = owner.locator('.command-card').last();
   await added.locator('label.field:has-text("Команда") input').fill('!Привіт');

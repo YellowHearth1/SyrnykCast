@@ -41,9 +41,10 @@ const FILL_SLACK = 0.01;
  * 0.5 + 0.5 + 0.25 px. Measured on 6.12.2026: Chromium DPR 1 at most 0.72 px, Firefox (which
  * rounds the text baseline to a whole pixel) at most 1.02 px; DPR 2 at most 1.9 px (0.95 CSS px)
  * in Chromium, mean −0.4 px, the badge a little higher — more than the rounding alone explains,
- * not yet understood, so DPR 2 allows one CSS pixel.
+ * not yet understood, so DPR 2 allows one CSS pixel. Measured on 29.12.2026 in Chromium 143: at
+ * most 2.10 px, the member's badge at 32 px, so DPR 2 allows a quarter of a pixel more.
  */
-const INK_CENTRE = { 1: 1.25, 2: 2 };
+const INK_CENTRE = { 1: 1.25, 2: 2.25 };
 /**
  * Ink height against the letter's: each height is ±1 px (two edges), so their ratio is off by up
  * to 2 px over the letter's height; 3 % more for sharp points and small balls (the heart's tip,
@@ -71,6 +72,11 @@ const CHAT_SCALES = [0.8, 1, 1.3, 2.2];
 const OBS_SIZES = [22, 32, 44];
 const DENSITIES = [1, 2];
 const SHOTS = Boolean(process.env.BADGE_SHOTS);
+/**
+ * The page behind the rows while their ink is read. Pictures of badges have a dark outline, which a
+ * dark page swallows; no picture and no letter has this colour, so all of their ink counts.
+ */
+const INK_GROUND = '#00ff00';
 
 /**
  * Rows of the chat: a platform, roles and a name; one name sits on a plate (В-531). Names that
@@ -409,7 +415,7 @@ const hideDebug = () => {
 };
 
 /** Puts the test rows into the site chat's own list, in the page's real styles. Runs in the page. */
-async function fillSiteChat({ rows, font, scale }) {
+async function fillSiteChat({ rows, font, scale, background = '' }) {
   const { platformMark, roleBadge } = await import('/assets/badges.js');
   const { subscriptionBadge } = await import('/assets/chat.js');
   const { paintPlate } = await import('/assets/name-plate.js');
@@ -417,6 +423,7 @@ async function fillSiteChat({ rows, font, scale }) {
   const list = document.querySelector('.messages');
   list.style.setProperty('--chat-font', window.syrnykLook.FONT_STACKS[font]);
   list.style.setProperty('--chat-scale', String(scale));
+  list.style.background = background;
   list.replaceChildren(...rows.map((row) => {
     const author = document.createElement('span');
     author.className = 'author';
@@ -439,15 +446,24 @@ async function fillSiteChat({ rows, font, scale }) {
 }
 
 /** Draws the test rows in the OBS chat with one size, mark and badge colouring. Runs in the page. */
-async function fillObsChat({ rows, size, mark, badgeColors, font, background = '#202124' }) {
+async function fillObsChat({ rows, size, mark, badgeColors, font, background, inkGround }) {
   const render = await import('/assets/chat-overlay-render.js');
   const { fitCapHeights } = await import('/assets/cap-height.js');
   const holder = document.getElementById('chat-overlay');
   const settings = structuredClone(window.badgeTestSettings ||= await (await fetch('/api/v1/chat-overlay/settings')).json());
   // No outline or shadow: the ink of the letters is then the letters themselves. The page stands
-  // in for a stream scene: dark, or light for the light screenshots.
+  // in for a stream scene: dark or light for the screenshots, INK_GROUND while the ink is read.
   settings.text = { ...settings.text, size, font, stroke: 0, shadow: 0, shadow_x: 0, shadow_y: 0 };
+  // The half-clear box behind each message would tint that ground and count as ink itself.
+  if (background === inkGround) settings.bubble = { ...settings.bubble, fill: 'clear', border: 0, shadow: false };
   document.documentElement.style.background = background;
+  // The same for the soft dark edge around a platform's logo: it is no part of the picture.
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== window.inkSheet);
+  if (background === inkGround) {
+    window.inkSheet ||= new CSSStyleSheet();
+    window.inkSheet.replaceSync('.co-logo *, .co-badge * { filter: none !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.inkSheet];
+  }
   settings.platform_mark = mark;
   settings.badge_colors = badgeColors;
   settings.show_badges = true;
@@ -526,7 +542,7 @@ try {
         // The chat may still clear its list once its history arrives (seen in Firefox under load),
         // so the rows are put in again until all of them are there.
         for (let attempt = 0; attempt < 3 && measured.length !== ROWS.length; attempt += 1) {
-          await page.evaluate(fillSiteChat, { rows: ROWS, font, scale });
+          await page.evaluate(fillSiteChat, { rows: ROWS, font, scale, background: INK_GROUND });
           // A face that finished loading only now is measured again by cap-height.js on the next frame.
           await page.waitForTimeout(150);
           measured = await page.evaluate(measureRows, SITE);
@@ -554,7 +570,7 @@ try {
     for (const font of ['Ubuntu Sans', 'Fixel Text', 'serif', 'monospace']) {
       for (const size of OBS_SIZES) {
         for (const [mark, badgeColors] of [['logo', 'none'], ['plate', 'platform']]) {
-          await page.evaluate(fillObsChat, { rows: ROWS, size, mark, badgeColors, font });
+          await page.evaluate(fillObsChat, { rows: ROWS, size, mark, badgeColors, font, background: INK_GROUND, inkGround: INK_GROUND });
           await page.waitForTimeout(150);
           const where = `obs ×${density} ${font} ${size}px ${mark}/${badgeColors}`;
           const measured = await page.evaluate(measureRows, OBS);

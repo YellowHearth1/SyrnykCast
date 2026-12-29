@@ -93,6 +93,9 @@ async function viewerPage(browser, details, answer) {
     route.fulfill({ json: { ...real, viewer: { id: 'viewer-1', display_name: 'Тарас', roles: [], permissions: [], filter_exempt: false, avatar: null },
       chat_rules: { text: details.rules, version: details.rules_version, accepted: false }, chat_admission: { mode: details.mode, gate: details.gate } } });
   });
+  // The real server knows no such viewer, so what an account keeps is answered here too: nothing yet.
+  await page.route('**/api/v1/me/appearance', (route) => route.fulfill({ json: { prefs: null, updated_at: 0 } }));
+  await page.route('**/api/v1/me/emoji-favourites', (route) => route.fulfill({ json: { favourites: null, updated_at: 0 } }));
   await page.route('**/api/v1/chat/admission', (route) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: details });
     sent.push(route.request().postDataJSON());

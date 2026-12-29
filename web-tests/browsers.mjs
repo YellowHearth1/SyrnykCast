@@ -284,7 +284,8 @@ async function main() {
   await page.goto(`${base}/admin#alerts`);
   await page.waitForSelector('.alert-preview .alert-card .alert-title');
   const previews = await page.locator('.alert-preview .alert-card').count();
-  check(previews === 10, `the alerts editor shows ${previews} previews instead of 10`);
+  // Ten kinds of alerts and the shared look.
+  check(previews === 11, `the alerts editor shows ${previews} previews instead of 11`);
   await page.screenshot({ path: join(results, `${engine}-admin-alerts.png`) });
   await context.close();
 

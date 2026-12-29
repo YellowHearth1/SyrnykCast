@@ -1,5 +1,8 @@
 // Helpers shared by the browser checks: child processes, waiting, console watching, test video.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** Throws with `message` unless `condition` holds. */
 export function check(condition, message) {
@@ -42,8 +45,21 @@ export const ENCODER_ARGS = {
   h264_nvenc: ['-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-profile:v', 'baseline', '-rc', 'cbr'],
 };
 
-/** Publishes a test picture over WHIP. A square turns white at every fourth wall-clock second. */
+/** FFmpeg publishes over WHIP by itself from version 8. */
+const ffmpegKnowsWhip = () => /authorization/.test(spawnSync('ffmpeg', ['-hide_banner', '-h', 'muxer=whip'], { encoding: 'utf8' }).stdout || '');
+
+/**
+ * Publishes a test picture over WHIP. A square turns white at every fourth wall-clock second. With an
+ * older FFmpeg the same picture goes through the project's own test broadcaster
+ * (`cargo build -p syrnyk-media --example test_broadcaster`), which stands next to the server.
+ */
 export function publishTestVideo(startChild, base, key, encoder = 'libx264') {
+  if (encoder === 'libx264' && !ffmpegKnowsWhip()) {
+    const server = process.env.SYRNYKCAST_BIN || join(fileURLToPath(new URL('..', import.meta.url)), 'target/debug/syrnykcast');
+    const caster = process.env.BROADCASTER_BIN || join(dirname(server), 'examples/test_broadcaster');
+    check(existsSync(caster), `this FFmpeg has no WHIP (it needs version 8), and there is no ${caster}: cargo build -p syrnyk-media --example test_broadcaster`);
+    return startChild(caster, [base, key, '--picture']);
+  }
   const marker = "drawbox=x=0:y=0:w=120:h=120:color=black:t=fill,drawbox=x=0:y=0:w=120:h=120:color=white:t=fill:enable='lt(mod(time(0)\\,4)\\,2)'";
   return startChild('ffmpeg', ['-hide_banner', '-loglevel', 'warning', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30',
     '-re', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000', '-vf', marker, ...ENCODER_ARGS[encoder], '-b:v', '2500k', '-bf', '0', '-g', '30',
