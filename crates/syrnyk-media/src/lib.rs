@@ -13,6 +13,7 @@ pub mod presets;
 pub mod probe;
 pub mod record;
 pub mod relay;
+mod repeat_sound;
 pub mod restream;
 pub mod rtmp;
 pub mod tcp;

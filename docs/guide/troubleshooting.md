@@ -95,6 +95,9 @@ for a separate public address or rent a VPS.
 
 ## A viewer has slow internet
 
+At first nothing needs doing: the «Auto» quality adapts by itself to a narrow connection and to a network that loses
+data ([how](obs.md#several-qualities-who-makes-them)). If the picture still stops often:
+
 The viewer opens Look (the palette icon at the top of the page) → Page → Economy mode. The automatic quality then stays
 at the lightest (a higher one can still be picked in the quality menu), and chat avatars, link pictures and animations
 are not loaded. When the browser or the phone saves data, economy mode turns on by itself until the viewer chooses

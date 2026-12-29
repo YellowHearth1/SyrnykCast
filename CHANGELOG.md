@@ -29,5 +29,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Cards under the stream** go anywhere: a constructor gives every card and panel a width, a column and room above.
 - **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
 - **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
+- **A viewer's bad network:** when it loses data, the quality no longer falls for nothing, the picture hardly stops and
+  lost sound comes a second time. On a narrow connection the stops every half a minute are gone.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.

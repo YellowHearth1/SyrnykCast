@@ -241,7 +241,7 @@ function showQualities(status) {
     if (select.value !== chosen) player.chooseQuality(select.value);
   }
   // After the broadcast ends the player keeps the last heights: nothing is left to switch.
-  if (status.live) player.setLayers(sized ? layers.map((layer) => layer.height) : []);
+  if (status.live) player.setLayers(sized ? layers.map((layer) => layer.height) : [], layers.map((layer) => layer.kbps || 0));
   choices.forEach(([value, layer], index) => {
     const parts = [];
     if (value === 'auto') {

@@ -102,9 +102,20 @@ not every browser plays the codec, and, for the owner, when a broadcast over RTM
 
 A viewer chooses the quality in the menu under the video: **«Auto»**, each height separately (for example 1080p, 720p,
 480p, 360p, 144p) or **«Audio only»**. «Auto» takes the lowest quality that is enough for the player's size on this
-screen: on a phone that is usually 360p, in a laptop window 720p, full screen 1080p. When the internet can't keep up,
-«Auto» lowers the quality. That way the site does not load a weak device with a frame bigger than its screen. If data
-saving is on in the browser, «Auto» starts with the lightest quality.
+screen: on a phone that is usually 360p, in a laptop window 720p, full screen 1080p. That way the site does not load a
+weak device with a frame bigger than its screen. If data saving is on in the browser, «Auto» starts with the lightest
+quality.
+
+When a viewer's internet gets worse, «Auto» looks at what exactly happened:
+
+- **The connection is narrow:** the quality goes down to the one that comes through. «Auto» tries a higher one again in
+  half a minute, and after every failure it waits longer, up to 8 minutes, because every try costs a few seconds of a
+  picture that stands still.
+- **The network loses a part of the data** (a mobile network, weak Wi-Fi): a lighter quality does not help with that, so
+  the quality stays, and the picture and the sound come 0.2–0.4 s later: in that time what was lost comes again. After
+  two minutes without losses the delay goes away.
+- **The sound:** a viewer who loses packets gets every piece of the sound twice, so that the voice does not crackle. This
+  doubles the traffic of the sound (not of the video) for that viewer only, and only while the network loses packets.
 
 These qualities are made either by the computer with OBS or by the SyrnykCast server. The choice is in the owner panel:
 **Трансляція → «Хто робить якості для глядачів»** (Broadcast → Who makes the qualities for viewers).

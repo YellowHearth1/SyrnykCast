@@ -652,3 +652,23 @@ with 4 GiB of memory.
 - **What is not checked here.** The agent environment has no Android SDK, and it can be installed only by accepting
   Google's licence (the owner's decision); Google Maven (`dl.google.com`) is not reachable from here. So only the pure
   Kotlin JVM module is built and tested here; the owner builds the Android module.
+
+## A viewer's bad network (В-22, checked 29 December 2026)
+
+Measured with `web-tests/bad-network.mjs`: a server, a test stream of 720p (2.5 Mbit/s) with the server's 480p and 240p,
+and a Chromium viewer whose packets go through a spoilt network. Every row is 35–55 s; «guessed» is the sound the browser
+made up in place of what was lost (heard as crackling).
+
+| Network | Before | After |
+|---|---|---|
+| loses 5 %, delay 60–80 ms | 240p, 3 stops (0.8 s), 2.0 s guessed | 720p, 1 stop (0.2 s), 0.9 s guessed |
+| loses 10 %, delay 25 ms | 240p, 14 stops (3.9 s), 4.8 s guessed | 720p, 2–4 stops (0.5–1.2 s), 2.2–2.8 s guessed |
+| lets 1.8 Mbit/s through | stands still for 4 s, then 240p | stands still for 4 s, then 480p |
+| lets 0.7 Mbit/s through | 240p, a stop of 4 s every half a minute | 240p, tries after 1, 2, 4 and 8 minutes |
+
+- With random losses a lighter quality does not help: at 10 % lost 240p stopped as often as 720p. What helps is 200 ms in
+  hand (`jitterBufferTarget`): at the same 10 % no stops were left at 720p.
+- Chromium does not ask for lost sound again. It does offer RED (RFC 2198), and the str0m library can switch it on for
+  each viewer separately, with no new negotiation. The server does so after two reports with 1 % lost or more (a report
+  on sound comes every 5 s) and switches it off after a calm minute, so the first 10–15 s of sound are still guessed.
+- Firefox, Safari and mobile networks were not checked. A browser that does not offer RED gets the sound as before.
