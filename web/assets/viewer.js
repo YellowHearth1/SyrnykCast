@@ -3,6 +3,7 @@ import { api, apiRecent, el, $, trackViewport, registerServiceWorker, addLookBut
 import { t, count, language, money } from './i18n.js';
 import { Chat, chatMarkup, loadSubscriptionOffer } from './chat.js';
 import { Player } from './player.js';
+import { chosenAmong } from './quality-steps.js';
 import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
 import { guardRegion } from './region-gate.js';
 import { outsideHref } from './trusted-domains.js';
@@ -123,6 +124,7 @@ function setupControls() {
   });
   video.addEventListener('volumechange', show);
   $('#quality').append(...['auto', 'high', 'medium', 'low', 'audio'].map((value) => el('option', { value, text: t(value === 'audio' ? 'audioOnly' : value) })));
+  $('#quality').addEventListener('change', (event) => { wishedQuality = event.target.value; });
   $('#quality').addEventListener('auto-changed', () => { if (lastStatus) showQualities(lastStatus); });
   $('#cover-audio-label').textContent = t('audioOnly');
   const fullscreen = $('#fullscreen');
@@ -167,6 +169,8 @@ function setupGameStrip() {
 }
 
 let lastStatus = null;
+/** What the viewer chose in the menu, also while the broadcast does not have it. */
+let wishedQuality = 'auto';
 
 /** H.264 profiles from the lightest; a decoder of one plays the lighter ones too. */
 const H264_PROFILES = ['baseline', 'main', 'extended', 'high'];
@@ -232,7 +236,7 @@ function showQualities(status) {
   if (values.join() !== [...select.options].map((option) => option.value).join()) {
     const chosen = select.value;
     select.replaceChildren(...values.map((value) => el('option', { value })));
-    select.value = values.includes(chosen) ? chosen : 'auto';
+    select.value = chosenAmong(values, wishedQuality);
     if (select.value !== chosen) player.chooseQuality(select.value);
   }
   // After the broadcast ends the player keeps the last heights: nothing is left to switch.

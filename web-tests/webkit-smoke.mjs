@@ -1109,6 +1109,38 @@ async function donatelloExtras(session) {
 }
 
 /**
+ * What the creator reads when this computer cannot make every quality in time (В-706). The answers of
+ * the server come from the test: a slow computer is checked in `transcode.rs`.
+ */
+async function slowComputer(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const errors = await visit(session, '/admin#channel', '.card', 'admin-slow-computer');
+  const layer = (height) => ({ height, kbps: 500 });
+  const running = { state: 'running', encoder: 'libx264', width: 1920, height: 1080, layers: [layer(480), layer(240)], behind: 2, gpu: false, few_sessions: false };
+  for (const [state, expected, missing] of [
+    [running, /Сервер робить 480p \(500 кбіт\/с\), 240p.*Не встигав разів: 2/s, /Зараз без/],
+    [{ ...running, left_out: [layer(720)] }, /Зараз без 720p: комп'ютер не встигав.*зніміть зайві галочки вище/s, /Відеокарта не дозволяє/],
+    [{ ...running, left_out: [layer(720)], few_sessions: true }, /Зараз без 720p\. Відеокарта не дозволяє стільки кодувань/, /комп'ютер не встигав/],
+    [{ state: 'too_slow', height: 1080 }, /не встигає робити навіть найлегшу якість.*лише оригінал 1080p.*(опис для ШІ|for AI)/s, /Чекаю на етер/],
+  ]) {
+    await js(`const state = arguments[0]; window.realFetch ||= window.fetch; const real = window.realFetch;
+      window.fetch = async (url, options) => { const answer = await real(url, options); if (!String(url).endsWith("/video-processing")) return answer;
+        const view = await answer.json(); view.settings.server_layers = true; view.encoder = "libx264"; view.state = state; return new Response(JSON.stringify(view), { headers: { "Content-Type": "application/json" } }); };
+      location.hash = "channel";`, state);
+    await until('another tab', async () => js('return !/Хто робить якості для глядачів/.test(document.body.textContent);'));
+    await js('location.hash = "stream";');
+    const text = () => js('return [...document.querySelectorAll("section.card")].find((each) => each.querySelector("h2")?.textContent === "Хто робить якості для глядачів")?.textContent || "";');
+    await until(`the words about ${JSON.stringify(state)}`, async () => expected.test(await text()));
+    check(!missing.test(await text()), `the card says too much: ${await text()}`);
+    if (state.left_out && !state.few_sessions) {
+      await js('[...document.querySelectorAll(".note.warn")].find((each) => /Зараз без/.test(each.textContent)).scrollIntoView({ block: "center" });');
+      writeFileSync(join(results, 'webkit-admin-slow-computer.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+    }
+  }
+  if (errors.length) throw new Error(`slow-computer: ${errors.join('; ')}`);
+}
+
+/**
  * The constructor of places for alerts (В-705, В-709): its code loads only when it is opened; a card
  * is dragged on the scene, a kind gets a place and a size of its own, «Зараз дивимось» moves
  * separately, and the page for OBS shows the alert at the same place, scaled to the size of its window.
@@ -1395,7 +1427,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

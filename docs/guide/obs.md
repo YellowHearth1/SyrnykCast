@@ -154,12 +154,22 @@ With driver 580 `scale_cuda` does not work (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`
 before. If the graphics card path breaks during a stream, the next try 20 seconds later goes through the processor.
 Nothing needs turning on: the server chooses itself.
 
-If FFmpeg stopped, the card says in plain words what happened, shows FFmpeg's own words and tries again in 20 seconds. If
-the server can't keep up, it skips frames until the next keyframe and says how many times it fell behind.
+If FFmpeg stopped, the card says in plain words what happened, shows FFmpeg's own words and tries again in 20 seconds.
+
+**When the computer cannot keep up.** Encoding on the processor gets less of it than OBS, the game and the stream itself
+on the same computer: they go first. If the qualities still fall behind twice in a row (by more than 3 seconds at once, or
+by more than 0.7 seconds for 8 seconds without a break), the server leaves out the heaviest one and makes the rest: a steady
+360p is better than a 720p that keeps stopping. A viewer who chose the quality left out gets the nearest lighter one, and
+the chosen one again when it returns. After 10 minutes the server tries to make it again; if it still falls behind, it waits
+20 minutes, then 40, up to 80. When even the lightest one is too much, viewers get the original. The card says which quality
+is missing now and why. There is nothing to set; a new stream after a break of 10 minutes and the «Зберегти» (Save)
+button start with every quality.
 
 | What the card says | What to do |
 |---|---|
-| «Відеокарта не дозволяє стільки кодувань одночасно» (The graphics card does not allow that many encodings at once) | Each server quality is a separate encoding. GeForce drivers limit the number of simultaneous NVENC encodings per computer: driver 580 to 8, driver 620 to 12, older ones to 3 or 5. If the site runs on the same computer as OBS, the OBS encoding and each obs-multi-rtmp output with its own encoder count too. Untick one or two, or update the NVIDIA driver. |
+| «Відеокарта не дозволяє стільки кодувань одночасно» (The graphics card does not allow that many encodings at once) | Each server quality is a separate encoding. GeForce drivers limit the number of simultaneous NVENC encodings per computer: driver 580 to 8, driver 620 to 12, older ones to 3 or 5. If the site runs on the same computer as OBS, the OBS encoding and each obs-multi-rtmp output with its own encoder count too. The server makes as many qualities as the graphics card allows, the lightest first. To have them all, untick one or two, or update the NVIDIA driver. |
+| «Зараз без 720p: комп'ютер не встигав робити всі якості» (Without 720p for now: the computer could not make every quality in time) | Untick the qualities you can do without, choose a graphics card encoder or close heavy programs on this computer. |
+| «Цей комп'ютер не встигає робити навіть найлегшу якість» (This computer cannot make even the lightest quality in time) | The same, or go back to «Комп'ютер з OBS» (The computer with OBS), or give the encoding to [another computer](encoder-computer.md). |
 | «Драйвер відеокарти застарий для цього FFmpeg» (The graphics card driver is too old for this FFmpeg) | Update the NVIDIA driver or choose the «Процесор (libx264)» (Processor) encoder. |
 | «Сервер не бачить відеокарти для цього кодувальника» (The server does not see a graphics card for this encoder) | Choose «Самостійно (спершу відеокарта)» (By itself, graphics card first) or «Процесор (libx264)» (Processor), or check that the graphics card driver is installed. |
 

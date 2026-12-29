@@ -43,7 +43,8 @@ can be pasted into a message to compare computers.
 
 1. **OBS makes the qualities, not the server.** In the owner panel open **Трансляція → «Хто робить якості для
    глядачів»** (Broadcast → Who makes the qualities for viewers) and keep **«Комп'ютер з OBS»** (The computer with OBS). The server then only hands the video out. Qualities that the
-   server makes it encodes itself, which is heavy without a graphics card ([more](obs.md)).
+   server makes it encodes itself, which is heavy without a graphics card ([more](obs.md)). When the computer cannot keep up, the server
+   leaves the heaviest quality out by itself, so the rest stays steady, and says so on the same card.
 2. **Fewer last minutes in memory.** The **«Записи етерів»** (Stream recordings) card on the **«Етер»** (Stream) tab,
    the **«Останні хвилини в пам'яті»** field: 1.5 minutes of a
    2.5 Mbit/s stream take about 30 MB, 5 minutes of 6 Mbit/s about 225 MB. It can be turned off; clips and rewinding

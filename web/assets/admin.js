@@ -440,29 +440,43 @@ function processingManual(view, encoderNames) {
 function processingCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
   const encoderNames = { auto: 'Самостійно (спершу відеокарта)', h264_nvenc: 'NVIDIA NVENC', h264_qsv: 'Intel Quick Sync', h264_vaapi: 'VA-API (AMD, Intel)', h264_vulkan: 'Vulkan Video (AMD, NVIDIA, Intel)', libx264: 'Процесор (libx264)' };
+  const heights = (layers) => layers.map((layer) => `${layer.height}p`).join(', ');
+  // «Скопіювати опис для ШІ» (В-758): the server removes keys and addresses before showing it.
+  const report = (view, happened, cause, log) => aiReportButton({
+    problem: () => ({
+      place: 'Панель автора → Трансляція → Хто робить якості для глядачів',
+      doing: `Сервер SyrnykCast робить легші якості з етеру OBS через FFmpeg, кодувальник ${encoderNames[view.settings.encoder] || view.settings.encoder}.`,
+      expected: 'Сервер робить вибрані якості, і глядачі можуть їх вибрати.',
+      happened,
+      checks: [{ level: 'error', title: happened, detail: cause ? `Причина: ${cause}` : '' }],
+      log,
+    }),
+    send: (body) => api('/api/v1/admin/ai-report', { method: 'POST', body }),
+  });
+  const LIGHTER = 'Щоб комп\'ютер устигав, зніміть зайві галочки вище, виберіть кодувальник відеокарти або закрийте важкі програми на цьому комп\'ютері.';
+  /** Wanted qualities the server does not make for now, and why (В-706). */
+  const leftOut = (state) => state.left_out?.length ? el('p', { class: 'note warn', text: state.few_sessions
+    ? `Зараз без ${heights(state.left_out)}. ${FAILURE_CAUSES.too_many_sessions}`
+    : `Зараз без ${heights(state.left_out)}: комп'ютер не встигав робити всі якості, і картинка в глядачів зупинялася б. Сервер спробує знову за 10 хвилин або пізніше. ${LIGHTER}` }) : null;
   const describe = (view) => {
     const state = view.state;
     if (!view.settings.server_layers) return el('p', { class: 'note', text: 'Зараз якості робить OBS, сервер лише роздає їх глядачам.' });
     switch (state.state) {
-      case 'running': return el('p', { class: 'good', text: `Сервер робить ${state.layers.map((layer) => `${layer.height}p (${layer.kbps} кбіт/с)`).join(', ')} з оригіналу ${state.width}×${state.height}, кодувальник ${encoderNames[view.encoder] || view.encoder}${state.gpu ? '; декодує й зменшує теж відеокарта' : ''}.${state.behind ? ` Не встигав разів: ${state.behind}.` : ''}` });
+      case 'running': return el('div', { class: 'stack' }, el('p', { class: 'good', text: `Сервер робить ${state.layers.map((layer) => `${layer.height}p (${layer.kbps} кбіт/с)`).join(', ')} з оригіналу ${state.width}×${state.height}, кодувальник ${encoderNames[view.encoder] || view.encoder}${state.gpu ? '; декодує й зменшує теж відеокарта' : ''}.${state.behind ? ` Не встигав разів: ${state.behind}.` : ''}` }), leftOut(state));
+      case 'too_slow': {
+        const happened = `Цей комп'ютер не встигає робити навіть найлегшу якість, тому глядачі отримують лише оригінал ${state.height}p. Сервер спробує знову за 10 хвилин або пізніше.`;
+        return el('div', { class: 'stack' },
+          el('p', { class: 'err', text: happened }),
+          el('p', { class: 'note', text: `${LIGHTER} Якості може робити й сам OBS: виберіть «Комп'ютер з OBS».` }),
+          report(view, happened, '', ''));
+      }
       case 'too_small': return el('p', { class: 'note', text: `Оригінал ${state.height}p уже легкий, легших якостей сервер не робить.` });
       case 'failed': {
         const happened = `${FAILURE_CAUSES[state.cause] || 'FFmpeg зупинився.'} Сервер спробує знову за 20 секунд.`;
         return el('div', { class: 'stack' },
           el('p', { class: 'err', text: happened }),
           el('p', { class: 'note', text: `Слова FFmpeg: ${state.problem}` }),
-          // «Скопіювати опис для ШІ» (В-758): the server removes keys and addresses before showing it.
-          aiReportButton({
-            problem: () => ({
-              place: 'Панель автора → Трансляція → Хто робить якості для глядачів',
-              doing: `Сервер SyrnykCast робить легші якості з етеру OBS через FFmpeg, кодувальник ${encoderNames[view.settings.encoder] || view.settings.encoder}.`,
-              expected: 'Сервер робить вибрані якості, і глядачі можуть їх вибрати.',
-              happened,
-              checks: [{ level: 'error', title: happened, detail: state.cause ? `Причина: ${state.cause}` : '' }],
-              log: state.problem,
-            }),
-            send: (body) => api('/api/v1/admin/ai-report', { method: 'POST', body }),
-          }));
+          report(view, happened, state.cause, state.problem));
       }
       default: return el('p', { class: 'note', text: 'Чекаю на етер. Сервер почне, щойно OBS надішле відео H.264.' });
     }

@@ -17,6 +17,21 @@ export const STABLE_CHECKS_TO_STEP_UP = 15;
  */
 export const DECODER_REST_CHECKS = 120;
 
+/**
+ * What a viewer gets for the quality they chose, among the menu's `values` («auto», «h:480», «audio»…).
+ * A quality may go for a while: OBS returns after a break, or the server leaves out one the computer
+ * cannot make in time (В-706). Then the nearest lighter one stands in, for a stronger one may be too much
+ * for the viewer's connection, and the chosen one comes back by itself.
+ */
+export function chosenAmong(values, wish) {
+  if (values.includes(wish)) return wish;
+  const height = (value) => (/^h:\d+$/.test(value) ? Number(value.slice(2)) : 0);
+  const wanted = height(wish);
+  const offered = values.map(height).filter((value) => value > 0).sort((a, b) => b - a);
+  if (!wanted || !offered.length) return 'auto';
+  return `h:${offered.find((value) => value <= wanted) ?? offered.at(-1)}`;
+}
+
 /** Looks in a row with packets of video and not one picture: this browser cannot decode them (8 s). */
 export const BLIND_LOOKS = 4;
 
