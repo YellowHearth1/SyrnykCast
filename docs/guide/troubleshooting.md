@@ -19,6 +19,13 @@ sudo -u syrnykcast syrnykcast reset-password --config /etc/syrnykcast/config.tom
 The command shows a new random password and ends all the owner's sessions. Sign in with it at
 <http://localhost:8081/admin> and change it in the «Безпека» (Security) section.
 
+## The server does not start after going back to an old version
+
+The log says that a newer version has already changed the database. Nothing is broken: the old program knows nothing of the
+new tables and leaves the database alone so as not to spoil it. Install the newer version again, or run the command from
+the log that brings back the backup made before the update. In detail:
+[Updating and rolling back](update.md#rolling-back-in-docker).
+
 ## Lost the phone with the codes
 
 First try a recovery code. If you don't have those either:

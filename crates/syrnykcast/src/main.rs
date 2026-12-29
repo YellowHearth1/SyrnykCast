@@ -220,6 +220,18 @@ fn serve(args: &[String]) -> Result<(), String> {
             tracing::warn!("this kernel has no Landlock: filesystem isolation is off")
         }
     }
+    // After an archive has taken its place and before anything writes into the database.
+    if let Some(newer) = syrnykcast::backups::newer_database(&config) {
+        if !std::env::var(syrnykcast::backups::NEWER_DATABASE).is_ok_and(|value| value == "1") {
+            let settings = (!uses_env(args, in_container())).then_some(path.as_path());
+            return Err(newer.explain(&config, settings));
+        }
+        tracing::warn!(
+            stored = newer.stored,
+            known = newer.known,
+            "a newer version changed this database; starting anyway, as asked"
+        );
+    }
     syrnykcast::backups::before_update(&config);
     runtime()?
         .block_on(server::serve(config, helper))
