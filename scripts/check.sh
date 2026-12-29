@@ -19,7 +19,7 @@ step "Ціль фазингу збирається"
 # The fuzz targets (fuzz/, В-714) need the nightly toolchain; building them here keeps them in
 # step with the parsers. Fuzzing itself runs by hand, see docs/SECURITY.md.
 if cargo +nightly --version >/dev/null 2>&1 && command -v cargo-fuzz >/dev/null; then
-  (cd fuzz && for target in chat_text donation_text font_check http_range image_clean msg_envelope page_info site_document; do cargo +nightly fuzz build --sanitizer none "$target" || exit 1; done)
+  (cd fuzz && for target in chat_text donation_text font_check http_range image_clean msg_envelope page_info rtmp_door site_document viewer_door; do cargo +nightly fuzz build --sanitizer none "$target" || exit 1; done)
 else
   skipped+=("збирання цілі фазингу (немає нічного Rust або cargo-fuzz)")
 fi

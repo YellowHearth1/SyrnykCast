@@ -244,6 +244,13 @@ proptest every time (`donation_codes`, `media_requests`, `amount`), and the file
 random damages.
 The run of 29 December 2026: 12.2 million inputs in 5 minutes, no crashes and no broken properties.
 
+Two targets knock at the doors of the video, which anybody can reach. `rtmp_door` is the RTMP port: the handshake, the
+commands before the key, the pictures and sound after it, and then the same bytes on their own as AMF0, the set-up of
+H.264 and AAC, an Opus packet and an FLV stream. The door does not crash, always ends with the connection, and hands on no
+more than it got. `viewer_door` is a viewer's way in over WebRTC: the offer of a browser (SDP; the first samples were made
+by Chromium) and damaged packets of a real connection (ICE, DTLS) as the str0m library reads them. The run of 29 December
+2026, 10 minutes each: 14.6 million and 277 thousand inputs, no crashes.
+
 The run of 18 December 2026, 170 s per target: `http_range` 173.8 million inputs, `page_info` 4.6 million, `chat_text` 2.5
 million, no crashes. Before it, proptest found a way around the line limit: a mark or a joiner (ZWJ) next to a line break
 merged with it into one grapheme, and such a line break was not counted, so a message could have thousands of lines. Now a
