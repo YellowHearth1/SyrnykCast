@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BLIND_LOOKS, blindLooks, nextStep, STABLE_CHECKS_TO_STEP_UP, DECODER_REST_CHECKS } from '../web/assets/quality-steps.js';
+import { BLIND_LOOKS, blindLooks, nextStep, STABLE_CHECKS_TO_STEP_UP, DECODER_REST_CHECKS, chosenAmong } from '../web/assets/quality-steps.js';
 
 const fresh = (step = 0) => ({ step, stable: 0, limit: -1, rest: 0 });
 const bounds = { cap: 0, last: 3 };
@@ -51,6 +51,18 @@ test('a wobble restarts the calm count, and nothing goes past the weakest or the
   let small = fresh(2);
   for (let index = 0; index < STABLE_CHECKS_TO_STEP_UP * 2; index += 1) ({ state: small } = nextStep(small, { cap: 2, last: 3 }, calm));
   assert.equal(small.step, 2);
+});
+
+test('a chosen quality that goes for a while gives way to the nearest lighter one', () => {
+  const values = ['auto', 'h:720', 'h:360', 'h:240', 'audio'];
+  assert.equal(chosenAmong(values, 'h:360'), 'h:360');
+  assert.equal(chosenAmong(values, 'audio'), 'audio');
+  assert.equal(chosenAmong(values, 'h:480'), 'h:360');
+  // Nothing as light is left: the lightest one there is.
+  assert.equal(chosenAmong(values, 'h:144'), 'h:240');
+  // Between broadcasts the menu has no heights, and a plain name means nothing among heights.
+  assert.equal(chosenAmong(['auto', 'high', 'medium', 'low', 'audio'], 'h:480'), 'auto');
+  assert.equal(chosenAmong(values, 'medium'), 'auto');
 });
 
 test('video that never becomes a picture is noticed, and only then', () => {
