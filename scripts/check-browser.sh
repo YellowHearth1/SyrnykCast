@@ -12,7 +12,10 @@ failed=()
 page() {
   (cd web-tests && env "$@") && return
   failed+=("${*##*node }")
-  [[ "$1" == FIREFOX=* ]] && failed[-1]+=" (Firefox)"
+  case "$*" in
+    *FIREFOX=*) failed[-1]+=" (Firefox)" ;;
+    *SMOKE_ENGINE=chromium*) failed[-1]+=" (Chromium)" ;;
+  esac
   printf '!! Не пройдено: %s\n' "${failed[-1]}"
 }
 
@@ -57,6 +60,8 @@ if [[ -n "${CHROMIUM:-}" ]]; then
   step "Картинка в картинці й фонове слухання в Chromium"
   page node picture-in-picture.mjs
 fi
+step "Картки панелі, сторінки для OBS і застосунок у Chromium"
+for test in smoke phone app; do page SMOKE_ENGINE=chromium node "webkit-$test.mjs"; done
 # These two pick Firefox when FIREFOX is set, so the Chromium runs must not inherit it.
 step "Чат на екрані етеру: теми, вимірювання літер, видалення"
 page -u FIREFOX node chat-overlay.mjs
@@ -105,6 +110,8 @@ if [[ -n "$firefox_bin" && -x "$firefox_bin" ]]; then
   page FIREFOX="$firefox_bin" node stream-screen.mjs
   step "Картинка в картинці й фонове слухання у Firefox"
   page FIREFOX="$firefox_bin" node picture-in-picture.mjs firefox
+  step "Картки панелі, сторінки для OBS і застосунок у Firefox"
+  for test in smoke phone app; do page SMOKE_ENGINE=firefox FIREFOX="$firefox_bin" node "webkit-$test.mjs"; done
 else
   skipped+=("Firefox (немає збірки Firefox для Playwright)")
 fi

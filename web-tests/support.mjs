@@ -30,6 +30,15 @@ export function startProcess(children, program, args, options = {}) {
   return child;
 }
 
+/** The driver of the webkit-*.mjs tests: WebKitGTK's own, or a browser of Playwright named in SMOKE_ENGINE. */
+export const ENGINE = process.env.SMOKE_ENGINE || 'webkit';
+export const ENGINE_NAME = { webkit: 'WebKitGTK', chromium: 'Chromium', firefox: 'Firefox' }[ENGINE];
+/** Where the screenshots of these tests go, apart for each engine. */
+export const engineResults = (root) => join(root, 'web-tests', 'test-results', ...(ENGINE === 'webkit' ? [] : [`pages-${ENGINE}`]));
+export const startDriver = (children, port, env = process.env) => (ENGINE === 'webkit'
+  ? startProcess(children, 'WebKitWebDriver', [`--port=${port}`], { env })
+  : startProcess(children, process.execPath, [fileURLToPath(new URL('playwright-driver.mjs', import.meta.url)), `--port=${port}`, ENGINE], { env }));
+
 /** Collects console errors and page exceptions into `problems`; a failed load names its address. */
 export function watchConsole(page, label, problems) {
   page.on('console', (message) => {

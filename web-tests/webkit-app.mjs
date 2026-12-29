@@ -8,11 +8,11 @@ import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check, until, startProcess, UNNAMED, LOW_CONTRAST } from './support.mjs';
+import { check, until, startProcess, UNNAMED, LOW_CONTRAST, startDriver, engineResults, ENGINE_NAME } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const ui = join(root, 'apps', 'syrnykcast-app', 'ui');
-const results = join(root, 'web-tests', 'test-results');
+const results = engineResults(root);
 const miniBrowser = process.env.MINIBROWSER || '/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser';
 const port = Number(process.env.PORT || 18790);
 const driverPort = port + 1;
@@ -46,7 +46,7 @@ async function wd(method, path, body) {
 const children = [];
 const problems = [];
 try {
-  startProcess(children, 'WebKitWebDriver', [`--port=${driverPort}`]);
+  startDriver(children, driverPort);
   await until('the driver', async () => (await fetch(`${driver}/status`).catch(() => null))?.ok);
   const { sessionId } = await wd('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: miniBrowser, args: ['--automation'] } } } });
   const run = (script, args = []) => wd('POST', `/session/${sessionId}/execute/sync`, { script, args });
@@ -106,4 +106,4 @@ try {
   server.close();
 }
 check(!problems.length, `problems:\n${problems.join('\n')}`);
-console.log('Вікно застосунку у WebKitGTK обома мовами на телефоні й комп\'ютері: «Приховати» в «Огляді» працює, усе гаразд.');
+console.log(`Вікно застосунку, ${ENGINE_NAME}, обома мовами на телефоні й комп'ютері: «Приховати» в «Огляді» працює, усе гаразд.`);
