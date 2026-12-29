@@ -2,7 +2,8 @@
 //!
 //! A panic in a background task still stops the whole server, and its service manager starts it
 //! again: half a server that looks alive is worse than a short break. A panic while a page, an
-//! API request or an open chat is served ends only that request or that chat.
+//! API request or an open chat is served ends only that request or that chat, and one in a
+//! viewer's connection to the video only that connection (`syrnyk_media::one_session`).
 
 use std::any::Any;
 use std::future::Future;
@@ -73,6 +74,8 @@ pub fn guard_process() {
         let what = safe_words(info.payload());
         if is_served() {
             tracing::error!(%place, %what, "the program failed in one request; the others go on");
+        } else if syrnyk_media::one_session::working() {
+            tracing::error!(%place, %what, "the program failed in one connection to the stream; the others go on");
         } else {
             tracing::error!(%place, %what, "the program failed; the server stops");
             std::process::abort();
@@ -104,6 +107,7 @@ mod tests {
     fn only_a_panic_outside_of_requests_stops_the_server() {
         assert!(ends_well("request"));
         assert!(ends_well("thread of a request"));
+        assert!(ends_well("connection to the video"));
         assert!(!ends_well("background task"));
         assert!(!ends_well("thread of a background task"));
     }
@@ -125,6 +129,9 @@ mod tests {
                         .map_err(|_| "the thread failed")
                 });
                 assert_eq!(answer.await, Some(Err("the thread failed")));
+            }
+            "connection to the video" => {
+                assert_eq!(syrnyk_media::one_session::alone(fail), None);
             }
             "background task" => {
                 let _ = tokio::spawn(async move { fail() }).await;

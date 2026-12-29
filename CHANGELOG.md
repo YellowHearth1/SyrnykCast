@@ -28,4 +28,4 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
 - **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, the stream comes the backup way.
-- **A mistake in one request** no longer ends the stream for everybody: it ends only that request.
+- **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.

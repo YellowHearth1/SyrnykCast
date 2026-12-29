@@ -44,7 +44,7 @@ Files in the home folder, browser cookies and passwords, platform keys, the owne
 | A fake channel in the shared feed | Records are signed with BIP-340, the app accepts a record only when the site itself confirms the key through `/api/v1/directory`; addresses only `https://`, pictures only from the same site |
 | Channel pages in the app | Remote pages have no access to the app's commands; only channels from the list open |
 | Memory exhaustion by video sessions | The session list is limited, old entries are forgotten |
-| A mistake of the program in one request ends the stream for everybody | Such a mistake ends only its own request (a 500 answer) or its own chat or program connection, and the database transaction rolls back (`one_request`). A mistake in the server's background work still stops it, and the service starts it again: a server that half works is worse than a short break. The log gets the place in the code, and only fixed words of the error, as the rest may hold somebody's message or a key |
+| A mistake of the program in one request ends the stream for everybody | Such a mistake ends only its own request (a 500 answer) or its own chat or program connection, and the database transaction rolls back (`one_request`). A mistake in one viewer's or OBS's connection to the video ends only that connection: the relay is one thread for everybody, and large libraries read the packets (`syrnyk_media::one_session`). A mistake in the server's background work still stops it, and the service starts it again: a server that half works is worse than a short break. The log gets the place in the code, and only fixed words of the error, as the rest may hold somebody's message or a key |
 
 ## Threat model by feature (В-714)
 
@@ -243,6 +243,13 @@ words, a moment is never below zero, and a sum is always finite. `scripts/check.
 proptest every time (`donation_codes`, `media_requests`, `amount`), and the file of monobank donations with five thousand
 random damages.
 The run of 29 December 2026: 12.2 million inputs in 5 minutes, no crashes and no broken properties.
+
+Two targets knock at the doors of the video, which anybody can reach. `rtmp_door` is the RTMP port: the handshake, the
+commands before the key, the pictures and sound after it, and then the same bytes on their own as AMF0, the set-up of
+H.264 and AAC, an Opus packet and an FLV stream. The door does not crash, always ends with the connection, and hands on no
+more than it got. `viewer_door` is a viewer's way in over WebRTC: the offer of a browser (SDP; the first samples were made
+by Chromium) and damaged packets of a real connection (ICE, DTLS) as the str0m library reads them. The run of 29 December
+2026, 10 minutes each: 14.6 million and 277 thousand inputs, no crashes.
 
 The run of 18 December 2026, 170 s per target: `http_range` 173.8 million inputs, `page_info` 4.6 million, `chat_text` 2.5
 million, no crashes. Before it, proptest found a way around the line limit: a mark or a joiner (ZWJ) next to a line break
