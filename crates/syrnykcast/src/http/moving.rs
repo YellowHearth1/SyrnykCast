@@ -241,7 +241,10 @@ async fn upload(
     let room = free.saturating_sub(SPARE_BYTES) / 2;
     if declared > room {
         return Err(MoveError::Space {
-            need: (declared * 2 + SPARE_BYTES).div_ceil(1024 * 1024),
+            need: declared
+                .saturating_mul(2)
+                .saturating_add(SPARE_BYTES)
+                .div_ceil(1024 * 1024),
             free: free / (1024 * 1024),
         }
         .into());

@@ -2414,6 +2414,13 @@ async fn youtube_requests_take_minutes_play_in_order_and_give_back_what_did_not_
     assert_eq!(status, 200, "{preview}");
     assert_eq!(preview["title"], "Пісня для етеру");
     assert_eq!(preview["start_hint"], 30);
+    // A number too large for a moment is no moment.
+    let huge = "https://youtu.be/dQw4w9WgXcQ?t=9999999999999999h";
+    let (status, preview) = viewer
+        .post("/api/v1/requests/preview", json!({"url": huge}))
+        .await;
+    assert_eq!(status, 200, "{preview}");
+    assert_eq!(preview["start_hint"], Value::Null);
     for bad in [
         "https://evil.example/watch?v=dQw4w9WgXcQ",
         "https://youtu.be/aaaaaaaaaaa",
