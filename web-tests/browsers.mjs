@@ -7,7 +7,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from 'playwright-core';
-import { check, until, startProcess, watchConsole, publishTestVideo, measureLatency, median, webrtcWorks } from './support.mjs';
+import { check, until, startProcess, watchConsole, publishTestVideo, measureLatency, median, webrtcWorks, livePicture, skip, withoutDecoder } from './support.mjs';
 
 const engine = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -248,6 +248,7 @@ async function main() {
   const browser = openBrowser = await launch();
   report.version = browser.version();
   const context = await browser.newContext({ viewport: { width: 1366, height: 800 }, locale: 'uk-UA' });
+  if (process.env.NO_DECODER) await withoutDecoder(context);
   const page = await context.newPage();
   watchConsole(page, engine, problems);
   await page.goto(base);
@@ -263,10 +264,12 @@ async function main() {
 
   report.videoTested = await webrtcWorks(page);
   if (report.videoTested) {
-    await until('video', () => page.evaluate(() => { const v = document.querySelector('video'); return v.videoWidth > 0 && v.currentTime > 0.3; }), 20000)
+    report.picture = await livePicture(page)
       .catch(async (error) => { await page.screenshot({ path: join(results, `${engine}-video-failed.png`) }); throw new Error(`${error.message}\nserver: ${server.log}`); });
-    const latency = await measureLatency(page, LATENCY_SAMPLES);
-    report.latencyMs = { median: Math.round(median(latency)), samples: latency.map(Math.round) };
+    if (report.picture === 'direct') {
+      const latency = await measureLatency(page, LATENCY_SAMPLES);
+      report.latencyMs = { median: Math.round(median(latency)), samples: latency.map(Math.round) };
+    } else skip(`затримка прямого етеру в ${engine}: браузер не має H.264 для WebRTC, картинка йде запасним шляхом`);
   }
   await page.screenshot({ path: join(results, `${engine}-desktop.png`) });
 

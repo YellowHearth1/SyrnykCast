@@ -60,6 +60,7 @@ export default {
   connecting: 'Підключення…',
   signInToWatch: 'Цей етер бачать лише ті, хто ввійшов. Увійдіть, щоб дивитися.',
   noWebrtc: 'Цей браузер не вміє WebRTC, тож етер тут не показати. Відкрийте сторінку у Firefox, Chrome чи Safari. Записи етерів працюють і тут.',
+  noDecoder: 'Браузер отримує відео, але не має чим його показати (H.264), тож іде лише звук. Firefox завантажує потрібний модуль сам за кілька хвилин після першого запуску: зачекайте й оновіть сторінку або відкрийте її в Chrome чи Safari.',
   // Shown in: player, viewer page.
   high: 'Висока',
   // Shown in: «Cinema» window, player, «Subscribe» window, viewer page.
@@ -330,6 +331,7 @@ export default {
   rewindSeek: 'Перемотування етеру',
   // Button: at most 6 characters.
   fallbackNote: "Пряме з'єднання з етером не вдалося, тож відео йде запасним шляхом через сайт, на кілька секунд пізніше.",
+  fallbackNoDecoder: 'Браузер не має чим показати прямий етер (H.264), тож відео йде запасним шляхом, на кілька секунд пізніше. Firefox завантажить потрібний модуль сам: оновіть сторінку за кілька хвилин.',
   fallbackQuality: 'Запасний шлях: {h}p',
   fallbackQualityUnknown: 'Запасний шлях',
   rewindLive: 'Наживо',

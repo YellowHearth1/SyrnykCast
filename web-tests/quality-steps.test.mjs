@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nextStep, STABLE_CHECKS_TO_STEP_UP, DECODER_REST_CHECKS } from '../web/assets/quality-steps.js';
+import { BLIND_LOOKS, blindLooks, nextStep, STABLE_CHECKS_TO_STEP_UP, DECODER_REST_CHECKS } from '../web/assets/quality-steps.js';
 
 const fresh = (step = 0) => ({ step, stable: 0, limit: -1, rest: 0 });
 const bounds = { cap: 0, last: 3 };
@@ -51,4 +51,16 @@ test('a wobble restarts the calm count, and nothing goes past the weakest or the
   let small = fresh(2);
   for (let index = 0; index < STABLE_CHECKS_TO_STEP_UP * 2; index += 1) ({ state: small } = nextStep(small, { cap: 2, last: 3 }, calm));
   assert.equal(small.step, 2);
+});
+
+test('video that never becomes a picture is noticed, and only then', () => {
+  let looks = 0;
+  for (let index = 0; index < BLIND_LOOKS; index += 1) looks = blindLooks(looks, { packets: 300, frames: 0 });
+  assert.equal(looks, BLIND_LOOKS);
+  // A quiet look says nothing: the broadcast may be waiting for OBS.
+  assert.equal(blindLooks(2, { packets: 0, frames: 0 }), 2);
+  // One picture is enough to know that the decoder is there.
+  assert.equal(blindLooks(3, { packets: 300, frames: 1 }), 0);
+  // A browser that does not count pictures is not called blind.
+  assert.equal(blindLooks(3, { packets: 300, frames: undefined }), 0);
 });

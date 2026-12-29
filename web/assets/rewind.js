@@ -252,8 +252,9 @@ export class Rewind {
     this.toLiveButton.hidden = !this.away;
     this.frame.classList.toggle('rewound', this.away);
     this.video.dataset.fallback = this.fallback && this.away ? 'yes' : '';
-    if (this.fallback && this.away) { clearTimeout(this.noteTimer); this.note.textContent = t('fallbackNote'); this.note.hidden = false; }
-    else if (this.note.textContent === t('fallbackNote')) this.note.hidden = true;
+    const why = this.player.noDecoder ? 'fallbackNoDecoder' : 'fallbackNote';
+    if (this.fallback && this.away) { clearTimeout(this.noteTimer); this.note.textContent = t(why); this.note.hidden = false; }
+    else if ([t('fallbackNote'), t('fallbackNoDecoder')].includes(this.note.textContent)) this.note.hidden = true;
     this.drawPlay();
     this.showPosition();
   }

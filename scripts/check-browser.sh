@@ -8,10 +8,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 step() { printf '\n== %s\n' "$1"; }
 skipped=()
 failed=()
-# Runs one test in web-tests/. A failed one does not stop the rest: the end names them all.
+# Runs one test in web-tests/. A failed one does not stop the rest: the end names them all, and what a
+# test itself says it could not check here.
 page() {
-  (cd web-tests && env "$@") && return
-  local command="$*"
+  local command="$*" log passed=true line
+  log="$(mktemp)"
+  (cd web-tests && env "$@") 2>&1 | tee "$log" || passed=false
+  while IFS= read -r line; do skipped+=("${line#Пропущено: }"); done < <(grep '^Пропущено: ' "$log")
+  rm -f "$log"
+  $passed && return
   failed+=("${command##*node }")
   case "$command" in
     *FIREFOX=*) failed[-1]+=" (Firefox)" ;;
@@ -117,7 +122,7 @@ else
   skipped+=("Firefox (немає збірки Firefox для Playwright)")
 fi
 
-if ((${#skipped[@]})); then printf '\nНе виконано: %s\n' "${skipped[*]}"; fi
+if ((${#skipped[@]})); then printf '\nНе виконано:\n'; printf '  %s\n' "${skipped[@]}"; fi
 if ((${#failed[@]})); then
   printf '\nНе пройдено в браузері:\n'
   printf '  %s\n' "${failed[@]}"

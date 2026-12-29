@@ -1,7 +1,7 @@
 // WHEP player. The server sends the broadcaster's packets without transcoding.
 import { api } from './common.js';
 import { t } from './i18n.js';
-import { nextStep, STABLE_CHECKS_TO_STEP_UP } from './quality-steps.js';
+import { BLIND_LOOKS, blindLooks, nextStep, STABLE_CHECKS_TO_STEP_UP } from './quality-steps.js';
 
 const RETRY_MS = 3000;
 // After this many failed tries in a row the picture comes the backup way through the site.
@@ -20,6 +20,11 @@ export class Player {
     // Failed tries since the last connection, and whether the backup way plays now.
     this.failures = 0;
     this.fellBack = false;
+    // Looks in a row with video that never became a picture, and whether this browser is known to be so.
+    this.blind = 0;
+    this.noDecoder = false;
+    // What the player found out by itself and says until it passes; the page's own note is `notice`.
+    this.trouble = '';
     this.pc = null;
     this.resource = null;
     this.mode = 'auto';
@@ -54,12 +59,12 @@ export class Player {
 
   setLive(live, returning = false) {
     this.frame?.classList.toggle('offline', !live);
-    if (live && !this.wanted) { this.wanted = true; this.failures = 0; this.fellBack = false; this.connect(); }
+    if (live && !this.wanted) { this.wanted = true; this.failures = 0; this.fellBack = false; this.forgetDecoder(); this.connect(); }
     if (!live) { this.wanted = false; this.fellBack = false; this.stop(); this.show(t(returning ? 'returning' : 'waiting')); }
   }
 
   show(text) {
-    const shown = text || this.notice || '';
+    const shown = text || this.trouble || this.notice || '';
     this.message.textContent = shown;
     this.message.hidden = !shown;
   }
@@ -112,6 +117,8 @@ export class Player {
     this.failures = 0;
     if (!this.wanted) return;
     if (typeof RTCPeerConnection === 'undefined') { this.show(t('noWebrtc')); return; }
+    // The sound goes on over WebRTC, and the page says why there is no picture.
+    if (this.noDecoder) this.trouble = t('noDecoder');
     this.retry();
   }
 
@@ -256,6 +263,7 @@ export class Player {
 
   startStats() {
     clearInterval(this.statsTimer);
+    this.blind = 0;
     this.statsTimer = setInterval(() => this.readStats(), STATS_MS);
   }
 
@@ -268,6 +276,7 @@ export class Player {
       const received = entry.packetsReceived - this.lastReceived;
       this.lastLost = entry.packetsLost;
       this.lastReceived = entry.packetsReceived;
+      if (this.cannotShow(received, entry.framesDecoded)) return;
       // Frames the device dropped and how long frames waited in the jitter buffer, since the last look.
       const decoded = (entry.framesDecoded || 0) - this.lastDecoded;
       const dropped = (entry.framesDropped || 0) - this.lastDropped;
@@ -288,6 +297,30 @@ export class Player {
         this.latency.hidden = !new URLSearchParams(location.search).has('stats');
       }
     }
+  }
+
+  /**
+   * Video comes and never becomes a picture, because this browser has no decoder for it: the page
+   * takes the backup way, which plays through the decoder of ordinary videos. Tells whether it did.
+   */
+  cannotShow(packets, frames) {
+    if (this.noDecoder && frames > 0) this.forgetDecoder();
+    // Only the sound is asked for, or something was shown already (Chromium draws 2×2 black meanwhile).
+    if (this.noDecoder || this.chosenQuality() === AUDIO || this.video.videoWidth > 2) { this.blind = 0; return false; }
+    this.blind = blindLooks(this.blind, { packets, frames });
+    if (this.blind < BLIND_LOOKS) return false;
+    this.noDecoder = true;
+    if (!this.onFallback) { this.trouble = t('noDecoder'); this.show(''); return false; }
+    this.stop();
+    return this.fallBack();
+  }
+
+  /** A new broadcast, or a picture after all: the decoder may have come meanwhile. */
+  forgetDecoder() {
+    if (!this.noDecoder) return;
+    this.noDecoder = false;
+    this.trouble = '';
+    this.show('');
   }
 
   /**
