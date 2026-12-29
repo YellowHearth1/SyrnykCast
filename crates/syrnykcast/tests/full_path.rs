@@ -17913,6 +17913,47 @@ async fn the_streamer_orders_the_cards_under_the_stream() {
         syrnykcast::about_order::CARDS.len()
     );
     assert!(!order.to_string().contains("bogus"), "{order}");
+
+    // The constructor gives panels and cards a width, a column and room above.
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["panels"] = json!([{"title": "Розклад", "text": "Щовечора"}, {"title": "Обладнання", "text": "Мікрофон"}]);
+    let (status, saved) = owner.put("/api/v1/admin/settings", settings.clone()).await;
+    assert_eq!(status, 200, "{saved}");
+    let visitor = Browser::new(&h.base);
+    let panels = visitor.get("/api/v1/channel").await.1["panels"].clone();
+    assert_eq!(panels[1]["id"], "p2", "{panels}");
+    let (status, saved) = owner
+        .put(
+            "/api/v1/admin/about-order",
+            json!({
+                "order": ["panel:p2", "site_qr", "panel:p9"],
+                "tiles": {"panel:p2": {"width": 8, "start": 3, "above": 40}, "site_qr": {"width": 99}, "panel:p9": {"width": 6}},
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    let placed = visitor.get("/api/v1/about").await.1["order"].clone();
+    let wanted = json!({"panel:p2": {"width": 8, "start": 3, "above": 40}, "site_qr": {"width": 12, "start": 0, "above": 0}});
+    assert_eq!(placed["tiles"], wanted);
+    assert!(
+        placed["order"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("panel:p2"))
+    );
+    // The plain list changes only the order, and a panel that is gone takes its place with it.
+    let (status, saved) = owner
+        .put(
+            "/api/v1/admin/about-order",
+            json!({"order": ["site_qr", "panel:p2"]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["tiles"], wanted);
+    settings["panels"] = json!([]);
+    owner.put("/api/v1/admin/settings", settings).await;
+    let placed = visitor.get("/api/v1/about-order").await.1;
+    assert!(!placed.to_string().contains("panel:"), "{placed}");
 }
 
 /// FFmpeg sending a few seconds of picture and sound over RTMP, as OBS set up the old way would.

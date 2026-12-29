@@ -465,24 +465,13 @@ function aboutPart(key, path, fallback = null) {
 }
 
 /**
- * The streamer's order of the cards under the stream (В-575): each built-in card has its place in
- * the list from «Порядок карток під етером», and the streamer's own panels sit together at
- * «channel». «Підтримайте оборону України» keeps its own first-or-last choice.
+ * The streamer's order of the cards under the stream and their places on the free grid (В-575,
+ * about-tiles.js). Cards come one after another, so each new one is laid out when it appears.
  */
-const CARD_CLASSES = [['cinema-card', 'cinema'], ['fund-goal-card', 'fund_goal'], ['channel-goals-card', 'channel_goals'],
-  ['subscribers-card', 'subscribers'], ['site-qr-card', 'site_qr'], ['own-site', 'own_site'], ['latest-card', 'latest'], ['about-ratings', 'ratings'], ['support-board', 'support_board']];
-let cardOrder = null;
-function cardPlace(card, order) {
-  if (card.classList.contains('support-ukraine')) return card.classList.contains('at-end') ? 1000 : -1;
-  const id = CARD_CLASSES.find(([name]) => card.classList.contains(name))?.[1] || 'channel';
-  const index = order.indexOf(id);
-  return index < 0 ? order.length : index;
-}
+let cardPlaces = null;
 function keepCardOrder(panels) {
-  cardOrder ??= aboutPart('order', '/api/v1/about-order').then((answer) => answer.order).catch(() => []);
-  const place = () => cardOrder.then((order) => {
-    for (const card of panels.children) card.style.order = String(cardPlace(card, order));
-  });
+  cardPlaces ??= Promise.all([aboutPart('order', '/api/v1/about-order', {}), import('./about-tiles.js')]).catch(() => null);
+  const place = () => cardPlaces.then((places) => places?.[1].layOut(panels, places[0]));
   new MutationObserver(place).observe(panels, { childList: true });
   place();
 }
@@ -869,7 +858,7 @@ function aboutContent(channel) {
     // The picture leads where the panel's link does, as on Twitch (В-572).
     const picture = panel.image ? el('img', { class: 'panel-picture', src: `/avatars/${panel.image}`, alt: panel.image_alt || '', loading: 'lazy' }) : null;
     const linkedPicture = picture && panel.link_url ? el('a', { class: 'panel-picture-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, picture) : picture;
-    cards.push(el('article', { class: panel.wide ? 'panel is-wide' : 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, linkedPicture, panelBody(panel.text || ''),
+    cards.push(el('article', { class: panel.wide ? 'panel is-wide' : 'panel', 'data-tile': `panel:${panel.id}` }, panel.title ? el('h3', { text: panel.title }) : null, linkedPicture, panelBody(panel.text || ''),
       panel.link_url ? el('a', { class: 'panel-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, linkIcon(panel.link_url), el('span', { text: panel.link_title || panel.link_url })) : null));
   }
   // The viewers' ratings: their own module, loaded only with the description.

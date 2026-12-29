@@ -26,6 +26,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Where alerts stand:** a constructor puts them anywhere on a scene of 1920×1080, resizes and turns them.
 - **One source for OBS:** the chat, the goals, the poll and the alerts on one page, each placed in a constructor.
 - **Badges in the site's chat:** the same constructor as for the chat in OBS moves, resizes and turns them.
+- **Cards under the stream** go anywhere: a constructor gives every card and panel a width, a column and room above.
 - **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
 - **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
