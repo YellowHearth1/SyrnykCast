@@ -279,6 +279,81 @@ pub fn make(
     })
 }
 
+/// Set to `1`, it starts a version older than the one that last changed the database.
+pub const NEWER_DATABASE: &str = "SYRNYKCAST_NEWER_DATABASE";
+
+/// The database was changed by a newer version than this program (somebody went back after an
+/// update). An older program knows nothing of the new tables and rules, so it would write into them
+/// wrongly without a word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewerDatabase {
+    /// How many changes the database has had.
+    pub stored: usize,
+    /// How many this program knows.
+    pub known: usize,
+    /// The newest copy this program can read.
+    pub copy: Option<PathBuf>,
+}
+
+impl NewerDatabase {
+    /// What happened and the ways out, for the terminal and the log of the service. `settings` names
+    /// the settings file for the other commands; `None` inside the container.
+    #[must_use]
+    pub fn explain(&self, config: &Config, settings: Option<&Path>) -> String {
+        let Self { stored, known, .. } = self;
+        let import = |archive: &str| match settings {
+            Some(path) => format!(
+                "sudo -u syrnykcast syrnykcast import --config '{}' {archive}",
+                path.display()
+            ),
+            None => format!(
+                "docker compose stop syrnykcast && docker compose run --rm syrnykcast import {archive} && docker compose up -d syrnykcast"
+            ),
+        };
+        // The service's user must stay the owner of the files; a server started by hand has no service.
+        let whose = if settings.is_some() {
+            "Команда для служби (сервер, запущений власноруч, відновлюйте без «sudo -u syrnykcast»)"
+        } else {
+            "Команда, у теці з compose-файлом"
+        };
+        let back = match &self.copy {
+            Some(copy) => format!(
+                "Щоб лишитися на цій версії, поверніть копію, яку вона прочитає. База з усім, що сталося після копії, перейде в теку before-import-… у теці даних; записи етерів і решта копій лишаться на місці. {whose}:\n   {}",
+                import(&format!("'{}'", copy.display()))
+            ),
+            None => format!(
+                "Щоб лишитися на цій версії, потрібен архів сайту, зроблений до оновлення: у теці {} такого немає. Якщо ви маєте свій, поверніть його. {whose}:\n   {}",
+                folder(config).display(),
+                import("АРХІВ")
+            ),
+        };
+        format!(
+            "Базу цього сайту вже змінила новіша версія SyrnykCast (змін у базі {stored}, а ця програма знає {known}). Стара програма писала б у неї неправильно, тому сервер не запущено; у базі нічого не змінено.\n1. Найпростіше — поставити новішу версію знову: сайт працюватиме з усіма даними.\n2. {back}\n3. Запустити цю версію на новішій базі попри ризик, що частина розділів не працюватиме: змінна середовища {NEWER_DATABASE}=1.\nДокладно: docs/guide/update.uk.md, «Відкат»."
+        )
+    }
+}
+
+/// Looks whether a newer version has already changed the database; changes nothing.
+#[must_use]
+pub fn newer_database(config: &Config) -> Option<NewerDatabase> {
+    let stored = crate::db::stored_version(&config.data_dir.join(moving::DATABASE))?;
+    let known = crate::db::schema_version();
+    (stored > known).then(|| {
+        let dir = folder(config);
+        let copy = list(&dir)
+            .into_iter()
+            .map(|copy| dir.join(copy.name))
+            .find(|path| {
+                moving::manifest(path).is_ok_and(|manifest| (1..=known).contains(&manifest.schema))
+            });
+        NewerDatabase {
+            stored,
+            known,
+            copy,
+        }
+    })
+}
+
 /// Keeps a copy of the data as it is before this version changes the database. Called before the
 /// database is opened; a copy that cannot be made does not stop the server.
 pub fn before_update(config: &Config) {

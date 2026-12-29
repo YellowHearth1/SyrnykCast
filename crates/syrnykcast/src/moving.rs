@@ -17,6 +17,8 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+/// The key that opens the stored secrets; it is also what tells one site from another.
+const SECRET_KEY: &str = "secret.key";
 /// Name of the format inside the manifest.
 const FORMAT: &str = "syrnykcast-move";
 /// Version of the archive layout.
@@ -29,7 +31,7 @@ pub const DATABASE: &str = "syrnykcast.db";
 /// sealed with it, and the nudity filter's model. The setup code, temporary uploads and the
 /// database's own side files stay behind: they belong to one computer.
 pub const CARRIED: &[&str] = &[
-    "secret.key",
+    SECRET_KEY,
     "ip-history.json",
     crate::tunnel::TOKEN_FILE,
     crate::dyndns::TOKEN_FILE,
@@ -378,12 +380,8 @@ fn safe_path(path: &Path) -> bool {
             .all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// Reads the whole archive and checks every file against the manifest; with `unpack_to`, writes
-/// the files there as well. Nothing outside the listed files is accepted, and no path may leave
-/// the folder.
-fn read_archive(archive: &Path, unpack_to: Option<&Path>) -> Result<Manifest, MoveError> {
-    let mut reader = tar::Archive::new(File::open(archive)?);
-    let mut entries = reader.entries()?;
+/// The description at the beginning of an archive.
+fn read_manifest(entries: &mut tar::Entries<'_, File>) -> Result<Manifest, MoveError> {
     let mut first = entries
         .next()
         .ok_or_else(|| MoveError::NotAnArchive("файл порожній".into()))??;
@@ -399,6 +397,24 @@ fn read_archive(archive: &Path, unpack_to: Option<&Path>) -> Result<Manifest, Mo
     if manifest.format != FORMAT || manifest.layout != LAYOUT {
         return Err(MoveError::NotAnArchive("невідомий формат".into()));
     }
+    Ok(manifest)
+}
+
+/// What an archive says about itself, without reading the files in it.
+///
+/// # Errors
+/// Fails when this is not an archive of a site.
+pub fn manifest(archive: &Path) -> Result<Manifest, MoveError> {
+    read_manifest(&mut tar::Archive::new(File::open(archive)?).entries()?)
+}
+
+/// Reads the whole archive and checks every file against the manifest; with `unpack_to`, writes
+/// the files there as well. Nothing outside the listed files is accepted, and no path may leave
+/// the folder.
+fn read_archive(archive: &Path, unpack_to: Option<&Path>) -> Result<Manifest, MoveError> {
+    let mut reader = tar::Archive::new(File::open(archive)?);
+    let mut entries = reader.entries()?;
+    let manifest = read_manifest(&mut entries)?;
     let listed: HashMap<&str, &ManifestFile> = manifest
         .files
         .iter()
@@ -495,8 +511,9 @@ pub struct Imported {
 
 /// Puts an archive's data in place of the data folder's. The old data moves into a
 /// `before-import-…` folder inside the data folder (inside, so it works when the data folder is a
-/// Docker volume that cannot be renamed). The archive is checked in full before anything moves,
-/// unpacked aside, checked again, and only then put in place.
+/// Docker volume that cannot be renamed). When a site goes back to an earlier state of its own,
+/// what no archive replaces stays: the other backups, the recordings, the Piper program. The archive
+/// is checked in full before anything moves, unpacked aside, checked again, and only then put in place.
 ///
 /// # Errors
 /// Fails for a damaged, foreign or newer archive, a full disk, or a disk error; nothing changes;
@@ -532,8 +549,12 @@ pub fn import(data_dir: &Path, archive: &Path) -> Result<Imported, MoveError> {
     // Everything checked: the old data steps aside, the new takes its place.
     let kept_folder = data_dir.join(format!("{KEPT_ASIDE}{}", syrnyk_bridge::now_ms()));
     let mut steps = Steps::default();
-    let swapped = step_aside(data_dir, &kept_folder, &mut steps)
-        .and_then(|()| put_in_place(&unpacking, data_dir, &mut steps));
+    let moved = if same_site(data_dir, &manifest) {
+        make_way(data_dir, &kept_folder, &manifest, &mut steps)
+    } else {
+        step_aside(data_dir, &kept_folder, &|_| true, &mut steps)
+    };
+    let swapped = moved.and_then(|()| put_in_place(&unpacking, data_dir, &mut steps));
     if let Err(error) = swapped {
         // Whatever stopped it, the site goes on with the data it had.
         steps.undo().map_err(|_| MoveError::HalfDone {
@@ -603,9 +624,78 @@ fn is_mounted(error: &io::Error) -> bool {
     )
 }
 
-/// Moves everything in `folder` into `kept` inside it. A folder with a disk of its own mounted on
-/// it (recordings are often put on a bigger disk) stays, and its contents step aside inside it.
-fn step_aside(folder: &Path, kept: &Path, steps: &mut Steps) -> io::Result<()> {
+/// Whether the archive is an earlier state of the site in this data folder: both hold the same key.
+fn same_site(data_dir: &Path, manifest: &Manifest) -> bool {
+    let known = manifest
+        .files
+        .iter()
+        .find(|file| file.path == SECRET_KEY)
+        .map(|file| file.sha256.as_str());
+    sha256_of(&data_dir.join(SECRET_KEY)).is_ok_and(|(_, present)| known == Some(present.as_str()))
+}
+
+/// Whether this entry of the data folder is the site's own state, which an archive replaces as a
+/// whole. The rest either belongs to this computer (backups, the Piper program, the country list) or
+/// is replaced file by file (recordings, voices).
+fn is_state(name: &str) -> bool {
+    name.starts_with(DATABASE)
+        || CARRIED.contains(&name)
+        || KEPT_CLIPS.split('/').next() == Some(name)
+        || name == crate::rtmp_ingest::CERTIFICATE_FOLDER
+}
+
+/// Makes room for an earlier state of the same site: its state steps aside, and so does every other
+/// file that the archive brings a version of. Everything else stays where it is. Moving the backups
+/// aside too would leave the panel without them, and deleting the old data, as the panel reminds to do
+/// later, would delete them and the recordings.
+fn make_way(
+    data_dir: &Path,
+    kept: &Path,
+    manifest: &Manifest,
+    steps: &mut Steps,
+) -> io::Result<()> {
+    step_aside(data_dir, kept, &is_state, steps)?;
+    for file in &manifest.files {
+        let present = data_dir.join(&file.path);
+        if fs::symlink_metadata(&present).is_err() {
+            continue;
+        }
+        let mut parts = Path::new(&file.path).components();
+        let folder = data_dir.join(
+            parts
+                .next()
+                .map_or_else(PathBuf::new, |first| PathBuf::from(first.as_os_str())),
+        );
+        // A folder on a disk of its own keeps the old files on that disk.
+        let mut aside = if on_one_disk(&folder, data_dir)? {
+            steps.make_folder(kept)?;
+            kept.join(folder.file_name().unwrap_or_default())
+        } else {
+            folder.join(kept.file_name().unwrap_or_default())
+        };
+        for part in parts {
+            steps.make_folder(&aside)?;
+            aside.push(part);
+        }
+        steps.rename(present, aside)?;
+    }
+    Ok(())
+}
+
+fn on_one_disk(one: &Path, other: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::metadata(one)?.dev() == fs::metadata(other)?.dev())
+}
+
+/// Moves everything in `folder` that `goes` names into `kept` inside it. A folder with a disk of its
+/// own mounted on it (recordings are often put on a bigger disk) stays, and its contents step aside
+/// inside it.
+fn step_aside(
+    folder: &Path,
+    kept: &Path,
+    goes: &dyn Fn(&str) -> bool,
+    steps: &mut Steps,
+) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -614,6 +704,7 @@ fn step_aside(folder: &Path, kept: &Path, steps: &mut Steps) -> io::Result<()> {
             || text == PENDING
             || text == "lost+found"
             || text.starts_with(KEPT_ASIDE)
+            || !goes(&text)
         {
             continue;
         }
@@ -621,7 +712,7 @@ fn step_aside(folder: &Path, kept: &Path, steps: &mut Steps) -> io::Result<()> {
         match steps.rename(entry.path(), kept.join(&name)) {
             Err(error) if is_mounted(&error) && entry.path().is_dir() => {
                 let inside = entry.path().join(kept.file_name().unwrap_or_default());
-                step_aside(&entry.path(), &inside, steps)?;
+                step_aside(&entry.path(), &inside, &|_| true, steps)?;
             }
             moved => moved?,
         }
@@ -635,7 +726,7 @@ fn put_in_place(from: &Path, to: &Path, steps: &mut Steps) -> io::Result<()> {
         let entry = entry?;
         let target = to.join(entry.file_name());
         if entry.path().is_dir() {
-            // Only a mounted disk is still there, and a folder on it is on another disk.
+            // A mounted disk, or a folder whose other files stay.
             if target.is_dir() {
                 put_in_place(&entry.path(), &target, steps)?;
                 continue;
@@ -884,6 +975,84 @@ mod tests {
         }
     }
 
+    /// Going back to a copy of the same site: the panel later reminds to delete the old data, so
+    /// nothing that no archive replaces may be there.
+    #[test]
+    fn a_site_that_goes_back_keeps_its_copies_recordings_and_program() {
+        let site = old_site();
+        let put = |name: &str, data: &[u8]| {
+            let path = site.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, data).unwrap();
+        };
+        put("recordings/1700000000000/part-00000.mp4", b"first");
+        put("piper/piper/piper", b"program");
+        put("piper/uk.onnx", b"voice");
+        put("rtmps/fullchain.pem", b"old certificate");
+        let copy = site.join("copy.db");
+        snapshot(&site.join(DATABASE), &copy).unwrap();
+        let archive = folder("own-copy").join("move.tar");
+        let write = |recordings| {
+            let contents = Contents {
+                clips_dir: None,
+                recordings,
+            };
+            write_archive(&site, &copy, "x", &contents, &archive).unwrap();
+        };
+        write(false);
+        // What happened after the copy.
+        put("syrnykcast.db-wal", b"newer rows");
+        put("recordings/1700000009999/part-00000.mp4", b"second");
+        put("backups/syrnykcast-1.tar", b"a copy");
+        put("rtmps/fullchain.pem", b"new certificate");
+        put("clips/kept/9.mp4", b"clip of an unknown row");
+        put("geo/countries.csv", b"list");
+        let kept = import(&site, &archive).unwrap().kept.unwrap();
+        let stay = [
+            ("recordings/1700000000000/part-00000.mp4", &b"first"[..]),
+            ("recordings/1700000009999/part-00000.mp4", b"second"),
+            ("backups/syrnykcast-1.tar", b"a copy"),
+            ("piper/piper/piper", b"program"),
+            ("piper/uk.onnx", b"voice"),
+            ("geo/countries.csv", b"list"),
+            ("rtmps/fullchain.pem", b"old certificate"),
+        ];
+        for (name, data) in stay {
+            assert_eq!(fs::read(site.join(name)).unwrap(), data, "{name}");
+        }
+        for name in ["syrnykcast.db-wal", "clips/kept/9.mp4"] {
+            assert!(
+                !site.join(name).exists(),
+                "{name} belongs to the later state"
+            );
+            assert!(kept.join(name).is_file(), "{name} is kept aside");
+        }
+        assert_eq!(
+            fs::read(kept.join("rtmps/fullchain.pem")).unwrap(),
+            b"new certificate"
+        );
+        for name in ["recordings", "backups", "geo", "piper/piper"] {
+            assert!(!kept.join(name).exists(), "{name} did not move");
+        }
+
+        // A copy with the recordings brings back a lost one and leaves the later ones alone.
+        fs::remove_dir_all(&kept).unwrap();
+        fs::remove_dir_all(site.join("recordings/1700000009999")).unwrap();
+        write(true);
+        put("recordings/1700000009999/part-00000.mp4", b"second");
+        put("recordings/1700000000000/part-00000.mp4", b"damaged");
+        let kept = import(&site, &archive).unwrap().kept.unwrap();
+        for (name, data) in &stay[..2] {
+            assert_eq!(fs::read(site.join(name)).unwrap(), *data, "{name}");
+        }
+        assert_eq!(
+            fs::read(kept.join("recordings/1700000000000/part-00000.mp4")).unwrap(),
+            b"damaged"
+        );
+        fs::remove_dir_all(archive.parent().unwrap()).unwrap();
+        fs::remove_dir_all(site).unwrap();
+    }
+
     #[test]
     fn an_import_that_fails_halfway_puts_everything_back() {
         let data = folder("undo");
@@ -895,7 +1064,7 @@ mod tests {
         fs::write(unpacked.join("one"), b"new").unwrap();
         let kept = data.join(format!("{KEPT_ASIDE}1"));
         let mut steps = Steps::default();
-        step_aside(&data, &kept, &mut steps).unwrap();
+        step_aside(&data, &kept, &|_| true, &mut steps).unwrap();
         put_in_place(&unpacked, &data, &mut steps).unwrap();
         assert_eq!(fs::read(data.join("one")).unwrap(), b"new");
         assert_eq!(fs::read(kept.join("two/file")).unwrap(), b"2");

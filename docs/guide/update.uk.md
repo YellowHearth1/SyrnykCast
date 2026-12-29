@@ -55,7 +55,17 @@ docker tag syrnykcast:before-update syrnykcast:local
 docker compose up -d --no-deps syrnykcast
 ```
 
-Якщо стара версія не працює з оновленою базою, відновіть копію, зроблену перед оновленням.
+Якщо нова версія змінювала базу, стара не запуститься: вона не знає нових таблиць і писала б у них неправильно. Журнал
+служби (`docker compose logs syrnykcast`) каже це й показує готову команду з копією, зробленою перед оновленням,
+наприклад:
+
+```bash
+docker compose stop syrnykcast && docker compose run --rm syrnykcast import /data/backups/before-update-1767000000000.tar && docker compose up -d syrnykcast
+```
+
+Сайт повернеться до стану перед оновленням. База з усім, що сталося після нього (повідомлення, донати, покупки), перейде
+в теку `before-import-…`; записи етерів і решта копій лишаться на місці. Щоб не втрачати цих подій, краще поставити
+новішу версію знову.
 
 ## Звичайна програма
 
@@ -98,6 +108,22 @@ sudo mv /usr/bin/syrnykcast.old /usr/bin/syrnykcast
 ```bash
 sudo dinitctl start syrnykcast
 ```
+
+Якщо нова версія змінювала базу, стара не запуститься й покаже в журналі команду, яка повертає копію, зроблену перед
+оновленням. Виконайте її від користувача служби, поки сервер зупинено, наприклад:
+
+```bash
+sudo -u syrnykcast syrnykcast import --config /etc/syrnykcast/config.toml /var/lib/syrnykcast/backups/before-update-1767000000000.tar
+```
+
+Що при цьому повертається, а що лишається, написано вище, у відкаті для Docker.
+
+### Стара версія на новішій базі
+
+Коли відкат потрібен негайно, а втратити останні події не можна, стару версію можна запустити й на новішій базі: зі
+змінною середовища `SYRNYKCAST_NEWER_DATABASE=1` (для systemd — рядок `Environment=SYRNYKCAST_NEWER_DATABASE=1` у службі,
+у Docker — рядок `SYRNYKCAST_NEWER_DATABASE: "1"` у розділі `environment` файлу `compose.yaml`). Частина розділів може не
+працювати. Приберіть змінну, щойно поставите новішу версію знову.
 
 ## Після оновлення
 

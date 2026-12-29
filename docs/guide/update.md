@@ -58,7 +58,17 @@ docker tag syrnykcast:before-update syrnykcast:local
 docker compose up -d --no-deps syrnykcast
 ```
 
-If the old version does not work with the updated database, restore the backup made before the update.
+If the new version changed the database, the old one does not start: it knows nothing of the new tables and would write
+into them wrongly. The service's log (`docker compose logs syrnykcast`) says so and shows a ready command with the backup
+made before the update, for example:
+
+```bash
+docker compose stop syrnykcast && docker compose run --rm syrnykcast import /data/backups/before-update-1767000000000.tar && docker compose up -d syrnykcast
+```
+
+The site goes back to its state before the update. The database with everything that happened after it (messages,
+donations, purchases) goes to the `before-import-…` folder; recordings of streams and the other copies stay in place. To
+keep those events, it is better to install the newer version again.
 
 ## Plain program
 
@@ -101,6 +111,22 @@ sudo mv /usr/bin/syrnykcast.old /usr/bin/syrnykcast
 ```bash
 sudo dinitctl start syrnykcast
 ```
+
+If the new version changed the database, the old one does not start and shows in the log the command that brings back the
+backup made before the update. Run it as the service's user while the server is stopped, for example:
+
+```bash
+sudo -u syrnykcast syrnykcast import --config /etc/syrnykcast/config.toml /var/lib/syrnykcast/backups/before-update-1767000000000.tar
+```
+
+What goes back and what stays is described above, under rolling back in Docker.
+
+### An old version on a newer database
+
+When you must go back at once and cannot lose the latest events, the old version can also run on the newer database: with
+the environment variable `SYRNYKCAST_NEWER_DATABASE=1` (for systemd, the line `Environment=SYRNYKCAST_NEWER_DATABASE=1` in
+the service; in Docker, the line `SYRNYKCAST_NEWER_DATABASE: "1"` in the `environment` section of `compose.yaml`). Some
+sections may not work. Remove the variable as soon as you install the newer version again.
 
 ## After the update
 
