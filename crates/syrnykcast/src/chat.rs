@@ -395,7 +395,7 @@ pub async fn history(
             let sql = format!(
                 "{SELECT_VIEW} WHERE m.deleted_at IS NULL AND (?1 OR m.hidden = 0) ORDER BY m.sent_at DESC, m.rowid DESC LIMIT ?2"
             );
-            let mut statement = db.prepare(&sql)?;
+            let mut statement = db.prepare_cached(&sql)?;
             let rows = statement.query_map(params![include_hidden, limit], |row| {
                 view_from_row(row, free_site)
             })?;

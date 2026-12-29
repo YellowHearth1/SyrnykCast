@@ -5,6 +5,12 @@
 use crate::app::App;
 use qrcode::{Color, QrCode};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+/// Codes of public addresses kept in memory: the site, Donatello, the envelope and the ones they
+/// replaced since the start.
+const KEPT_CODES: usize = 16;
 
 /// The dark and light squares of the code for `text`, row by row, as `{ size, bits }` with `1` for
 /// dark; `None` when the text is too long for a QR code.
@@ -19,9 +25,26 @@ pub fn code(text: &str) -> Option<Value> {
     Some(json!({ "size": code.width(), "bits": bits }))
 }
 
+/// [`code`] for a public address, computed once: finding the best mask takes about a millisecond, and
+/// every visitor's page asks for the same few codes. Never for a secret, which must not stay in memory.
+pub(crate) fn public_code(url: &str) -> Option<Value> {
+    static KEPT: LazyLock<Mutex<HashMap<String, Option<Value>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = kept.get(url) {
+        return known.clone();
+    }
+    let value = code(url);
+    if kept.len() >= KEPT_CODES {
+        kept.clear();
+    }
+    kept.insert(url.to_owned(), value.clone());
+    value
+}
+
 /// A code with its address and the short text printed under it: the address without `https://`.
 pub(crate) fn labelled(url: &str) -> Option<Value> {
-    let mut value = code(url)?;
+    let mut value = public_code(url)?;
     let label = url
         .trim_start_matches("https://")
         .trim_start_matches("http://")
@@ -71,5 +94,18 @@ mod tests {
     #[test]
     fn text_too_long_for_a_code_gives_none() {
         assert!(code(&"a".repeat(8000)).is_none());
+    }
+
+    #[test]
+    fn a_kept_code_is_the_code_of_its_own_address() {
+        // More addresses than are kept, twice over, so some come from memory and some are new.
+        for _ in 0..2 {
+            for number in 0..KEPT_CODES + 3 {
+                let url = format!("https://syrnyk.example/{number}");
+                assert_eq!(public_code(&url), code(&url), "{url}");
+                assert_eq!(public_code(&url), code(&url), "{url} again");
+            }
+        }
+        assert!(public_code(&"b".repeat(8000)).is_none());
     }
 }

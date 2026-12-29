@@ -163,6 +163,10 @@ Every sum on numbers and every cut of a text that the compiler cannot check by i
   the far future stayed «live» and first in the list until its time came, and a record with the smallest possible number
   stopped a debug build of the app. A record may now be at most an hour ahead, and a start or joining time outside the
   limits is not taken.
+- **A crowd of requests to the database.** Every request that waited for the database held a thread of its own, up to 512
+  together. A few hundred visitors, or one program that floods the site with requests, took them all, and work with files
+  or passwords waited behind them. Now at most three threads stand at each connection to the database, and the other
+  requests wait without a thread.
 - **Numbers from other services.** The lifetime of a key and the dates in answers from Twitch, YouTube and sign-in servers
   do not overflow either.
 

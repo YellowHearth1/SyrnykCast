@@ -490,9 +490,11 @@ impl App {
         let text: Option<String> = self
             .db
             .run(move |db| {
-                match db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
-                    row.get(0)
-                }) {
+                // Every page and message reads several settings: the statement stays compiled.
+                match db
+                    .prepare_cached("SELECT value FROM settings WHERE key = ?1")?
+                    .query_row([key], |row| row.get(0))
+                {
                     Ok(value) => Ok(Some(value)),
                     Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
                     Err(error) => Err(error),
@@ -538,11 +540,10 @@ impl App {
         let stored: Option<Vec<u8>> = self
             .db
             .run(move |db| {
-                match db.query_row(
-                    "SELECT value FROM secrets WHERE key = ?1",
-                    [lookup],
-                    |row| row.get(0),
-                ) {
+                match db
+                    .prepare_cached("SELECT value FROM secrets WHERE key = ?1")?
+                    .query_row([lookup], |row| row.get(0))
+                {
                     Ok(value) => Ok(Some(value)),
                     Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
                     Err(error) => Err(error),

@@ -9100,6 +9100,61 @@ async fn achievements_are_earned_given_and_shown_next_to_the_name() {
     );
 }
 
+/// gzip is spent once on each text file and never on what is packed already: a crowd that opens the page
+/// when a broadcast starts must not cost the streamer's computer the same work again and again.
+#[tokio::test(flavor = "multi_thread")]
+async fn packed_files_are_not_compressed_again_for_every_visitor() {
+    let h = harness().await;
+    let http = reqwest::Client::new();
+    let coding = async |path: &str| {
+        let answer = http
+            .get(format!("{}{path}", h.base))
+            .header("accept-encoding", "gzip, deflate, br")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200, "{path}");
+        let coding = answer.headers().get("content-encoding").cloned();
+        // The packed length is known in advance only for what was packed beforehand.
+        (
+            coding.is_some(),
+            answer.headers().contains_key("content-length"),
+        )
+    };
+    for path in [
+        "/assets/chat.js",
+        "/assets/icons.svg",
+        "/assets/app.css",
+        "/themes.css",
+    ] {
+        assert_eq!(coding(path).await, (true, true), "{path}");
+    }
+    for path in [
+        "/assets/fonts/FixelText-Regular.woff2",
+        "/assets/sounds/steel-04.ogg",
+        "/assets/syrnyk-64.png",
+    ] {
+        assert_eq!(coding(path).await, (false, true), "{path}");
+    }
+    // The themes come with the program too: a browser that has them is told so, without the text.
+    let themes = format!("{}/themes.css", h.base);
+    let first = http.get(&themes).send().await.unwrap();
+    let tag = first.headers()["etag"].clone();
+    assert!(first.text().await.unwrap().contains("data-theme="));
+    let again = http
+        .get(&themes)
+        .header("if-none-match", tag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), 304);
+    assert!(again.bytes().await.unwrap().is_empty());
+    // Pages and lists change, so they are packed as they go.
+    for path in ["/", "/api/v1/about"] {
+        assert!(coding(path).await.0, "{path}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
     let h = harness().await;
@@ -17472,6 +17527,104 @@ async fn chat_reaches_many_viewers_quickly() {
     assert!(
         at(0.95) < 1000,
         "95% of deliveries should take under a second"
+    );
+}
+
+/// What a viewer's page asks for when it opens: the biggest files and every list.
+const PAGE_REQUESTS: [&str; 32] = [
+    "/",
+    "/themes.css",
+    "/theme.css",
+    "/custom.css",
+    "/assets/app.css",
+    "/assets/look.js",
+    "/assets/common.js",
+    "/assets/viewer.js",
+    "/assets/player.js",
+    "/assets/chat.js",
+    "/assets/locales/uk.js",
+    "/assets/icons.svg",
+    "/assets/fonts/UbuntuSans-latin.woff2",
+    "/assets/fonts/UbuntuSans-cyrillic.woff2",
+    "/api/v1/me",
+    "/api/v1/channel",
+    "/api/v1/recordings",
+    "/api/v1/kept-clips",
+    "/api/v1/subscriptions",
+    "/api/v1/requests",
+    "/api/v1/cinema",
+    "/api/v1/tomatoes",
+    "/api/v1/chat/limits",
+    "/api/v1/chat/history?limit=100",
+    "/api/v1/stickers",
+    "/api/v1/emotes",
+    "/api/v1/achievements",
+    "/api/v1/rewards",
+    "/api/v1/votes",
+    "/api/v1/channel-goals",
+    "/api/v1/about",
+    "/api/v1/ratings?period=month",
+];
+
+/// Load check of the page (В-689): everybody comes at the same moment, as after «the broadcast has begun».
+/// Run by hand: `cargo test -p syrnykcast --release --test full_path -- --ignored --nocapture many_viewers_open`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "load check, run by hand"]
+async fn many_viewers_open_the_page_at_once() {
+    use futures_util::StreamExt;
+    let viewers: usize = std::env::var("SYRNYK_LOAD_VIEWERS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(100);
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut writer = owner.socket().await;
+    for number in 0..10 {
+        say(&mut writer, &format!("перед етером {number}"), None).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+
+    let (cpu_before, _) = process_use();
+    let started = std::time::Instant::now();
+    let pages: Vec<_> = (0..viewers)
+        .map(|_| {
+            let base = h.base.clone();
+            tokio::spawn(async move {
+                // A connection of one's own for each, as browsers have, and six requests at a time.
+                let http = reqwest::Client::new();
+                futures_util::stream::iter(PAGE_REQUESTS)
+                    .for_each_concurrent(6, |path| {
+                        let request = http
+                            .get(format!("{base}{path}"))
+                            .header("accept-encoding", "gzip");
+                        async move {
+                            let answer = request.send().await.unwrap();
+                            assert_eq!(answer.status(), 200, "{path}");
+                            answer.bytes().await.unwrap();
+                        }
+                    })
+                    .await;
+                started.elapsed()
+            })
+        })
+        .collect();
+    let mut waits = Vec::with_capacity(viewers);
+    for page in pages {
+        waits.push(page.await.unwrap());
+    }
+    waits.sort();
+    let (cpu_after, memory_kib) = process_use();
+    eprintln!(
+        "page load: {viewers} viewers at once; the page is there after {} ms for half of them, {} ms for the last",
+        waits[viewers / 2].as_millis(),
+        waits[viewers - 1].as_millis()
+    );
+    // The test viewers are in the same process, so this is an upper bound too.
+    eprintln!(
+        "process while pages opened: {:.1} s of processor time, {:.0} ms a viewer, {} MiB of memory",
+        cpu_after - cpu_before,
+        (cpu_after - cpu_before) * 1000.0 / viewers as f64,
+        memory_kib / 1024
     );
 }
 

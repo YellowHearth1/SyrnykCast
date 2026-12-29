@@ -79,7 +79,9 @@ use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use syrnyk_core::roles::Permission;
+use tower_http::CompressionLevel;
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 /// Largest accepted request body. Custom CSS and HTML are the biggest legitimate payloads.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -643,6 +645,17 @@ impl<S: Send + Sync> FromRequestParts<S> for Peer {
     }
 }
 
+/// What gzip is spent on. Pictures and event streams are left out by the library; fonts of the web,
+/// sound, video and archives are packed already, and packing them again for every visitor only took
+/// processor time.
+fn worth_compressing() -> impl Predicate {
+    DefaultPredicate::new()
+        .and(NotForContentType::const_new("font/woff"))
+        .and(NotForContentType::const_new("audio/"))
+        .and(NotForContentType::const_new("video/"))
+        .and(NotForContentType::const_new("application/zip"))
+}
+
 /// Builds the whole router.
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
@@ -706,7 +719,14 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(network::routes())
         .merge(pages::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(CompressionLayer::new().gzip(true))
+        .layer(
+            CompressionLayer::new()
+                .gzip(true)
+                // Answers of a few dozen KiB come out within a tenth of the size of the usual level 6
+                // for about half of its time.
+                .quality(CompressionLevel::Precise(3))
+                .compress_when(worth_compressing()),
+        )
         .merge(recordings::file_routes(&app))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),

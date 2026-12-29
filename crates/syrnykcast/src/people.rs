@@ -429,22 +429,21 @@ pub async fn delete_session(app: &App, token: &str) -> Result<(), AppError> {
 /// Loads a person with roles and permissions.
 pub fn load_viewer(db: &Connection, person_id: &str) -> rusqlite::Result<Option<Viewer>> {
     let person = db
-        .query_row(
+        .prepare_cached(
             "SELECT display_name, filter_exempt, avatar_hash FROM people WHERE id = ?1",
-            [person_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
+        )?
+        .query_row([person_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
         .optional()?;
     let Some((display_name, filter_exempt, avatar)) = person else {
         return Ok(None);
     };
-    let mut statement = db.prepare(
+    let mut statement = db.prepare_cached(
         "SELECT r.id, r.permissions FROM roles r JOIN person_roles p ON p.role_id = r.id WHERE p.person_id = ?1",
     )?;
     let rows = statement.query_map([person_id], |row| {
@@ -474,11 +473,10 @@ pub async fn viewer_for_session(app: &App, token: &str) -> Result<Option<Viewer>
         .db
         .run(move |db| {
             let person: Option<String> = db
-                .query_row(
+                .prepare_cached(
                     "SELECT person_id FROM sessions WHERE token_hash = ?1 AND expires_at > ?2",
-                    (hash, now_ms()),
-                    |row| row.get(0),
-                )
+                )?
+                .query_row((hash, now_ms()), |row| row.get(0))
                 .optional()?;
             person.map_or(Ok(None), |person| load_viewer(db, &person))
         })

@@ -263,7 +263,7 @@ async fn envelope_view(app: &App) -> ApiResult<Option<Value>> {
             "goal": envelope.goal,
             "percent": envelope.percent(),
             "updated_at": envelope.updated_at,
-            "qr": crate::qr::code(&envelope.url),
+            "qr": crate::qr::public_code(&envelope.url),
         })
     }))
 }

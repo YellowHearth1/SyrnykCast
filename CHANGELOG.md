@@ -25,4 +25,5 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Where alerts stand:** a constructor puts them anywhere on a scene of 1920×1080, resizes and turns them.
 - **One source for OBS:** the chat, the goals, the poll and the alerts on one page, each placed in a constructor.
 - **Badges in the site's chat:** the same constructor as for the chat in OBS moves, resizes and turns them.
+- **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request.
