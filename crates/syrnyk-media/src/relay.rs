@@ -563,6 +563,8 @@ struct Session {
     /// What this viewer's browser agreed to play: each layer's codec (and server-made or not)
     /// with the answer, so nobody gets a layer that stays black (В-500).
     playable: Vec<(CodecSpec, bool, bool)>,
+    /// When the picture and the sound last sent came from the broadcaster (`in_order`).
+    sent_until: [Option<Instant>; 2],
     /// Whether this viewer loses sound and so gets every piece of it twice.
     repeated_sound: RepeatedSound,
 }
@@ -589,6 +591,7 @@ impl Session {
             pace: MIN_REPLAY_BYTES_PER_SECOND,
             paced_at: Instant::now(),
             playable: Vec::new(),
+            sent_until: [None; 2],
             repeated_sound: RepeatedSound::default(),
         }
     }
@@ -706,6 +709,8 @@ impl Session {
                 } else {
                     MediaKind::Audio
                 };
+                // Each quality of the broadcaster's own is a stream that may first appear here.
+                self.ask_for_lost_packets(data.mid, data.rid);
                 if !data.contiguous && kind == MediaKind::Video {
                     actions.push_back(Action::NeedKeyframe(data.rid));
                 }
@@ -734,12 +739,25 @@ impl Session {
         }
     }
 
+    /// Lets the library ask the broadcaster for lost packets of this stream. By itself it keeps silent
+    /// when the offer has no RTX, a second stream for packets sent again, and OBS has none: OBS sends the
+    /// very same packet once more. Without this, one lost packet spoilt the picture for every viewer
+    /// until the next keyframe. A broadcaster that cannot send again leaves the question unanswered.
+    fn ask_for_lost_packets(&mut self, mid: Mid, rid: Option<Rid>) {
+        if let Some(stream) = self.rtc.direct_api().stream_rx_by_mid(mid, rid) {
+            stream.suppress_nack(false);
+        }
+    }
+
     fn on_media_added(&mut self, mid: Mid, kind: MediaKind, direction: Direction) {
         let usable = match self.role {
             Role::Publisher => direction.is_receiving(),
             Role::Viewer => direction.is_sending(),
         };
         if usable {
+            if self.role == Role::Publisher {
+                self.ask_for_lost_packets(mid, None);
+            }
             match kind {
                 MediaKind::Video => self.video_mid = Some(mid),
                 MediaKind::Audio => {
@@ -751,7 +769,18 @@ impl Session {
         }
     }
 
+    /// The library sends what it is handed by the time in it, not in the order it came. A picture
+    /// whose packets were lost and sent again arrived later than the one after it, and would leave
+    /// after it: then the browser shows a broken picture. So the time never goes back.
+    fn in_order(&mut self, frame: &Frame) -> Instant {
+        let until = &mut self.sent_until[usize::from(frame.kind == MediaKind::Audio)];
+        let time = until.map_or(frame.network_time, |last| last.max(frame.network_time));
+        *until = Some(time);
+        time
+    }
+
     fn write(&mut self, mid: Mid, frame: &Frame) {
+        let time = self.in_order(frame);
         let Some(writer) = self.rtc.writer(mid) else {
             return;
         };
@@ -766,7 +795,7 @@ impl Session {
             return;
         };
         if writer
-            .write(pt, frame.network_time, frame.time, Arc::clone(&frame.data))
+            .write(pt, time, frame.time, Arc::clone(&frame.data))
             .is_err()
         {
             self.rtc.disconnect();

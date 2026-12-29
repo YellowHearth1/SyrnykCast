@@ -5,7 +5,8 @@
 //
 // Usage: node web-tests/bad-network.mjs [NETWORK…]
 // A network is «loss,delay,jitter,kbps», 0 for none: «0.05,60,20,0» loses 5 % of the packets and
-// holds each up for 60 to 80 ms, «0,25,0,900» lets 900 kbit/s through. Each lasts a minute.
+// holds each up for 60 to 80 ms, «0,25,0,900» lets 900 kbit/s through. Each lasts a minute. With «up:»
+// before it, as «up:0.03,40,10,0», the same happens on the broadcaster's way to the server instead.
 // SYRNYKCAST_BIN is the server program (target/debug/syrnykcast otherwise), CHROMIUM a browser.
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createSocket } from 'node:dgram';
@@ -26,45 +27,54 @@ const [doorPort, serverPort] = [port + 1, port + 2];
 // Browsers do not pair a network address with a loopback one, so this computer's own is used.
 const address = Object.values(networkInterfaces()).flat().find((one) => one.family === 'IPv4' && !one.internal)?.address || '127.0.0.1';
 const networks = (process.argv.length > 2 ? process.argv.slice(2) : NETWORKS).map((text) => {
-  const [loss = 0, delay = 0, jitter = 0, kbps = 0] = text.split(',').map(Number);
-  return { text, loss, delay, jitter, kbps };
+  const [loss = 0, delay = 0, jitter = 0, kbps = 0] = text.replace('up:', '').split(',').map(Number);
+  return { text, up: text.startsWith('up:'), loss, delay, jitter, kbps };
 });
 
-let network = { loss: 0, delay: 0, jitter: 0, kbps: 0 };
+const PERFECT = { up: false, loss: 0, delay: 0, jitter: 0, kbps: 0 };
+let network = PERFECT;
 /** How long a queue in front of a narrow connection holds, in ms; what comes on top is lost. */
 const QUEUE = 300;
 
-/** The network between the server and everybody else. The broadcaster, who comes first, gets a perfect one. */
+/** One way of one connection: `send` passes a packet on when and if the network lets it through. */
+function way() {
+  let last = 0;
+  let free = 0;
+  return (size, send) => {
+    if (Math.random() < network.loss) return;
+    const now = performance.now();
+    let leaves = now + network.delay + Math.random() * network.jitter;
+    if (network.kbps) {
+      free = Math.max(free, now);
+      if (free - now > QUEUE) return;
+      // The headers of UDP, IP and Ethernet take room as well.
+      free += ((size + 42) * 8) / network.kbps;
+      leaves += free - now;
+    }
+    // Packets held up differently still come in order, as on a real network.
+    last = Math.max(last, leaves);
+    if (last - now < 0.5) send(); else setTimeout(send, last - now);
+  };
+}
+
+/** The network between the server and everybody else. The broadcaster comes first, the viewers after. */
 function openDoor() {
   const door = createSocket({ type: 'udp4', recvBufferSize: 4e6, sendBufferSize: 4e6 });
-  const ways = new Map();
-  let free = 0;
+  const people = new Map();
   door.on('message', (packet, from) => {
     const id = `${from.address}:${from.port}`;
-    let way = ways.get(id);
-    if (!way) {
-      way = { back: createSocket({ type: 'udp4', recvBufferSize: 4e6 }), perfect: ways.size === 0, last: 0 };
-      ways.set(id, way);
-      way.back.bind(0, address);
-      way.back.on('message', (answer) => {
+    let one = people.get(id);
+    if (!one) {
+      one = { back: createSocket({ type: 'udp4', recvBufferSize: 4e6 }), broadcaster: people.size === 0, there: way(), here: way() };
+      people.set(id, one);
+      one.back.bind(0, address);
+      one.back.on('message', (answer) => {
         const send = () => door.send(answer, from.port, from.address);
-        if (way.perfect) { send(); return; }
-        if (Math.random() < network.loss) return;
-        const now = performance.now();
-        let leaves = now + network.delay + Math.random() * network.jitter;
-        if (network.kbps) {
-          free = Math.max(free, now);
-          if (free - now > QUEUE) return;
-          // The headers of UDP, IP and Ethernet take room as well.
-          free += ((answer.length + 42) * 8) / network.kbps;
-          leaves += free - now;
-        }
-        // Packets held up differently still come in order, as on a real network.
-        way.last = Math.max(way.last, leaves);
-        if (way.last - now < 0.5) send(); else setTimeout(send, way.last - now);
+        if (one.broadcaster || network.up) send(); else one.here(answer.length, send);
       });
     }
-    way.back.send(packet, serverPort, address);
+    const send = () => one.back.send(packet, serverPort, address);
+    if (one.broadcaster && network.up) one.there(packet.length, send); else send();
   });
   door.bind(doorPort, address);
 }
@@ -103,7 +113,7 @@ try {
   const admin = async (path, options = {}) => (await fetch(`${base}/api/v1/admin/${path}`, { headers, ...options })).json();
   await admin('video-processing', { method: 'PUT',
     body: JSON.stringify({ server_layers: true, encoder: 'libx264', layers: [{ height: 480, kbps: 1200 }, { height: 240, kbps: 400 }] }) });
-  publishTestVideo(start, base, (await admin('overview')).stream_key);
+  publishTestVideo(start, base, (await admin('overview')).stream_key, 'libx264', true);
   await until('the server\'s qualities', async () => (await admin('video-processing')).state.state === 'running', 40_000);
 
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
@@ -114,7 +124,7 @@ try {
   console.log('loss,delay,jitter,kbps | stutters | stood still | sound guessed | waited | picture, second by second');
   for (const next of networks) {
     // Every network meets a player that remembers nothing of the one before it.
-    network = { loss: 0, delay: 0, jitter: 0, kbps: 0 };
+    network = PERFECT;
     await page.goto(base);
     await page.waitForFunction(() => document.querySelector('#video').videoWidth > 2, null, { timeout: 60_000 });
     await page.waitForTimeout(3000);

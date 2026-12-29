@@ -31,5 +31,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
 - **A viewer's bad network:** when it loses data, the quality no longer falls for nothing, the picture hardly stops and
   lost sound comes a second time. On a narrow connection the stops every half a minute are gone.
+- **A bad network between OBS and the server:** the server asks OBS for what was lost. Before, every loss spoilt the
+  picture for all viewers until the next keyframe.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.

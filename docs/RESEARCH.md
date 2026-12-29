@@ -672,3 +672,11 @@ made up in place of what was lost (heard as crackling).
   each viewer separately, with no new negotiation. The server does so after two reports with 1 % lost or more (a report
   on sound comes every 5 s) and switches it off after a calm minute, so the first 10–15 s of sound are still guessed.
 - Firefox, Safari and mobile networks were not checked. A browser that does not offer RED gets the sound as before.
+- **On the way from OBS to the server.** OBS does not offer RTX (a separate stream for packets sent again): when asked,
+  it sends [the same packet once more](https://github.com/obsproject/obs-studio/discussions/10568). Without RTX the str0m
+  library asks for nothing, so every lost packet cost viewers a frame, and the frames up to the next keyframe showed a
+  broken picture. Now the server asks: with 10 % lost, all 300 frames of 300 arrive instead of 210, and all of the sound
+  (the test `crates/syrnyk-media/tests/lost_from_obs.rs`, where a test program repeats packets as OBS does). The order is
+  mended as well: a frame that came the second time, and so late, no longer goes to viewers after the next one.
+- Whether OBS answers a request to repeat the sound was not checked with a real OBS. A program that cannot repeat leaves
+  the request unanswered, and all goes on as before.

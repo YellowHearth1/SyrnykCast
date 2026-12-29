@@ -89,6 +89,10 @@ Open `/check` from a phone without Wi-Fi.
   them is noticed and gets them one by one, but if the picture still does not come, start the server with the
   environment variable `SYRNYK_MEDIA_NO_GSO=1` (for systemd: `Environment=SYRNYK_MEDIA_NO_GSO=1` in the service, then
   restart it), and tell us which network card the computer has.
+- **The picture falls apart for a moment or the sound crackles for all viewers at once:** data is lost between OBS and
+  the server. The server asks OBS for what was lost, but when a lot is lost that is not enough: connect the computer with
+  OBS by cable instead of Wi-Fi and lower the bitrate in OBS (the bottom of the OBS window shows how many frames were
+  dropped because of the network).
 
 If the address on the router's page differs from the one an outside service shows, the provider probably uses CGNAT. Ask
 for a separate public address or rent a VPS.
