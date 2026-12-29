@@ -544,6 +544,63 @@ async function cardOrder(session) {
   if (errors.length) throw new Error(`card order: ${errors.join('; ')}`);
 }
 
+/**
+ * The constructor of the cards under the stream (В-575): the owner widens a panel with its right edge,
+ * moves another in front of it and leaves room above; the page shows the same on a wide window and
+ * one card in a row on a narrow one.
+ */
+async function freeTiles(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const send = (path, body) => inPage(session, `const [path, body, done] = arguments; fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).then((r) => done(r.status));`, [path, JSON.stringify(body)]);
+  let errors = await visit(session, '/admin#channel', '.card', 'admin-tiles');
+  const settings = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.settings));', []);
+  check(await send('/api/v1/admin/settings', { ...settings, panels: ['Розклад', 'Обладнання', 'Питання'].map((title, at) => ({ id: `t${at}`, title, text: 'Кілька слів про це.', link_url: '', link_title: '' })) }) === 200, 'panels for the constructor');
+  errors = errors.concat(await visit(session, '/admin?again#channel', '.card', 'admin-tiles-open'));
+  await until('the constructor button', async () => js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Порядок карток під етером');
+    const open = card && [...card.querySelectorAll('button')].find((button) => button.textContent === 'Відкрити конструктор'); open?.click(); return !!open;`));
+  await until('the board', async () => js('const node = document.querySelector(".tb-tile[data-tile=\'panel:t0\']"); return !!node && node.getClientRects().length > 0 && getComputedStyle(node).position === "relative" && getComputedStyle(node.parentElement).gridTemplateColumns.split(" ").length === 12;'));
+  const box = (id) => js(`const node = document.querySelector('.tb-tile[data-tile="${id}"]'); node.scrollIntoView({ block: 'center' }); const r = node.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height };`);
+  const drag = (from, to) => wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'tiles', parameters: { pointerType: 'mouse' }, actions: [
+    { type: 'pointerMove', duration: 0, x: Math.round(from[0]), y: Math.round(from[1]) }, { type: 'pointerDown', button: 0 },
+    { type: 'pointerMove', duration: 80, x: Math.round((from[0] + to[0]) / 2), y: Math.round((from[1] + to[1]) / 2) },
+    { type: 'pointerMove', duration: 80, x: Math.round(to[0]), y: Math.round(to[1]) }, { type: 'pointerUp', button: 0 }] }] });
+  const said = (id) => js(`return document.querySelector('.tb-tile[data-tile="${id}"] p').textContent;`);
+  const button = (name) => js(`[...document.querySelectorAll('.le-full button')].find((node) => node.textContent === ${JSON.stringify(name)}).click();`);
+  // The first panel takes the whole row, then goes back with undo; the second one stands in its place.
+  await js('const picker = document.querySelector(".le-full .le-picker"); picker.value = "panel:t0"; picker.dispatchEvent(new Event("change", { bubbles: true }));');
+  await button('Увесь ряд');
+  check((await said('panel:t0')).startsWith('12 з 12'), `the whole row: ${await said('panel:t0')}`);
+  await button('↶');
+  check((await said('panel:t0')).startsWith('4 з 12'), `undone: ${await said('panel:t0')}`);
+  let first = await box('panel:t0');
+  await drag([first.x + first.w - 2, first.y + first.h / 2], [first.x + first.w * 1.5, first.y + first.h / 2]);
+  const wide = await said('panel:t0');
+  check(/^[56] з 12/.test(wide), `the right edge: ${wide}`);
+  const second = await box('panel:t1');
+  first = await box('panel:t0');
+  await drag([second.x + 30, second.y + 30], [first.x + 32, first.y + 32]);
+  const [a, b] = [await box('panel:t1'), await box('panel:t0')];
+  check(a.y <= b.y && a.x <= first.x + 4, `the second panel first: ${JSON.stringify([a, b])}`);
+  await js('const field = [...document.querySelectorAll(".le-field")].find((node) => node.textContent.startsWith("Відступ згори")).querySelector("input"); field.value = "40"; field.dispatchEvent(new Event("change", { bubbles: true }));');
+  check((await said('panel:t1')).includes('відступ 40 px'), `room above: ${await said('panel:t1')}`);
+  await button('Зберегти');
+  await until('the places saved', async () => js('return document.querySelector(".le-full [role=status]").textContent.startsWith("Збережено");'));
+  const placed = await inPage(session, 'fetch("/api/v1/about-order").then((r) => r.json()).then((body) => arguments[0](body));', []);
+  check(placed.tiles['panel:t1'].above === 40 && placed.order.indexOf('panel:t1') < placed.order.indexOf('panel:t0'), `stored: ${JSON.stringify(placed)}`);
+  await button('Закрити конструктор');
+  errors = errors.concat(await visit(session, '/', '#share', 'free-tiles'));
+  await js('document.getElementById("about-desktop")?.scrollIntoView();');
+  const cards = () => js(`return Object.fromEntries([...document.querySelectorAll('.panels.is-tiled > .panel')].filter((card) => card.getClientRects().length).map((card) => [card.dataset.tile || card.className, [Math.round(card.getBoundingClientRect().left), Math.round(card.getBoundingClientRect().width), Math.round(card.getBoundingClientRect().top), getComputedStyle(card).marginTop]]));`);
+  await until('the panels on the page', async () => (await cards())['panel:t1']);
+  const page = await cards();
+  check(page['panel:t1'][3] === '40px' && (page['panel:t1'][2] < page['panel:t0'][2] || page['panel:t1'][0] < page['panel:t0'][0]), `the places on the page: ${JSON.stringify(page)}`);
+  check(page['panel:t0'][1] > page['panel:t1'][1], `the wide panel is wider: ${JSON.stringify(page)}`);
+  // Back to the usual look for the parts that follow.
+  await send('/api/v1/admin/about-order', { order: [], tiles: {} });
+  await send('/api/v1/admin/settings', settings);
+  if (errors.length) throw new Error(`free tiles: ${errors.join('; ')}`);
+}
+
 /** The backup way plays and says so (see `fallBack` in viewer.js). */
 async function backupWay(session, js) {
   await until('the backup way', async () => js('const video = document.getElementById("rewind-video"); return video?.dataset.fallback === "yes" && !video.hidden;'), 30000)
@@ -1432,7 +1489,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

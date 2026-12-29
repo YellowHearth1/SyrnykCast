@@ -1098,7 +1098,7 @@ function panelEditor(panel, remove, move) {
     el('button', { type: 'button', text: 'Нижче', 'aria-label': 'Перемістити панель нижче', onclick: () => move(1) }));
   const node = card('', field('Заголовок', title), pictureBox, textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), spellButton(text), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
     order, el('button', { class: 'danger', type: 'button', text: 'Прибрати панель', onclick: remove }));
-  node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked, image, image_alt: alt.value });
+  node.read = () => ({ id: panel.id || '', title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked, image, image_alt: alt.value });
   return node;
 }
 
@@ -1124,7 +1124,7 @@ function channelPanel() {
     el('button', { class: 'primary', type: 'button', text: 'Зберегти назву', onclick: () => saveSettings((next) => Object.assign(next, { site_name: name.value, tagline: tagline.value })) }));
   return [names, channelGoalsCard(), imageCard('Аватарка каналу', 'avatar', 'Буде обрізана до квадрата 256×256.', data.settings.channel_avatar), imageCard('Банер і фон каналу', 'banner', 'Показується, коли етеру немає, і над описом. Розмір 1600×400.', data.settings.channel_banner),
     el('h2', { text: 'Панелі під трансляцією' }), box,
-    el('div', { class: 'row' }, el('button', { type: 'button', text: 'Додати панель', onclick: () => { add({ title: '', text: '', link_url: '', link_title: '' }); draw(); } }),
+    el('div', { class: 'row' }, el('button', { type: 'button', text: 'Додати панель', onclick: () => { add({ id: crypto.getRandomValues(new Uint32Array(1))[0].toString(36), title: '', text: '', link_url: '', link_title: '' }); draw(); } }),
       el('button', { class: 'primary', type: 'button', text: 'Зберегти панелі', onclick: () => saveSettings((next) => { next.panels = editors.map((node) => node.read()); }) })),
     aboutOrderCard()];
 }
@@ -1133,23 +1133,41 @@ function channelPanel() {
 const ABOUT_CARDS = {
   cinema: 'Кінозал', support_board: 'Підтримка каналу', channel: 'Опис каналу, правила й ваші панелі', ratings: 'Рейтинги глядачів',
   fund_goal: 'Ціль збору', channel_goals: 'Цілі каналу', subscribers: 'Підписники', own_site: 'Ваш сайт', latest: 'Останнє відео й допис', site_qr: 'QR-код сайту',
+  // These stand with «Підтримка каналу» and with the description until the constructor moves them.
+  jar: 'Банка', envelope: 'Конверт ПриватБанку', goal_archive: 'Попередні збори', intro: 'Опис каналу й посилання', rules: 'Правила чату',
+  support_ukraine: 'Підтримайте оборону України',
 };
 
-/** «Порядок карток під етером» (В-575): where the built-in cards stand around the streamer's panels. */
+/** «Порядок карток під етером» (В-575): a plain list, and the constructor with sizes and free places. */
 function aboutOrderCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
-  api('/api/v1/about-order').then(({ order }) => {
+  const show = (placed) => {
+    const { order } = placed;
     const list = el('div', {});
+    const name = (id) => {
+      // After the constructor every panel has a place of its own, and this one is for the panels to come.
+      if (id === 'channel' && order.includes('intro')) return 'Панелі, які ви додасте пізніше';
+      return ABOUT_CARDS[id] || data.settings.panels.find((panel) => `panel:${panel.id}` === id)?.title || 'Панель';
+    };
     const draw = () => list.replaceChildren(...order.map((id, index) => el('div', { class: 'list-row' },
-      el('b', { class: 'grow', text: ABOUT_CARDS[id] || id }),
-      el('button', { type: 'button', class: 'ghost', text: 'Вище', 'aria-label': `Вище: ${ABOUT_CARDS[id] || id}`, disabled: index === 0, onclick: () => { order.splice(index - 1, 0, order.splice(index, 1)[0]); draw(); } }),
-      el('button', { type: 'button', class: 'ghost', text: 'Нижче', 'aria-label': `Нижче: ${ABOUT_CARDS[id] || id}`, disabled: index === order.length - 1, onclick: () => { order.splice(index + 1, 0, order.splice(index, 1)[0]); draw(); } }))));
+      el('b', { class: 'grow', text: name(id) }),
+      el('button', { type: 'button', class: 'ghost', text: 'Вище', 'aria-label': `Вище: ${name(id)}`, disabled: index === 0, onclick: () => { order.splice(index - 1, 0, order.splice(index, 1)[0]); draw(); } }),
+      el('button', { type: 'button', class: 'ghost', text: 'Нижче', 'aria-label': `Нижче: ${name(id)}`, disabled: index === order.length - 1, onclick: () => { order.splice(index + 1, 0, order.splice(index, 1)[0]); draw(); } }))));
     draw();
+    const open = el('button', { type: 'button', text: 'Відкрити конструктор', onclick: async () => {
+      open.disabled = true;
+      await import('./admin-tiles.js').then((module) => module.openTiles({ names: ABOUT_CARDS, settings: data.settings, placed, saved: show }))
+        .catch((error) => flash(`Конструктор не відкрився: ${error.message}. Оновіть сторінку й спробуйте ще раз.`, true));
+      open.disabled = false;
+    } });
     box.replaceChildren(
       el('p', { class: 'note', text: 'Так глядачі бачать картки під етером, згори донизу. Картку видно, лише коли вона ввімкнена у своєму розділі. «Підтримайте оборону України» стоїть першою чи останньою за власним вибором у розділі «Сайт».' }),
+      el('p', { class: 'note', text: 'У конструкторі картки й ваші панелі переставляються мишею чи пальцем: кожна стає в будь-яку колонку, має свою ширину й відступ згори.' }),
+      el('div', { class: 'row wrap' }, open),
       list,
       el('button', { class: 'primary', type: 'button', text: 'Зберегти порядок', onclick: () => run(() => api('/api/v1/admin/about-order', { method: 'PUT', body: { order } })) }));
-  }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
+  };
+  api('/api/v1/about-order').then(show).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   return card('Порядок карток під етером', box);
 }
 

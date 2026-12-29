@@ -210,6 +210,15 @@ code { font-family: ui-monospace, monospace; }
 .panel h3 { margin: 0 0 6px; font-size: 1.07rem; font-weight: 700; }
 .panel .panel-text { white-space: normal; }
 .panels .panel.is-wide { grid-column: 1 / -1; }
+/* The free grid (В-575, about-tiles.js): twelve columns while the streamer's places hold, then two
+   cards in a row, then one. It follows the width of the description, not of the window: beside the
+   chat it is narrow on a computer too. */
+.about.has-tiles { container-type: inline-size; }
+.panels.is-tiled { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.panels.is-tiled > .panel { grid-column: var(--tile-column, span 4); margin-top: var(--tile-above, 0); }
+@container (max-width: 900px) { .panels.is-tiled > .panel { grid-column: var(--tile-half, span 6); } }
+@container (max-width: 600px) { .panels.is-tiled > .panel { grid-column: 1 / -1; margin-top: 0; } }
+@media (max-width: 600px) { .panels.is-tiled > .panel { grid-column: 1 / -1; margin-top: 0; } }
 .panel-picture { display: block; max-width: 100%; height: auto; margin: 0 0 8px; border-radius: var(--radius); }
 .panel-picture-link { display: block; }
 .panel-picture-preview { display: block; max-width: 240px; height: auto; border-radius: var(--radius); }
