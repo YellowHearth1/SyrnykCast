@@ -8,6 +8,7 @@ pub mod flv;
 pub mod h264;
 pub mod live_window;
 pub mod mpegts;
+pub mod one_session;
 pub mod presets;
 pub mod probe;
 pub mod record;

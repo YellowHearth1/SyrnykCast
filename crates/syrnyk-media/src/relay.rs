@@ -5,6 +5,7 @@
 //! The session handling follows the single-socket design of str0m's `chat` example
 //! (<https://github.com/algesten/str0m>, MIT).
 
+use crate::one_session::alone;
 use crate::restream::{RestreamFrame, RestreamLink, SourceFrame};
 use crate::tcp::TcpDoor;
 use crate::transcode::{SERVER_RIDS, TapFrame, TranscodeLink};
@@ -533,6 +534,10 @@ struct Session {
     id: u64,
     role: Role,
     rtc: Rtc,
+    /// A step of this session failed in the program: nothing more is asked of it, it only goes.
+    broken: bool,
+    #[cfg(test)]
+    trap: bool,
     /// The address this session was given; packets for it keep arriving there after the relay
     /// announces another one to new sessions.
     announce: SocketAddr,
@@ -565,6 +570,9 @@ impl Session {
             id,
             role,
             rtc,
+            broken: false,
+            #[cfg(test)]
+            trap: false,
             announce,
             created: Instant::now(),
             connected: false,
@@ -656,6 +664,24 @@ impl Session {
             sent = true;
         }
         (sent, !self.backlog.is_empty())
+    }
+
+    /// Runs one step of this session. When the program fails in it, only this session ends.
+    fn step<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        if self.broken {
+            return None;
+        }
+        let done = alone(|| {
+            #[cfg(test)]
+            assert!(!self.trap, "a mistake made for the test");
+            work(self)
+        });
+        self.broken = done.is_none();
+        done
+    }
+
+    fn is_alive(&self) -> bool {
+        !self.broken && self.rtc.is_alive()
     }
 
     fn on_event(&mut self, event: Event, actions: &mut VecDeque<Action>) {
@@ -1142,7 +1168,7 @@ impl Relay {
                 }
                 Ok(Command::Close { id }) => {
                     if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
-                        session.rtc.disconnect();
+                        session.step(|session| session.rtc.disconnect());
                     }
                 }
                 Ok(Command::SetQuality { id, quality }) => {
@@ -1198,13 +1224,40 @@ impl Relay {
                 }
             }
         }
-        let offer = SdpOffer::from_sdp_string(offer).map_err(|_| RelayError::BadOffer)?;
         let strongest_kbps = self
             .layers
             .values()
             .map(|state| state.kbps)
             .max()
             .unwrap_or(0);
+        // The offer is a stranger's text, read before anything is known about them.
+        let (rtc, answer) =
+            alone(|| self.answer(offer, strongest_kbps)).unwrap_or(Err(RelayError::Negotiation))?;
+        if role == Role::Publisher {
+            for session in self
+                .sessions
+                .iter_mut()
+                .filter(|s| s.role == Role::Publisher)
+            {
+                session.step(|session| session.rtc.disconnect());
+            }
+            self.layers.clear();
+            // A new broadcaster starts clocks of its own: the forwarders begin anew.
+            self.end_restreams();
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut session = Session::new(id, role, rtc, self.config.announce);
+        session.quality = quality;
+        session.from = from;
+        self.sessions.push(session);
+        self.next_deadline = Instant::now();
+        Ok(StartedSession { id, answer })
+    }
+
+    /// Reads an offer and makes the connection that answers it.
+    fn answer(&self, offer: &str, strongest_kbps: u32) -> Result<(Rtc, String), RelayError> {
+        let offer = SdpOffer::from_sdp_string(offer).map_err(|_| RelayError::BadOffer)?;
         let mut rtc = Rtc::builder()
             .set_ice_lite(true)
             .clear_codecs()
@@ -1239,29 +1292,7 @@ impl Relay {
             .sdp_api()
             .accept_offer(offer)
             .map_err(|_| RelayError::Negotiation)?;
-        if role == Role::Publisher {
-            for session in self
-                .sessions
-                .iter_mut()
-                .filter(|s| s.role == Role::Publisher)
-            {
-                session.rtc.disconnect();
-            }
-            self.layers.clear();
-            // A new broadcaster starts clocks of its own: the forwarders begin anew.
-            self.end_restreams();
-        }
-        let id = self.next_id;
-        self.next_id += 1;
-        let mut session = Session::new(id, role, rtc, self.config.announce);
-        session.quality = quality;
-        session.from = from;
-        self.sessions.push(session);
-        self.next_deadline = Instant::now();
-        Ok(StartedSession {
-            id,
-            answer: answer.to_sdp_string(),
-        })
+        Ok((rtc, answer.to_sdp_string()))
     }
 
     /// Packets that arrived over TCP, handled like datagrams.
@@ -1278,9 +1309,35 @@ impl Relay {
     }
 
     fn on_packet(&mut self, datagram: &[u8], source: SocketAddr, proto: Protocol) {
-        let Ok(contents) = datagram.try_into() else {
+        let now = Instant::now();
+        // Anybody can send anything to the media port. Which session a packet is for is found out
+        // before it is anybody's, so a mistake there is nobody's end: the packet is only lost.
+        let Some(Some((index, input))) = alone(|| self.recipient(datagram, source, proto, now))
+        else {
             return;
         };
+        let session = &mut self.sessions[index];
+        self.routes.insert(source, session.id);
+        let (socket, batch, tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
+        let actions = &mut self.actions;
+        let deadline = session.step(|session| {
+            if session.rtc.handle_input(input).is_err() {
+                session.rtc.disconnect();
+            }
+            drive(session, socket, batch, tcp, actions)
+        });
+        self.next_deadline = self.next_deadline.min(deadline.unwrap_or(now));
+    }
+
+    /// The session a packet is for, and the packet as that session takes it.
+    fn recipient<'a>(
+        &self,
+        datagram: &'a [u8],
+        source: SocketAddr,
+        proto: Protocol,
+        now: Instant,
+    ) -> Option<(usize, Input<'a>)> {
+        let contents = datagram.try_into().ok()?;
         let routed = self.routes.get(&source).copied();
         // A session keeps the address it was given when the relay announces a new one.
         let announced = routed
@@ -1289,7 +1346,7 @@ impl Relay {
         let destination =
             local_destination(self.config.announce_local, source).unwrap_or(announced);
         let input = Input::Receive(
-            Instant::now(),
+            now,
             Receive {
                 proto,
                 source,
@@ -1297,27 +1354,11 @@ impl Relay {
                 contents,
             },
         );
+        let takes = |session: &Session| !session.broken && session.rtc.accepts(&input);
         let index = routed
-            .and_then(|id| {
-                self.sessions
-                    .iter()
-                    .position(|s| s.id == id && s.rtc.accepts(&input))
-            })
-            .or_else(|| self.sessions.iter().position(|s| s.rtc.accepts(&input)));
-        let Some(index) = index else { return };
-        self.routes.insert(source, self.sessions[index].id);
-        let session = &mut self.sessions[index];
-        if session.rtc.handle_input(input).is_err() {
-            session.rtc.disconnect();
-        }
-        let deadline = drive(
-            session,
-            &self.socket,
-            &mut self.batch,
-            self.tcp.as_mut(),
-            &mut self.actions,
-        );
-        self.next_deadline = self.next_deadline.min(deadline);
+            .and_then(|id| self.sessions.iter().position(|s| s.id == id && takes(s)))
+            .or_else(|| self.sessions.iter().position(takes))?;
+        Some((index, input))
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1328,16 +1369,16 @@ impl Relay {
                 MAX_IDLE
             };
         for session in &mut self.sessions {
-            if session.rtc.is_alive() && session.rtc.handle_input(Input::Timeout(now)).is_err() {
-                session.rtc.disconnect();
-            }
-            next = next.min(drive(
-                session,
-                &self.socket,
-                &mut self.batch,
-                self.tcp.as_mut(),
-                &mut self.actions,
-            ));
+            let (socket, batch, tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
+            let actions = &mut self.actions;
+            let deadline = session.step(|session| {
+                if session.rtc.is_alive() && session.rtc.handle_input(Input::Timeout(now)).is_err()
+                {
+                    session.rtc.disconnect();
+                }
+                drive(session, socket, batch, tcp, actions)
+            });
+            next = next.min(deadline.unwrap_or(now));
         }
         self.next_deadline = next;
     }
@@ -1533,19 +1574,20 @@ impl Relay {
         let params = self.layer_params();
         for viewer in self.sessions.iter_mut().filter(|s| s.role == Role::Viewer) {
             if frame.kind == MediaKind::Audio {
-                viewer.forward(frame, frame.rid);
+                viewer.step(|viewer| viewer.forward(frame, frame.rid));
                 continue;
             }
             // A listener gets the sound alone.
             if viewer.quality == QualityChoice::Audio {
                 continue;
             }
-            let mine = viewer.playable_layers(&ranked, &params);
-            // Nothing this browser plays: it gets the sound, and the page explains why.
-            let Some(wanted) = layer_for(viewer.quality, &mine) else {
-                continue;
-            };
-            viewer.forward(frame, wanted);
+            viewer.step(|viewer| {
+                let mine = viewer.playable_layers(&ranked, &params);
+                // Nothing this browser plays: it gets the sound, and the page explains why.
+                if let Some(wanted) = layer_for(viewer.quality, &mine) {
+                    viewer.forward(frame, wanted);
+                }
+            });
         }
     }
 
@@ -1558,7 +1600,9 @@ impl Relay {
         if viewer.quality == QualityChoice::Audio {
             return;
         }
-        let mine = viewer.playable_layers(&ranked, &params);
+        let mine = viewer
+            .step(|viewer| viewer.playable_layers(&ranked, &params))
+            .unwrap_or_default();
         let Some(layer) = layer_for(viewer.quality, &mine) else {
             return;
         };
@@ -1585,7 +1629,9 @@ impl Relay {
         let mut waiting = false;
         let mut sent = false;
         for session in &mut self.sessions {
-            let (did_send, still) = session.drain(now);
+            let (did_send, still) = session
+                .step(|session| session.drain(now))
+                .unwrap_or_default();
             sent |= did_send;
             waiting |= still;
         }
@@ -1613,29 +1659,36 @@ impl Relay {
         let Some(publisher) = self
             .sessions
             .iter_mut()
-            .find(|s| s.role == Role::Publisher && s.rtc.is_alive())
+            .find(|s| s.role == Role::Publisher && s.is_alive())
         else {
             return;
         };
         let Some(mid) = publisher.video_mid else {
             return;
         };
-        if let Some(mut writer) = publisher.rtc.writer(mid) {
-            // OBS may ignore the request; the short keyframe interval covers that case.
-            let _ = writer.request_keyframe(rid, KeyframeRequestKind::Pli);
-        }
+        publisher.step(|publisher| {
+            if let Some(mut writer) = publisher.rtc.writer(mid) {
+                // OBS may ignore the request; the short keyframe interval covers that case.
+                let _ = writer.request_keyframe(rid, KeyframeRequestKind::Pli);
+            }
+        });
     }
 
     fn housekeeping(&mut self) {
         let now = Instant::now();
         for session in &mut self.sessions {
             if !session.connected && now - session.created > CONNECT_TIMEOUT {
-                session.rtc.disconnect();
+                session.step(|session| session.rtc.disconnect());
             }
         }
-        let before = self.sessions.len();
-        self.sessions.retain(|session| session.rtc.is_alive());
-        if self.sessions.len() != before {
+        if self.sessions.iter().any(|session| !session.is_alive()) {
+            for session in self.sessions.extract_if(.., |session| !session.is_alive()) {
+                if session.broken {
+                    tracing::warn!(session = session.id, role = ?session.role, "one connection ended by a mistake of the program");
+                }
+                // What a failed step left half done may fail once more on its way out.
+                let _ = alone(|| drop(session));
+            }
             let alive: Vec<u64> = self.sessions.iter().map(|s| s.id).collect();
             self.routes.retain(|_, id| alive.contains(id));
         }
@@ -1896,6 +1949,49 @@ mod tests {
         change.apply().unwrap().0.to_sdp_string()
     }
 
+    /// The relay is one thread for everybody, so a mistake of the program in one connection must end
+    /// that connection and nothing else.
+    #[test]
+    fn a_mistake_in_one_connection_ends_only_that_one() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let ids: Vec<u64> = (0..3)
+            .map(|_| {
+                relay
+                    .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High, None)
+                    .unwrap()
+                    .id
+            })
+            .collect();
+        let left = |relay: &Relay| relay.sessions.iter().map(|s| s.id).collect::<Vec<_>>();
+        relay.tick(Instant::now());
+        relay.housekeeping();
+        assert_eq!(left(&relay), ids, "a healthy connection stays");
+
+        relay.sessions[1].trap = true;
+        relay.tick(Instant::now());
+        assert!(relay.sessions[1].broken && !relay.sessions[2].broken);
+        relay.housekeeping();
+        assert_eq!(left(&relay), [ids[0], ids[2]]);
+
+        // The same in every other step: a picture on its way, a quality, a goodbye.
+        relay.sessions[0].trap = true;
+        relay.pace_replays();
+        relay.housekeeping();
+        assert_eq!(left(&relay), [ids[2]]);
+        relay
+            .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High, None)
+            .expect("the place of a broken connection is free again");
+    }
+
     /// A real offer damaged at random: lines dropped, doubled or swapped, numbers made huge,
     /// bytes changed, the end cut off.
     fn damaged_offer(offer: &str, seed: u64) -> String {
@@ -1973,6 +2069,8 @@ mod tests {
                 } else {
                     Role::Viewer
                 };
+                // Asked directly first: the relay itself survives a mistake here and would hide it.
+                let _ = relay.answer(&offer, 0);
                 accepted += usize::from(
                     relay
                         .start_session(role, &offer, QualityChoice::High, None)
