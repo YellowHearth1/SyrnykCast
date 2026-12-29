@@ -133,7 +133,7 @@ Rules for an app (В-162, В-163, В-164):
 3. A `layout` value the app does not know must be skipped, not break it.
 4. `has_own_fonts` and `has_chat_background` say whether the streamer uploaded their own font or put a background under
    the chat (their rules are in `/theme.css`). The «Appearance» window shows the viewer switches for them only when they
-   exist.
+   exist. The places of badges before names that the streamer moved are in `/theme.css` alone, too.
 5. The streamer's own CSS and HTML do not reach the app: a native interface does not run them.
 6. The own look of a signed-in person the app takes from `/api/v1/me/appearance` by the same rules as the site, and saves
    its changes there (В-164). Fields the app cannot show (for example, `css`) it leaves as they are.

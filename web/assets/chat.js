@@ -138,6 +138,22 @@ function authorRoleBadge(message, role) {
   return roleBadge(role);
 }
 
+/**
+ * What stands before a name: the platform's logo, then the badges of the roles, the subscription and
+ * the achievements. The constructor of badges in the panel (admin-chat-marks.js) draws the same.
+ */
+export function nameMarks(message) {
+  return [
+    platformTag(message.platform),
+    message.is_owner ? authorRoleBadge(message, 'owner') : message.is_moderator ? authorRoleBadge(message, 'moderator') : null,
+    ...(message.badges || []).filter((badge) => ROLE_GLYPHS[badge]).map((badge) => authorRoleBadge(message, badge)),
+    message.subscription ? subscriptionBadge(message.subscription) : null,
+    // A follower of this site's channel (В-780), when nothing above already says more.
+    message.follows && !message.is_owner && !message.is_moderator && !message.subscription ? roleBadge('follower') : null,
+    ...(message.achievements || []).map(achievementBadge),
+  ].filter(Boolean);
+}
+
 /** The host of the first link in the text when it is outside the registry, otherwise null. */
 export function unsafeLinkHost(text, sites) {
   const found = text.match(/https?:\/\/[^\s]+/i);
@@ -929,13 +945,7 @@ export class Chat {
     const sent = new Date(message.sent_at_ms);
     node.append(...[
       Number.isFinite(message.sent_at_ms) ? el('time', { class: 'msg-time', dateTime: sent.toISOString(), text: clock.format(sent) }) : null,
-      platformTag(message.platform),
-      message.is_owner ? authorRoleBadge(message, 'owner') : message.is_moderator ? authorRoleBadge(message, 'moderator') : null,
-      ...(message.badges || []).filter((badge) => ROLE_GLYPHS[badge]).map((badge) => authorRoleBadge(message, badge)),
-      message.subscription ? subscriptionBadge(message.subscription) : null,
-      // A follower of this site's channel (В-780), when nothing above already says more.
-      message.follows && !message.is_owner && !message.is_moderator && !message.subscription ? roleBadge('follower') : null,
-      ...(message.achievements || []).map(achievementBadge),
+      ...nameMarks(message),
       message.avatar ? el('img', { class: 'avatar', src: `/avatars/${message.avatar}`, alt: '', loading: 'lazy', width: 18, height: 18 }) : null,
       author, ': ', ...(message.sticker ? [this.stickerSlot(message.sticker)] : message.clip ? [clipCard(message.clip)] : this.richText(message.text, message.own_emotes, message.links || [])),
     ].filter(Boolean));

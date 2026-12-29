@@ -93,7 +93,9 @@ async function saveSettings(change) {
     change(settings);
     return api('/api/v1/admin/settings', { method: 'PUT', body: settings });
   };
-  if (await run(save)) data = await api('/api/v1/admin/overview');
+  const saved = await run(save);
+  if (saved) data = await api('/api/v1/admin/overview');
+  return Boolean(saved);
 }
 
 /** Numbered steps written for someone who has never run a server (В-400). */
@@ -1591,7 +1593,7 @@ const toViewerLayout = (layout) => ({ font: layout.font, textScale: layout.text_
 
 async function lookPanel() {
   const look = window.syrnykLook;
-  const catalogue = await api('/api/v1/look');
+  const [catalogue, { chatMarksCard, placeSiteMarks }] = await Promise.all([api('/api/v1/look'), import('./admin-chat-marks.js')]);
   const s = data.settings;
   const state = { theme: s.theme, palette: s.palette ? { ...s.palette } : null, layout: { ...s.layout }, own: structuredClone(s.own_look) };
   const presetPalette = () => (catalogue.presets.find((preset) => preset.id === state.theme) || catalogue.presets[0]).palette;
@@ -1601,11 +1603,18 @@ async function lookPanel() {
   const colourBox = el('div', { class: 'stack' });
   const gallery = el('div', { class: 'swatches' });
 
+  /** The colours, letters and sizes being edited, on a sample of the chat. */
+  const dress = (sample) => {
+    look.setPalette(sample, colours());
+    paintPreviewNames(sample, colours());
+    look.setLayout(sample, toViewerLayout(state.layout));
+    return showOwnLook(sample, state.own, state.layout.font);
+  };
+  const updates = [];
   const refresh = () => {
-    look.setPalette(preview, colours());
-    paintPreviewNames(preview, colours());
-    look.setLayout(preview, toViewerLayout(state.layout));
-    showOwnLook(preview, state.own, state.layout.font);
+    dress(preview);
+    placeSiteMarks(preview, state.own.marks);
+    for (const update of updates) update();
     const found = look.problems(colours());
     problems.replaceChildren(...(found.length ? [el('p', { class: 'err', text: 'Деякі кольори важко читати. Глядачі зможуть змінити тему для себе, але краще виправити:' }),
       el('ul', { class: 'problems' }, ...found.map(([front, back, ratio]) => el('li', { text: `${CONTRAST_NAMES[front] || front} на «${CONTRAST_NAMES[back] || back}»: ${ratio}:1, потрібно щонайменше 4,5:1` })))]
@@ -1710,6 +1719,8 @@ async function lookPanel() {
       number('text_scale', 'Розмір інтерфейсу', [80, 160, 5], ' %'), number('chat_scale', 'Розмір тексту чату', [80, 220, 5], ' %'),
       number('radius', 'Заокруглення кутів', [0, 16, 1], ' px', '0 — гострі кути.'), select('density', 'Відстань між повідомленнями', DENSITY_NAMES)),
     ownLookCard(state.own, refresh),
+    chatMarksCard({ own: state.own, dress, save, updates, botName: s.bot_name,
+      changed: () => placeSiteMarks(preview, state.own.marks) }),
     card('Розташування', select('chat_side', 'Чат на широкому екрані', { right: 'Праворуч від відео, як на всіх платформах', below: 'Під відео, з вкладками', overlay: 'Поверх відео, напівпрозорий', left: 'Ліворуч від відео' }),
       el('p', { class: 'note', text: 'Глядачі можуть вибрати інше місце для себе. На телефоні у вертикальному положенні чат завжди під відео.' }),
       number('chat_width', 'Ширина чату', [260, 520, 10], ' px')),

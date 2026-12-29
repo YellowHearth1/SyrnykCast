@@ -44,9 +44,9 @@ screen), OBS updates by itself.
 
 ## The badge editor
 
-The platform logo and each role badge (owner, moderator, VIP, subscriber, channel member, verified account, bot) can be
-moved to the pixel, resized and rotated. While nothing is changed, the badges stand level with the capital letters of
-the name.
+The platform logo and each role badge (owner, moderator, VIP, subscriber, channel member, follower, verified account,
+bot) can be moved to the pixel, resized and rotated. While nothing is changed, the badges stand level with the capital
+letters of the name.
 
 1. Open **creator's panel → Чат на екрані**, card **«Конструктор значків»** (Badge editor) → **«Відкрити
    конструктор»** (Open the editor). It fills the whole window: a scene with sample messages on the left, hints on the
@@ -63,7 +63,8 @@ the name.
    level places (until saved, this can be undone with ↶).
 
 The offset is kept in fractions of the capital-letter height, so after the text size changes the badges stay in the
-same places relative to the name.
+same places relative to the name. The chat on the site itself has places of its own: **«Вигляд» → «Значки в чаті сайту»**
+([more](admin.md#вигляд-look)).
 
 | Shortcut | What it does |
 |---|---|

@@ -5010,6 +5010,14 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
     settings["layout"] =
         json!({"font": "serif", "text_scale": 500, "chat_side": "left", "radius": 6});
     settings["custom_css"] = json!(".topbar { outline: 1px solid red; }");
+    // Badges of the site's chat placed in the constructor (В-705): kept inside their ranges, and a
+    // name that is not a badge is refused rather than written into the style sheet.
+    settings["own_look"]["marks"] =
+        json!({"owner": {"dx": 900, "dy": -50, "scale": 150}, "vip": {"scale": 100}});
+    let mut unknown_mark = settings.clone();
+    unknown_mark["own_look"]["marks"] = json!({"x} body{display:none": {"dx": 1}});
+    let (status, _) = owner.put("/api/v1/admin/settings", unknown_mark).await;
+    assert!(matches!(status, 400 | 422), "{status}");
     let (status, body) = owner.put("/api/v1/admin/settings", settings.clone()).await;
     assert_eq!(status, 200, "{body}");
     let theme = text("/theme.css").await;
@@ -5019,6 +5027,7 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
         "--ui-scale: 1.6;",
         "--radius: 6px;",
         "ui-serif",
+        "> .badge.owner { transform: translate(calc(var(--cap-h, var(--cap-default)) * 1), calc(var(--cap-h, var(--cap-default)) * -0.5)) rotate(0deg) scale(1.5); }",
     ] {
         assert!(theme.contains(expected), "{expected} in {theme}");
     }
@@ -5026,6 +5035,7 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
         !theme.contains("outline"),
         "the custom CSS lives in its own file"
     );
+    assert!(!theme.contains(".badge.vip"), "{theme}");
     assert!(
         text("/").await.contains("data-chat=\"left\""),
         "the chosen chat position reaches the page"
@@ -9573,7 +9583,8 @@ async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
     changed["custom_css"] = json!(".co-name { letter-spacing: .05em; }");
     // A badge placed in the constructor (В-705) is kept inside its ranges; one that changes
     // nothing is forgotten, so the aligned look stays the default.
-    changed["marks"] = json!({"logo": {"dx": 500, "rotate": 30}, "vip": {"scale": 100}});
+    changed["marks"] =
+        json!({"logo": {"dx": 500, "rotate": 30}, "vip": {"scale": 100}, "follower": {"dy": -20}});
     assert_eq!(
         anonymous
             .put("/api/v1/admin/chat-overlay", changed.clone())
@@ -9597,7 +9608,10 @@ async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
     assert_eq!(saved["hidden_names"], json!(["Nightbot"]));
     assert_eq!(
         saved["marks"],
-        json!({"logo": {"dx": 100, "dy": 0, "scale": 100, "rotate": 30}})
+        json!({
+            "logo": {"dx": 100, "dy": 0, "scale": 100, "rotate": 30},
+            "follower": {"dx": 0, "dy": -20, "scale": 100, "rotate": 0}
+        })
     );
     expect(&mut listener, |frame| frame["t"] == "chat_overlay_changed").await;
     assert_eq!(
