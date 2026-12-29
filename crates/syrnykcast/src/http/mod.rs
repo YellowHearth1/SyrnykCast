@@ -62,6 +62,7 @@ mod tools;
 mod transcoding;
 mod tts;
 pub mod tunnel;
+mod turns;
 mod viewer_look;
 mod votes;
 
@@ -733,6 +734,10 @@ pub fn router(app: Arc<App>) -> Router {
             check_origin,
         ))
         .layer(middleware::from_fn(check_interface_language))
+        .layer(middleware::from_fn_with_state(
+            Arc::new(turns::Turns::default()),
+            turns::take_turn,
+        ))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),
             check_country,
