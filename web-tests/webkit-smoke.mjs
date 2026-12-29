@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { check, until, startProcess, UNNAMED, LOW_CONTRAST, startDriver, engineResults, ENGINE, ENGINE_NAME } from './support.mjs';
+import { check, until, startProcess, liveFacts, UNNAMED, LOW_CONTRAST, startDriver, engineResults, ENGINE, ENGINE_NAME } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const results = engineResults(root);
@@ -584,7 +584,8 @@ async function rtmpDoor(session) {
   const ffmpeg = spawnSync('ffmpeg', ['-version']);
   if (ffmpeg.status === 0) {
     const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
-    startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=30', '-f', 'lavfi', '-i', 'sine=d=30',
+    // It is stopped once everything about it has been seen: a slow browser gets all the time it needs.
+    const obs = startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=240', '-f', 'lavfi', '-i', 'sine=d=240',
       // B-frames, as OBS's x264 makes unless told otherwise: the studio warns the owner about them.
       '-c:v', 'libx264', '-preset', 'veryfast', '-bf', '2', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'flv', `rtmp://127.0.0.1:${rtmpPort}/live/${key}`], { env: process.env });
     await until('live over RTMP', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live);
@@ -601,7 +602,8 @@ async function rtmpDoor(session) {
     // WebKitGTK here has no WebRTC: the picture comes the backup way, the clip buffer's pieces.
     // Its media source plays H.264 with Opus only with gstreamer1.0-libav and -plugins-bad.
     // The other engines have it, so there the broadcast itself plays.
-    if (ENGINE !== 'webkit') await until('the RTMP broadcast playing', async () => js('return ["video", "rewind-video"].map((id) => document.getElementById(id)).some((video) => video?.videoWidth === 320 && video.currentTime > 1);'), 45000);
+    if (ENGINE !== 'webkit') await until('the RTMP broadcast playing', async () => js('return ["video", "rewind-video"].map((id) => document.getElementById(id)).some((video) => video?.videoWidth === 320 && video.currentTime > 1);'), 45000)
+      .catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await js(`return (${liveFacts})();`))}`); });
     else if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
     else console.log('webkit smoke: this browser plays no H.264 with Opus from a media source, the backup way is skipped');
 
@@ -609,6 +611,7 @@ async function rtmpDoor(session) {
     await until('the studio warning about B-frames', async () => js('const card = document.getElementById("health"); return !!card && !card.hidden && /B-кадри/.test(card.textContent);'), 30000);
     errors = errors.concat(await visit(session, '/admin#stream', '.card', 'admin-rtmp-live'));
     await until('the panel saying OBS sends', async () => js(`const card = ${card}; return !!card && /OBS надсилає етер/.test(card.textContent);`));
+    obs.kill('SIGKILL');
     await until('the end of the RTMP broadcast', async () => !(await (await fetch(`${base}/api/v1/status`)).json()).live, 40000);
   } else {
     console.log('webkit smoke: no FFmpeg, the RTMP broadcast is skipped');

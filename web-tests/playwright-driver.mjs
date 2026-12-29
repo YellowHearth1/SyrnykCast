@@ -5,6 +5,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { chromium, firefox } from 'playwright-core';
+import { withoutDecoder } from './support.mjs';
 
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 const port = Number(process.argv.find((argument) => argument.startsWith('--port=')).slice(7));
@@ -21,6 +22,7 @@ async function open() {
   // The language of the system, as WebKitGTK takes it: uk_UA.UTF-8 is uk-UA.
   const system = (process.env.LC_ALL || process.env.LANGUAGE || process.env.LANG || '').split(/[.:]/)[0].replace('_', '-');
   const context = await browser.newContext({ locale: /^[a-z]{2,3}(-[A-Z]{2})?$/.test(system) ? system : 'en-US', viewport: { width: 1280, height: 900 } });
+  if (process.env.NO_DECODER) await withoutDecoder(context);
   const id = randomUUID();
   const page = await context.newPage();
   // As WebDriver does by default: a question of the page is dismissed.

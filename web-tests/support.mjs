@@ -101,6 +101,17 @@ export function measureLatency(page, samples) {
 /** Says what a test could not check here; `scripts/check-browser.sh` names it among the skipped. */
 export const skip = (what) => console.log(`Пропущено: ${what}`);
 
+/** Runs in the page: what it knows about the live picture, for the report of a test that saw none. */
+export const liveFacts = () => ({
+  h264: globalThis.RTCRtpReceiver?.getCapabilities('video')?.codecs.filter(({ mimeType }) => /h264/i.test(mimeType)).map(({ sdpFmtpLine }) => /profile-level-id=(\w+)/.exec(sdpFmtpLine || '')?.[1] || '?'),
+  source: ['video/mp4; codecs="avc1.42c01f,opus"', 'video/mp4; codecs="avc1.42c01f"'].map((mime) => globalThis.MediaSource?.isTypeSupported(mime)),
+  live: [document.querySelector('#video').videoWidth, document.querySelector('#video').currentTime],
+  tracks: document.querySelector('#video').srcObject?.getTracks().map((track) => `${track.kind} ${track.muted ? 'muted' : 'flows'}`),
+  backup: [document.getElementById('rewind-video')?.dataset.fallback, document.getElementById('rewind-video')?.videoWidth],
+  words: [document.querySelector('#player-message:not([hidden])')?.textContent, document.querySelector('#rewind-note:not([hidden])')?.textContent],
+  quality: [...document.querySelectorAll('#quality option')].map((option) => option.textContent),
+});
+
 /**
  * How the viewer's page shows the broadcast: `direct` over WebRTC, or `backup` through the site when
  * the browser has no H.264 for WebRTC. So it is with Playwright's Firefox on a computer without a
@@ -108,15 +119,6 @@ export const skip = (what) => console.log(`Пропущено: ${what}`);
  */
 export async function livePicture(page, wait = 45_000) {
   let way = '';
-  const facts = () => page.evaluate(() => ({
-    h264: globalThis.RTCRtpReceiver?.getCapabilities('video')?.codecs.filter(({ mimeType }) => /h264/i.test(mimeType)).map(({ sdpFmtpLine }) => /profile-level-id=(\w+)/.exec(sdpFmtpLine || '')?.[1] || '?'),
-    source: ['video/mp4; codecs="avc1.42c01f,opus"', 'video/mp4; codecs="avc1.42c01f"'].map((mime) => globalThis.MediaSource?.isTypeSupported(mime)),
-    live: [document.querySelector('#video').videoWidth, document.querySelector('#video').currentTime],
-    tracks: document.querySelector('#video').srcObject?.getTracks().map((track) => `${track.kind} ${track.muted ? 'muted' : 'flows'}`),
-    backup: [document.getElementById('rewind-video')?.dataset.fallback, document.getElementById('rewind-video')?.videoWidth],
-    words: [document.querySelector('#player-message:not([hidden])')?.textContent, document.querySelector('#rewind-note:not([hidden])')?.textContent],
-    quality: [...document.querySelectorAll('#quality option')].map((option) => option.textContent),
-  }));
   await until('the live picture', async () => {
     way = await page.evaluate(() => {
       const live = document.querySelector('#video');
@@ -125,7 +127,7 @@ export async function livePicture(page, wait = 45_000) {
       return backup?.dataset.fallback === 'yes' && backup.videoWidth > 2 && backup.currentTime > 0 ? 'backup' : '';
     });
     return way;
-  }, wait).catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await facts().catch(String))}`); });
+  }, wait).catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await page.evaluate(liveFacts).catch(String))}`); });
   return way;
 }
 
