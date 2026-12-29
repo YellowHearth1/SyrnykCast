@@ -33,5 +33,9 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   lost sound comes a second time. On a narrow connection the stops every half a minute are gone.
 - **A bad network between OBS and the server:** the server asks OBS for what was lost. Before, every loss spoilt the
   picture for all viewers until the next keyframe.
+- **A connection that dies without a word** (the router reconnected, the phone slept) no longer leaves the chat standing: it
+  comes back by itself, and what was written and did not get through stays in the box. The chat and the alerts in OBS
+  show what they missed in the last 10 minutes. The server's connection to the YouTube chat comes back the same way:
+  before, it stayed silent after such a break until a restart.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.

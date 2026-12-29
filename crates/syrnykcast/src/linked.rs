@@ -189,6 +189,7 @@ async fn youtube_client(
     let config = YouTubeConfig {
         data_api_url: app.endpoints.youtube_api.clone(),
         grpc_url: app.endpoints.youtube_grpc.clone(),
+        ..YouTubeConfig::default()
     };
     Ok(Some(YouTubeClient::new(config, app.http.clone(), token)))
 }

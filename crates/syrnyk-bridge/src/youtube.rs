@@ -30,6 +30,14 @@ pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 /// Scope the linked account must grant.
 pub const SCOPE: &str = "https://www.googleapis.com/auth/youtube.force-ssl";
 
+/// How long YouTube has to take a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The system's own questions whether the other side is there: after this much silence, then this
+/// often, and after this many without an answer the connection is over.
+const PROBE_AFTER: Duration = Duration::from_secs(30);
+const PROBE_EVERY: Duration = Duration::from_secs(10);
+const PROBES: u32 = 3;
+
 const STREAM_METHOD: &str = "/youtube.api.v3.V3DataLiveChatMessageService/StreamList";
 /// How often the connector looks for a running broadcast; 720 units a day at most.
 const BROADCAST_POLL: Duration = Duration::from_secs(120);
@@ -49,6 +57,12 @@ pub struct YouTubeConfig {
     pub data_api_url: String,
     /// gRPC address.
     pub grpc_url: String,
+    /// How long the chat may say nothing before YouTube is asked whether it is still there.
+    pub ask_after: Duration,
+    /// How long YouTube has to answer that before the connection counts as dead.
+    pub answer_within: Duration,
+    /// Pause before the chat is read again after a break.
+    pub retry_after: Duration,
 }
 
 impl Default for YouTubeConfig {
@@ -56,6 +70,10 @@ impl Default for YouTubeConfig {
         Self {
             data_api_url: DATA_API_URL.into(),
             grpc_url: GRPC_URL.into(),
+            // A gRPC server may close a connection asked more often than every five minutes.
+            ask_after: Duration::from_secs(310),
+            answer_within: Duration::from_secs(20),
+            retry_after: STREAM_RETRY,
         }
     }
 }
@@ -70,6 +88,19 @@ pub struct YouTubeClient {
     live_chat_id: Arc<Mutex<Option<String>>>,
     /// Maps (channel id) to the id of its active ban, needed to lift it.
     bans: Arc<Mutex<HashMap<String, String>>>,
+}
+
+/// The error behind the end of a chat stream. A place that YouTube does not take is forgotten, so the
+/// next try reads the newest messages; after a break in the network it still holds.
+fn broken_off(status: &tonic::Status, page_token: &mut Option<String>) -> BridgeError {
+    use tonic::Code;
+    if matches!(
+        status.code(),
+        Code::InvalidArgument | Code::NotFound | Code::FailedPrecondition | Code::OutOfRange
+    ) {
+        *page_token = None;
+    }
+    BridgeError::Network(status.code().to_string())
 }
 
 fn author_from(details: proto::LiveChatMessageAuthorDetails) -> Option<ChatAuthor> {
@@ -595,8 +626,18 @@ impl YouTubeClient {
     }
 
     async fn channel(&self) -> Result<Channel, BridgeError> {
+        // YouTube speaks only when somebody writes, so a connection that died without a word, as when
+        // the router reconnects, looks like a quiet chat. The system asks the other side after half a
+        // minute of silence and finds that out within a minute; the question over HTTP/2 finds the
+        // rest, such as an answer that never left.
         let mut endpoint = Endpoint::from_shared(self.config.grpc_url.clone())
-            .map_err(|_| BridgeError::Unavailable("хибна адреса gRPC"))?;
+            .map_err(|_| BridgeError::Unavailable("хибна адреса gRPC"))?
+            .connect_timeout(CONNECT_TIMEOUT)
+            .tcp_keepalive(Some(PROBE_AFTER))
+            .tcp_keepalive_interval(Some(PROBE_EVERY))
+            .tcp_keepalive_retries(Some(PROBES))
+            .http2_keep_alive_interval(self.config.ask_after)
+            .keep_alive_timeout(self.config.answer_within);
         if self.config.grpc_url.starts_with("https://") {
             endpoint = endpoint
                 .tls_config(ClientTlsConfig::new().with_webpki_roots())
@@ -608,15 +649,16 @@ impl YouTubeClient {
             .map_err(|error| BridgeError::Network(error.to_string()))
     }
 
-    /// Streams one live chat until it ends or the connection drops.
+    /// Streams one live chat until it ends or the connection drops. `page_token` is where to go on
+    /// from, so that nothing written during a break is missed.
     async fn stream_chat(
         &self,
         live_chat_id: &str,
+        page_token: &mut Option<String>,
         events: &mpsc::Sender<BridgeEvent>,
     ) -> Result<(), BridgeError> {
         let channel = self.channel().await?;
         let mut grpc = tonic::client::Grpc::new(channel);
-        let mut page_token = None;
         loop {
             self.spend(YOUTUBE_STREAM_COST, QuotaUse::Essential).await?;
             grpc.ready()
@@ -636,16 +678,15 @@ impl YouTubeClient {
                 proto::LiveChatMessageListResponse,
             >::default();
             let path = PathAndQuery::from_static(STREAM_METHOD);
-            let mut stream = grpc
-                .server_streaming(request, path, codec)
-                .await
-                .map_err(|status| BridgeError::Network(status.code().to_string()))?
-                .into_inner();
+            let mut stream = match grpc.server_streaming(request, path, codec).await {
+                Ok(answer) => answer.into_inner(),
+                Err(status) => return Err(broken_off(&status, page_token)),
+            };
             loop {
                 match stream.message().await {
                     Ok(Some(response)) => {
                         if response.next_page_token.is_some() {
-                            page_token = response.next_page_token;
+                            *page_token = response.next_page_token;
                         }
                         for item in response.items {
                             if let Some(event) = parse_item(item)
@@ -659,7 +700,7 @@ impl YouTubeClient {
                         }
                     }
                     Ok(None) => break,
-                    Err(status) => return Err(BridgeError::Network(status.code().to_string())),
+                    Err(status) => return Err(broken_off(&status, page_token)),
                 }
             }
         }
@@ -667,6 +708,8 @@ impl YouTubeClient {
 
     /// Follows the channel's broadcasts until the event channel closes.
     pub async fn run(self, events: mpsc::Sender<BridgeEvent>) {
+        // The chat followed last and the place in it.
+        let mut place: (String, Option<String>) = (String::new(), None);
         while !events.is_closed() {
             let found = self.find_live_chat().await;
             let (connected, detail, wait) = match found {
@@ -680,13 +723,16 @@ impl YouTubeClient {
                     if events.send(connected).await.is_err() {
                         return;
                     }
-                    let result = self.stream_chat(&live_chat_id, &events).await;
+                    if place.0 != live_chat_id {
+                        place = (live_chat_id.clone(), None);
+                    }
+                    let result = self.stream_chat(&live_chat_id, &mut place.1, &events).await;
                     *self.live_chat_id.lock().await = None;
                     let detail = result.err().map_or_else(
                         || "трансляцію завершено".to_owned(),
                         |error| error.to_string(),
                     );
-                    (false, detail, STREAM_RETRY)
+                    (false, detail, self.config.retry_after)
                 }
                 Ok(None) => (
                     false,

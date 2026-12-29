@@ -44,6 +44,11 @@ months later, check it again: platform APIs change.
 - `liveChatBans.insert` and `delete` cost 200 units each.
 - `streamList` works over gRPC: `youtube.googleapis.com:443`, the service `youtube.api.v3.V3DataLiveChatMessageService`,
   the method `StreamList`, continued through `next_page_token`.
+- In a quiet chat the stream may stay silent for long (whether YouTube sends anything else then is not checked), so a
+  connection that died without a word cannot be told from it. Asking «are you still there» over HTTP/2 more often than every 5 minutes is not possible: a gRPC server by
+  default closes such a connection after two questions too many
+  ([gRPC](https://github.com/grpc/grpc/blob/master/doc/keepalive.md), checked 2026-12-29). So the system asks often (TCP
+  keepalive: after 30 s of silence, three times every 10 s), and HTTP/2 every 310 s.
 - So a day is enough for at most 500 YouTube messages or 50 bans, if nothing else is done.
 - The `insert` documentation names no maximum length. The code has a careful 200 characters; **this is an assumption**.
 
