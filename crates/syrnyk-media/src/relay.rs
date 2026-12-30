@@ -21,6 +21,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use str0m::change::SdpOffer;
 use str0m::format::Codec;
 use str0m::format::{CodecSpec, PayloadParams};
+use str0m::ice::StunMessage;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid, Rid};
 use str0m::net::{Protocol, Receive, TcpType};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
@@ -43,6 +44,11 @@ const MAX_IDLE_EMPTY: Duration = Duration::from_secs(1);
 /// Looking asks every connection, and thousands of packets a second arrive over UDP during a
 /// broadcast: after each of them, a few hundred silent connections cost more than the video.
 const TCP_POLL: Duration = Duration::from_millis(2);
+/// How often finished sessions are cleared away and the state is told, whatever the number of
+/// packets: both look at every session.
+const TIDY_EVERY: Duration = Duration::from_millis(20);
+/// The longest a session goes without a look at its clock, should it ask for none.
+const LONGEST_REST: Duration = Duration::from_secs(1);
 /// A forwarder's layer silent this long, while others come, counts as gone.
 const LAYER_GONE: Duration = Duration::from_secs(3);
 /// Keyframe requests sent to OBS at most this often per layer.
@@ -544,6 +550,9 @@ struct Session {
     /// announces another one to new sessions.
     announce: SocketAddr,
     created: Instant,
+    /// When this session's clock wants to be looked at; `None` once something was done in it since,
+    /// so that what came of it goes out.
+    due: Option<Instant>,
     connected: bool,
     /// Where a viewer's request came from, when the server told the relay.
     from: Option<IpAddr>,
@@ -581,6 +590,7 @@ impl Session {
             trap: false,
             announce,
             created: Instant::now(),
+            due: None,
             connected: false,
             from: None,
             video_mid: None,
@@ -679,6 +689,7 @@ impl Session {
         if self.broken {
             return None;
         }
+        self.due = None;
         let done = alone(|| {
             #[cfg(test)]
             assert!(!self.trap, "a mistake made for the test");
@@ -1043,6 +1054,9 @@ struct Relay {
     status: watch::Sender<RelayStatus>,
     sessions: Vec<Session>,
     routes: HashMap<SocketAddr, u64>,
+    /// The session of each name a stranger's first packet calls (the server's part of the ICE user
+    /// name in the answer).
+    names: HashMap<String, u64>,
     layers: HashMap<Option<Rid>, LayerState>,
     actions: VecDeque<Action>,
     next_id: u64,
@@ -1051,6 +1065,10 @@ struct Relay {
     next_deadline: Instant,
     /// When the TCP connections are looked at next; see [`TCP_POLL`].
     next_tcp: Instant,
+    /// When [`Relay::housekeeping`] is due; see [`TIDY_EVERY`].
+    next_tidy: Instant,
+    /// Whether a new viewer is still getting the kept pictures.
+    replaying: bool,
     /// The server's transcoder, when it makes the lighter layers.
     transcode: Option<TranscodeLink>,
     /// Counts the original's pictures offered to the transcoder, so it notices skipped ones.
@@ -1116,6 +1134,19 @@ fn baseline_pt<'a>(params: impl Iterator<Item = &'a PayloadParams>) -> Option<st
         .map(PayloadParams::pt)
 }
 
+/// The session's name in the first packet of a connection: a request of the ICE check, which carries
+/// «the server's name:the browser's name». Every other packet has another first byte (RFC 7983).
+fn called_name(datagram: &[u8]) -> Option<String> {
+    if *datagram.first()? > 3 {
+        return None;
+    }
+    let message = StunMessage::parse(datagram).ok()?;
+    if !message.is_binding_request() {
+        return None;
+    }
+    Some(message.split_username()?.0.to_owned())
+}
+
 /// True for a layer the server made rather than OBS.
 fn is_server_layer(rid: Option<Rid>) -> bool {
     rid.is_some_and(|rid| SERVER_RIDS.iter().any(|server| Rid::from(*server) == rid))
@@ -1144,6 +1175,7 @@ impl Relay {
             status,
             sessions: Vec::new(),
             routes: HashMap::new(),
+            names: HashMap::new(),
             layers: HashMap::new(),
             actions: VecDeque::new(),
             next_id: 1,
@@ -1151,6 +1183,8 @@ impl Relay {
             last_stats: Instant::now(),
             next_deadline: Instant::now(),
             next_tcp: Instant::now(),
+            next_tidy: Instant::now(),
+            replaying: false,
             transcode: None,
             tap_seq: 0,
             original_params: None,
@@ -1175,8 +1209,13 @@ impl Relay {
             }
             self.collect_made();
             self.flush_actions();
-            self.pace_replays();
-            self.housekeeping();
+            if self.replaying {
+                self.pace_replays();
+            }
+            if now >= self.next_tidy {
+                self.next_tidy = now + TIDY_EVERY;
+                self.housekeeping();
+            }
             let longest = if self.tcp.as_ref().is_some_and(TcpDoor::busy) {
                 TCP_POLL
             } else if self.sessions.is_empty() {
@@ -1261,7 +1300,7 @@ impl Relay {
             let viewers = self
                 .sessions
                 .iter()
-                .filter(|s| s.role == Role::Viewer)
+                .filter(|s| s.role == Role::Viewer && s.is_alive())
                 .count();
             if viewers >= self.config.max_viewers {
                 return Err(RelayError::Full);
@@ -1270,7 +1309,7 @@ impl Relay {
                 let same = self
                     .sessions
                     .iter()
-                    .filter(|s| s.role == Role::Viewer && s.from == Some(from))
+                    .filter(|s| s.role == Role::Viewer && s.from == Some(from) && s.is_alive())
                     .count();
                 if same >= VIEWERS_PER_ADDRESS {
                     return Err(RelayError::TooManyFromOneAddress);
@@ -1284,7 +1323,7 @@ impl Relay {
             .max()
             .unwrap_or(0);
         // The offer is a stranger's text, read before anything is known about them.
-        let (rtc, answer) = alone(|| self.answer(role, offer, strongest_kbps))
+        let (mut rtc, answer) = alone(|| self.answer(role, offer, strongest_kbps))
             .unwrap_or(Err(RelayError::Negotiation))?;
         if role == Role::Publisher {
             for session in self
@@ -1300,6 +1339,8 @@ impl Relay {
         }
         let id = self.next_id;
         self.next_id += 1;
+        let name = rtc.direct_api().local_ice_credentials().ufrag;
+        self.names.insert(name, id);
         let mut session = Session::new(id, role, rtc, self.config.announce);
         session.quality = quality;
         session.from = from;
@@ -1377,7 +1418,9 @@ impl Relay {
             return;
         };
         let session = &mut self.sessions[index];
-        self.routes.insert(source, session.id);
+        if self.routes.get(&source) != Some(&session.id) {
+            self.routes.insert(source, session.id);
+        }
         let (socket, batch, tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
         let actions = &mut self.actions;
         let deadline = session.step(|session| {
@@ -1386,10 +1429,29 @@ impl Relay {
             }
             drive(session, socket, batch, tcp, actions)
         });
-        self.next_deadline = self.next_deadline.min(deadline.unwrap_or(now));
+        self.rest(index, deadline, now);
     }
 
-    /// The session a packet is for, and the packet as that session takes it.
+    /// Lets a session rest until its clock asks for it; one that ended is cleared away at once.
+    fn rest(&mut self, index: usize, deadline: Option<Instant>, now: Instant) {
+        let session = &mut self.sessions[index];
+        if session.is_alive() {
+            let due = deadline.map_or(now, |at| at.min(now + LONGEST_REST));
+            session.due = Some(due);
+            self.next_deadline = self.next_deadline.min(due);
+        } else {
+            self.next_tidy = now;
+        }
+    }
+
+    /// Where a session is in the list, which is in the order they started.
+    fn place(&self, id: u64) -> Option<usize> {
+        self.sessions.binary_search_by_key(&id, |s| s.id).ok()
+    }
+
+    /// The session a packet is for, and the packet as that session takes it. A connection begins
+    /// with a packet that calls the session by its name, and from then on its address is known, so
+    /// what strangers send is dropped without asking every session.
     fn recipient<'a>(
         &self,
         datagram: &'a [u8],
@@ -1397,38 +1459,39 @@ impl Relay {
         proto: Protocol,
         now: Instant,
     ) -> Option<(usize, Input<'a>)> {
-        let contents = datagram.try_into().ok()?;
-        let routed = self.routes.get(&source).copied();
+        let called = called_name(datagram).and_then(|name| self.names.get(&name));
+        let id = called.or_else(|| self.routes.get(&source))?;
+        let index = self.place(*id)?;
+        let session = &self.sessions[index];
         // A session keeps the address it was given when the relay announces a new one.
-        let announced = routed
-            .and_then(|id| self.sessions.iter().find(|s| s.id == id))
-            .map_or(self.config.announce, |session| session.announce);
         let destination =
-            local_destination(self.config.announce_local, source).unwrap_or(announced);
+            local_destination(self.config.announce_local, source).unwrap_or(session.announce);
         let input = Input::Receive(
             now,
             Receive {
                 proto,
                 source,
                 destination,
-                contents,
+                contents: datagram.try_into().ok()?,
             },
         );
-        let takes = |session: &Session| !session.broken && session.rtc.accepts(&input);
-        let index = routed
-            .and_then(|id| self.sessions.iter().position(|s| s.id == id && takes(s)))
-            .or_else(|| self.sessions.iter().position(takes))?;
-        Some((index, input))
+        (!session.broken && session.rtc.accepts(&input)).then_some((index, input))
     }
 
+    /// Looks at the clock of every session that asked for it by now or in which something was done.
     fn tick(&mut self, now: Instant) {
-        let mut next = now
+        self.next_deadline = now
             + if self.sessions.is_empty() {
                 MAX_IDLE_EMPTY
             } else {
                 MAX_IDLE
             };
-        for session in &mut self.sessions {
+        for index in 0..self.sessions.len() {
+            let session = &mut self.sessions[index];
+            if let Some(due) = session.due.filter(|due| *due > now) {
+                self.next_deadline = self.next_deadline.min(due);
+                continue;
+            }
             let (socket, batch, tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
             let actions = &mut self.actions;
             let deadline = session.step(|session| {
@@ -1438,9 +1501,8 @@ impl Relay {
                 }
                 drive(session, socket, batch, tcp, actions)
             });
-            next = next.min(deadline.unwrap_or(now));
+            self.rest(index, deadline, now);
         }
-        self.next_deadline = next;
     }
 
     /// Each layer's codec parameters, as far as known.
@@ -1654,7 +1716,7 @@ impl Relay {
     fn replay_cache(&mut self, id: u64) {
         let ranked = self.ranked_layers();
         let params = self.layer_params();
-        let Some(viewer) = self.sessions.iter_mut().find(|s| s.id == id) else {
+        let Some(viewer) = self.place(id).map(|index| &mut self.sessions[index]) else {
             return;
         };
         if viewer.quality == QualityChoice::Audio {
@@ -1680,6 +1742,7 @@ impl Relay {
             layer,
             (realtime * REPLAY_SPEED).max(MIN_REPLAY_BYTES_PER_SECOND),
         );
+        self.replaying = true;
         self.next_deadline = Instant::now();
     }
 
@@ -1688,13 +1751,14 @@ impl Relay {
         let now = Instant::now();
         let mut waiting = false;
         let mut sent = false;
-        for session in &mut self.sessions {
+        for session in self.sessions.iter_mut().filter(|s| !s.backlog.is_empty()) {
             let (did_send, still) = session
                 .step(|session| session.drain(now))
                 .unwrap_or_default();
             sent |= did_send;
             waiting |= still;
         }
+        self.replaying = waiting;
         if sent {
             self.next_deadline = now;
         } else if waiting {
@@ -1751,6 +1815,7 @@ impl Relay {
             }
             let alive: Vec<u64> = self.sessions.iter().map(|s| s.id).collect();
             self.routes.retain(|_, id| alive.contains(id));
+            self.names.retain(|_, id| alive.contains(id));
         }
         let live = self
             .sessions
@@ -2037,6 +2102,7 @@ mod tests {
         assert_eq!(left(&relay), ids, "a healthy connection stays");
 
         relay.sessions[1].trap = true;
+        relay.sessions[1].due = None;
         relay.tick(Instant::now());
         assert!(relay.sessions[1].broken && !relay.sessions[2].broken);
         relay.housekeeping();
@@ -2044,12 +2110,84 @@ mod tests {
 
         // The same in every other step: a picture on its way, a quality, a goodbye.
         relay.sessions[0].trap = true;
-        relay.pace_replays();
+        relay.sessions[0].step(|session| session.rtc.disconnect());
         relay.housekeeping();
         assert_eq!(left(&relay), [ids[2]]);
         relay
             .start_session(Role::Viewer, &viewer_offer(), QualityChoice::High, None)
             .expect("the place of a broken connection is free again");
+    }
+
+    /// Whose packet it is must be told without asking every session: strangers can send thousands of
+    /// packets a second, and each viewer sends some as well.
+    #[test]
+    fn a_connection_is_known_by_its_name_and_then_by_its_address() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        // Two browsers one after another behind the same address, as after a page was opened again.
+        let address = SocketAddr::from(([192, 0, 2, 1], 5000));
+        let mut greeting = || {
+            let mut client = Rtc::builder()
+                .clear_codecs()
+                .enable_h264(true)
+                .build(Instant::now());
+            client.add_local_candidate(Candidate::host(address, "udp").unwrap());
+            let mut change = client.sdp_api();
+            change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+            let (offer, pending) = change.apply().unwrap();
+            let started = relay
+                .start_session(
+                    Role::Viewer,
+                    &offer.to_sdp_string(),
+                    QualityChoice::High,
+                    None,
+                )
+                .unwrap();
+            let answer = str0m::change::SdpAnswer::from_sdp_string(&started.answer).unwrap();
+            client.sdp_api().accept_answer(pending, answer).unwrap();
+            loop {
+                match client.poll_output().unwrap() {
+                    Output::Transmit(packet) => return packet.contents.to_vec(),
+                    Output::Timeout(at) => client.handle_input(Input::Timeout(at)).unwrap(),
+                    Output::Event(_) => {}
+                }
+            }
+        };
+        let (first, second) = (greeting(), greeting());
+        let whose = |relay: &Relay, packet: &[u8]| {
+            relay
+                .recipient(packet, address, Protocol::Udp, Instant::now())
+                .map(|(index, _)| index)
+        };
+        let media = [&[0x80, 0x60][..], &[1; 60]].concat();
+        assert_eq!(
+            whose(&relay, &media),
+            None,
+            "a stranger's packet is nobody's"
+        );
+        assert_eq!(whose(&relay, &first), Some(0));
+        relay.on_packet(&first, address, Protocol::Udp);
+        assert_eq!(whose(&relay, &media), Some(0), "the address is known now");
+        assert_eq!(
+            whose(&relay, &second),
+            Some(1),
+            "a name says more than an address"
+        );
+        relay.on_packet(&second, address, Protocol::Udp);
+        assert_eq!(whose(&relay, &media), Some(1));
+
+        relay.sessions[1].step(|session| session.rtc.disconnect());
+        relay.housekeeping();
+        assert_eq!((relay.names.len(), relay.routes.len()), (1, 0));
+        assert_eq!(whose(&relay, &second), None);
     }
 
     /// A real offer damaged at random: lines dropped, doubled or swapped, numbers made huge,
