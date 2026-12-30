@@ -39,6 +39,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A bad network between OBS and the server:** the server asks OBS for what was lost. Before, every loss spoilt the
   picture for all viewers until the next keyframe.
 - **The stream on Twitch and YouTube** comes back about 3 seconds after its connection breaks instead of 12.
+- **A busy chat** no longer slows a viewer's weak computer or phone down, and the logos of Twitch and YouTube in the
+  messages are not asked of the server each time anew. A phone's keyboard no longer hides the last messages.
 - **A changing home address:** the domain follows a new address within a minute or two instead of up to ten.
 - **A connection that dies without a word** (the router reconnected, the phone slept) no longer leaves the chat standing: it
   comes back by itself, and what was written and did not get through stays in the box. The chat and the alerts in OBS

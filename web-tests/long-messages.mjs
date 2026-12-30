@@ -234,6 +234,55 @@ async function testFlood(browser, cookie, sample) {
   await context.close();
 }
 
+/**
+ * A busy channel (В-706): twenty ordinary messages a second from three platforms. A slow processor
+ * draws several at once, in order, the newest is in view in every frame, and the logos in the
+ * messages ask the server for nothing.
+ */
+async function testQuickChat(browser, cookie, sample) {
+  const context = await ownerContext(browser, cookie, { viewport: { width: 1366, height: 900 } });
+  const page = await context.newPage();
+  watchConsole(page, 'quick chat', problems);
+  const sockets = [];
+  await page.routeWebSocket(/\/api\/v1\/ws$/, (ws) => { ws.connectToServer(); sockets.push(ws); });
+  await page.goto(base);
+  await page.waitForSelector('[data-connected=true] .composer input:not([disabled])');
+  await until('the chat socket', () => sockets.length > 0);
+  const platforms = ['syrnykcast', 'twitch', 'youtube'];
+  const send = (n) => sockets.at(-1).send(JSON.stringify({ t: 'message', message: { ...sample, id: `quick-${n}`, platform: platforms[n % 3], text: `швидке повідомлення ${n} ${'і ще трохи слів '.repeat(n % 12)}` } }));
+  // The first ones fetch the logos.
+  for (let n = 0; n < 6; n += 1) send(n);
+  await page.locator('#m-quick-5').waitFor();
+  await page.waitForTimeout(500);
+  if (engineName === 'chromium') await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  const pictures = [];
+  page.on('request', (request) => { if (new URL(request.url()).pathname.endsWith('.svg')) pictures.push(request.url()); });
+  await page.evaluate(() => {
+    const list = document.querySelector('.messages');
+    window.quick = { draws: 0, away: 0, stop: false };
+    new MutationObserver((changes) => { if (changes.some((change) => change.addedNodes.length)) window.quick.draws += 1; }).observe(list, { childList: true });
+    // After the frame's own work, when the messages are laid out: how far the bottom is.
+    const look = () => { setTimeout(() => { if (list.scrollHeight - list.scrollTop - list.clientHeight > 2) window.quick.away += 1; }); if (!window.quick.stop) requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  });
+  const said = 100;
+  for (let n = 6; n < 6 + said; n += 1) { send(n); await new Promise((resolve) => setTimeout(resolve, 50)); }
+  await page.locator(`#m-quick-${5 + said}`).waitFor({ state: 'attached' });
+  await page.waitForTimeout(500);
+  const seen = await page.evaluate(() => { window.quick.stop = true; return { ...window.quick, ids: [...document.querySelectorAll('.messages [id^="m-quick-"]')].map((node) => Number(node.id.slice(8))) }; });
+  check(seen.ids.length === 6 + said && seen.ids.every((id, at) => id === at), `the messages of a quick chat: ${seen.ids}`);
+  check(seen.away === 0, `the newest message was out of view in ${seen.away} frames`);
+  check(pictures.length === 0, `the logos in ${said} messages asked the server ${pictures.length} times: ${pictures[0]}`);
+  if (engineName === 'chromium') check(seen.draws < said * 0.8, `a slow processor drew ${said} messages in ${seen.draws} turns`);
+  console.log(`${engineName}${engineName === 'chromium' ? ' (processor ×6 slower)' : ''}: ${said} messages at 20 a second drawn in ${seen.draws} turns.`);
+  // Less room, as when a phone's keyboard opens: the newest message stays in view.
+  await page.setViewportSize({ width: 1366, height: 560 });
+  await page.waitForTimeout(500);
+  const away = await page.$eval('.messages', (list) => list.scrollHeight - list.scrollTop - list.clientHeight);
+  check(away <= 2, `the newest message went ${away} px out of view with the smaller window`);
+  await context.close();
+}
+
 /** The OBS chat shows a long message whole and stays quick in a flood. */
 async function testOverlay(browser, cookie, sample) {
   const context = await browser.newContext({ viewport: { width: 440, height: 1000 } });
@@ -255,11 +304,14 @@ async function testOverlay(browser, cookie, sample) {
   check(box.height <= 1 && box.right <= 441, `the long message is cut or leaves the OBS source: ${JSON.stringify(box)}`);
   await obs.screenshot({ path: join(results, `long-${engineName}-obs.png`) });
   const messages = floodMessages(sample, 400, 'obs-flood');
+  let entering = 0;
   for (let at = 0; at < messages.length; at += 40) {
+    entering = Math.max(entering, await obs.$$eval('.co-msg.co-new', (nodes) => nodes.length));
     for (const message of messages.slice(at, at + 40)) sockets.at(-1).send(JSON.stringify({ t: 'message', message }));
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   await obs.locator(`#co-obs-flood-${messages.length - 1}`).waitFor({ timeout: 20_000 });
+  check(entering <= 5, `${entering} messages come in with an entrance at once`);
   const shown = await obs.$$eval('.co-msg:not(.co-leaving)', (nodes) => nodes.length);
   const limitOnScreen = (await (await fetch(`${base}/api/v1/chat-overlay/settings`)).json()).max_messages;
   check(shown <= limitOnScreen, `the OBS chat keeps ${shown} messages, more than ${limitOnScreen}`);
@@ -282,6 +334,7 @@ async function main() {
   await testHeavyMessages(browser, cookie, 'desktop', { viewport: { width: 1366, height: 900 } });
   check(sample, 'the long message is missing from the history');
   await testFlood(browser, cookie, sample);
+  await testQuickChat(browser, cookie, sample);
   await testOverlay(browser, cookie, sample);
   await browser.close();
   check(problems.length === 0, `browser errors:\n${problems.join('\n')}`);
