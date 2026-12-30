@@ -102,13 +102,15 @@ function setupGamePicker() {
   field.addEventListener('input', () => {
     chosenGameId = null;
     clearTimeout(timer);
+    // Whatever was asked before is no longer wanted, also when nothing is asked now.
+    const request = ++latest;
     const query = field.value.trim();
     if (query.length < MIN_SEARCH_CHARS || /^https?:/i.test(query)) { closeGameResults(); return; }
-    const request = ++latest;
     timer = setTimeout(async () => {
       try {
         const found = await api(`/api/v1/admin/games/search?q=${encodeURIComponent(query)}`);
-        if (request === latest) showGameResults(found);
+        // A game may have been chosen, or the form saved, while the answer was on its way.
+        if (request === latest && field.value.trim() === query && document.activeElement === field) showGameResults(found);
       } catch { closeGameResults(); }
     }, SEARCH_DELAY_MS);
   });
@@ -158,7 +160,14 @@ async function loadSanctions() {
   const items = rows.map((row) => el('div', { class: 'list-row' },
     el('div', { class: 'grow' }, el('b', { text: row.display_name }),
       el('div', { class: 'note', text: `${row.kind === 'ban' ? 'Бан' : `Таймаут до ${formatTime(row.expires_at)}`} · ${row.reason} · ${row.created_by}` })),
-    el('button', { type: 'button', text: 'Зняти', onclick: async () => { await api(`/api/v1/mod/sanctions/${row.id}/lift`, { method: 'POST' }); loadSanctions(); } })));
+    el('button', { type: 'button', text: 'Зняти', onclick: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try { await api(`/api/v1/mod/sanctions/${row.id}/lift`, { method: 'POST' }); loadSanctions(); } catch (error) {
+        button.disabled = false;
+        button.after(el('span', { class: 'err', role: 'alert', text: error.message }));
+      }
+    } })));
   $('#sanctions').replaceChildren(...(items.length ? items : [el('p', { class: 'note', text: 'Активних покарань немає.' })]));
 }
 

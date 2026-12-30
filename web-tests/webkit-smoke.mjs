@@ -980,6 +980,18 @@ async function panelTwice(session) {
   await new Promise((resolve) => setTimeout(resolve, 1800));
   const shown = await js('return [document.getElementById("panel-title")?.textContent, document.getElementById("panel").textContent.includes("Додати правило")];');
   check(shown[0] === 'Цитати' && !shown[1], `the section opened last: ${JSON.stringify(shown)}`);
+  // The Studio: games found for words already erased do not come up.
+  errors = errors.concat(await visit(session, '/studio', '.studio-main', 'studio-late-answers'));
+  await js(`const real = window.fetch; const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = (url, options) => (String(url).includes('/games/search?q=hit') ? new Promise((next) => setTimeout(next, 700)).then(() => answer({ available: true, results: [{ id: 'x', title: 'Hitman', status: '', tone: '' }] }))
+      : real(url, options));
+    const field = document.getElementById('game'); field.focus();
+    const type = (text) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); };
+    type('hitman'); setTimeout(() => type(''), 600);`);
+  await new Promise((resolve) => setTimeout(resolve, 1900));
+  check(await js('return document.getElementById("game-results").hidden;'), 'games found for erased words came up');
+  await js(`const field = document.getElementById('game'); field.value = 'hitman'; field.dispatchEvent(new Event('input', { bubbles: true }));`);
+  await until('the games found', async () => js('return document.querySelector("#game-results button")?.textContent === "Hitman";'));
   if (errors.length) throw new Error(`the panel in two windows: ${errors.join('; ')}`);
 }
 
