@@ -17892,6 +17892,133 @@ async fn a_broken_obs_connection_goes_on_as_the_same_broadcast() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_game_and_a_marked_moment_become_chapters_of_the_recording() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let marker = "/api/v1/mod/marker";
+    let play = async |game: &str| {
+        let body =
+            json!({"title": "Етер", "game": game, "game_url": "", "game_description": "Гра"});
+        let (status, answer) = owner.put("/api/v1/admin/stream", body).await;
+        assert_eq!(status, 200, "{answer}");
+    };
+    let mut chat = owner.socket().await;
+    let mut say = async |text: &str| {
+        let frame = json!({"t": "send", "text": text}).to_string();
+        chat.send(Message::Text(frame.into())).await.unwrap();
+        expect(&mut chat, |frame| {
+            frame["t"] == "notice" || frame["t"] == "error"
+        })
+        .await["t"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    play("Hitman").await;
+    // Nothing is on the air: there is nothing to mark.
+    assert_eq!(owner.post(marker, json!({"name": "рано"})).await.0, 400);
+    assert_eq!(say("/marker рано").await, "error");
+
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let door = json!({"enabled": true, "port": port, "tls": false, "tls_port": port + 1});
+    let door = owner.put("/api/v1/admin/rtmp-ingest", door).await;
+    assert_eq!(door.0, 200, "{door:?}");
+    let key = owner.get("/api/v1/admin/overview").await.1["stream_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut obs = broadcaster_to(&format!("rtmp://127.0.0.1:{port}/live/{key}"), 60, false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let since = loop {
+        let status = owner.get("/api/v1/status").await.1;
+        if status["live"] == true {
+            break status["live_since_ms"].as_i64().unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline, "{status}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    // Broadcasts are not recorded: a mark would never be seen.
+    assert_eq!(say("/marker марно").await, "error");
+    let mut chosen = owner.get("/api/v1/admin/recordings").await.1["settings"].clone();
+    chosen["enabled"] = json!(true);
+    assert_eq!(owner.put("/api/v1/admin/recordings", chosen).await.0, 200);
+
+    // A recording that began ten minutes ago, so the marks fall into its middle.
+    let started = since - 600_000;
+    let folder = h
+        .app
+        .config
+        .data_dir
+        .join("recordings")
+        .join(started.to_string());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("parts.csv"), "part-00000.mp4,0,900\n").unwrap();
+    std::fs::write(folder.join("part-00000.mp4"), "x").unwrap();
+    h.app
+        .db
+        .run(move |db| {
+            db.execute(
+                "INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes, keep)
+                 VALUES (900, ?1, 'Етер', ?2, 0, 10, 1)",
+                rusqlite::params![started.to_string(), started],
+            )
+        })
+        .await
+        .unwrap();
+    let visitor = Browser::new(&h.base);
+    let chapters = async || {
+        let answer = visitor.get("/api/v1/recordings/900/parts").await.1;
+        let chapters = answer["chapters"].as_array().unwrap().clone();
+        for chapter in &chapters {
+            let at = chapter["at"].as_f64().unwrap();
+            assert!((590.0..=640.0).contains(&at), "{answer}");
+        }
+        chapters
+            .iter()
+            .map(|chapter| {
+                let name = chapter["name"].as_str().unwrap().to_owned();
+                (chapter["game"] == true, name)
+            })
+            .collect::<Vec<_>>()
+    };
+    let game = |name: &str| (true, name.to_owned());
+    let moment = |name: &str| (false, name.to_owned());
+    assert_eq!(chapters().await, [game("Hitman")]);
+    // Saving the same game again changes nothing, another one begins a chapter.
+    play("Hitman").await;
+    play("Stalker").await;
+    assert_eq!(chapters().await, [game("Hitman"), game("Stalker")]);
+
+    assert_eq!(say("/marker перша   перемога").await, "notice");
+    let (status, slip) = owner.post(marker, json!({"name": "помилка"})).await;
+    assert_eq!(status, 200, "{slip}");
+    let shown = chapters().await;
+    assert!(shown.contains(&moment("перша перемога")) && shown.contains(&moment("помилка")));
+    let own = format!("{marker}/{}", slip["at"]);
+    let delete = reqwest::Method::DELETE;
+    assert_eq!(visitor.json(delete.clone(), &own, None).await.0, 401);
+    assert_eq!(owner.json(delete.clone(), &own, None).await.0, 200);
+    assert_eq!(owner.json(delete, &own, None).await.0, 404);
+    let shown = chapters().await;
+    assert!(shown.contains(&moment("перша перемога")) && !shown.contains(&moment("помилка")));
+    assert_eq!(visitor.post(marker, json!({"name": "чуже"})).await.0, 401);
+    obs.kill().unwrap();
+    obs.wait().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_broadcast_cut_off_with_the_power_ends_when_it_was_last_seen() {
     let h = harness().await;
     let hour = 60 * 60 * 1_000_i64;

@@ -12,6 +12,13 @@
 @media (max-width: 480px) { .recording-cover { width: 104px; } }
 .recording-item .grow { flex: 1; min-width: 0; }
 .recording-item b, .recording-item small { display: block; overflow-wrap: anywhere; }
+.recording-chapters-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.recording-chapters h3 { margin: 0; font-size: 1rem; }
+.recording-chapters ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 8px; max-height: 260px; overflow-y: auto; }
+.recording-chapter { display: grid; gap: 2px; align-content: center; justify-items: start; width: 100%; height: 100%; padding: 8px 12px; text-align: start; }
+.recording-chapter span { overflow-wrap: anywhere; }
+.recording-chapter small { font-variant-numeric: tabular-nums; }
+.recording-chapter[aria-current] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .recording-chat summary { cursor: pointer; font-weight: 600; }
 .recording-chat-list { height: 300px; margin-top: 8px; padding: 8px 12px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line, #8884); border-radius: var(--radius, 8px); }
 .recording-line { margin: 0; padding: 2px 0; overflow-wrap: anywhere; }

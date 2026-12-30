@@ -17,6 +17,14 @@ recording». It is off by default, because on the site a new viewer sees only th
 the stream. Deleted and hidden messages are not there. The chat stays beside the recording for as long as the site keeps
 it («Налаштування» (Settings) → «Скільки зберігати чат» (How long to keep the chat)).
 
+**Chapters** stand under the player: press one and the recording goes on from there. A new game begins a chapter by
+itself, and you mark an interesting moment while it is on: with the button **«Позначити момент»** (Mark the moment) in
+the Studio or with the command `/marker first win` in the site's chat (the name is optional). The mark is put ten seconds
+earlier, because the moment is over by the time you mark it. The Studio offers to take back a mark just made. Everyone
+who sees the recording sees the names of its chapters. Those allowed to manage the stream can mark moments. **«Copy the
+list»** gives the chapters as lines «time name»: paste them into a video's description on YouTube, and it has the
+chapters too. A recording of one game with nothing marked has no chapters.
+
 Recordings are off by default.
 
 ## What you need

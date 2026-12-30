@@ -1,6 +1,7 @@
 // Streamer's tools that act on all platforms at once.
 import { api, el, $ } from './common.js';
 import { raidGuardForm } from './chat-shield.js';
+import { momentForm } from './studio-moment.js';
 import { stickerBansForm } from './sticker-bans.js';
 
 const NAMES = { twitch: 'Twitch', youtube: 'YouTube', syrnykcast: 'Сайт' };
@@ -96,7 +97,7 @@ function filmModeForm() {
 export function setupTools(viewer) {
   const can = (permission) => viewer.permissions.includes(permission);
   const owner = viewer.roles?.includes('owner');
-  const parts = [owner ? filmModeForm() : null, can('manage_stream') ? announcementForm() : null, can('manage_bot') ? modesForm() : null, can('manage_bot') ? raidGuardForm() : null, can('delete_messages') ? stickerBansForm() : null, can('ban') ? clearForm() : null].filter(Boolean);
+  const parts = [owner ? filmModeForm() : null, can('manage_stream') ? announcementForm() : null, can('manage_stream') ? momentForm() : null, can('manage_bot') ? modesForm() : null, can('manage_bot') ? raidGuardForm() : null, can('delete_messages') ? stickerBansForm() : null, can('ban') ? clearForm() : null].filter(Boolean);
   const box = $('#tools');
   box.hidden = !parts.length;
   $('#tools-body').replaceChildren(...parts);

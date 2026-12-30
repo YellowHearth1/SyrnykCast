@@ -7,9 +7,9 @@ use crate::linked::load_account;
 use crate::moderation::{self, PlatformResult, Target};
 use crate::people::{self, Viewer};
 use crate::user_tools::{Links, Person, Rights, tools_for};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
@@ -34,6 +34,8 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/mod/announce", post(announce))
         .route("/api/v1/mod/clear-chat", post(clear_chat))
         .route("/api/v1/mod/chat-modes", put(chat_modes))
+        .route("/api/v1/mod/marker", post(mark_moment))
+        .route("/api/v1/mod/marker/{at}", delete(unmark_moment))
         .route(
             "/api/v1/mod/raid-guard",
             get(raid_guard).post(set_raid_guard),
@@ -588,6 +590,43 @@ async fn chat_modes(
     app.audit(&actor.display_name, "chat_modes", "chat", "")
         .await?;
     Ok(Json(json!({ "results": results })))
+}
+
+#[derive(Deserialize)]
+struct Moment {
+    #[serde(default)]
+    name: String,
+}
+
+/// Marks the moment on the air: it becomes a chapter of the recording.
+async fn mark_moment(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(moment): Json<Moment>,
+) -> ApiResult<Json<Value>> {
+    let actor = require_permission(&app, &headers, Permission::ManageStream).await?;
+    let at = crate::chapters::mark(&app, &moment.name)
+        .await
+        .map_err(|error| match error {
+            crate::chapters::MarkError::Internal(error) => ApiError::from(error),
+            refused => ApiError::BadRequest(refused.to_string()),
+        })?;
+    app.audit(&actor.display_name, "moment_marked", "stream", "")
+        .await?;
+    Ok(Json(json!({ "at": at })))
+}
+
+async fn unmark_moment(
+    State(app): State<Arc<App>>,
+    Path(at): Path<i64>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    require_permission(&app, &headers, Permission::ManageStream).await?;
+    if crate::chapters::unmark(&app, at).await? {
+        Ok(Json(json!({ "ok": true })))
+    } else {
+        Err(ApiError::NotFound)
+    }
 }
 
 #[derive(Deserialize)]

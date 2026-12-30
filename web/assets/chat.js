@@ -1179,7 +1179,7 @@ export class Chat {
     const name = t('commandName');
     const all = [
       ['ban', `/ban ${name}`], ['timeout', `/timeout ${name} 10m`], ['lift_sanctions', `/unban ${name}`],
-      ['manage_roles', `/mod ${name}`], ['manage_roles', `/vip ${name}`], ['ban', '/clear'], ['manage_bot', '/slow 30'],
+      ['manage_roles', `/mod ${name}`], ['manage_roles', `/vip ${name}`], ['ban', '/clear'], ['manage_bot', '/slow 30'], ['manage_stream', '/marker'],
     ];
     const offered = all.filter(([permission, usage]) => this.can(permission) && usage.startsWith(text.toLowerCase())).map(([, usage]) => usage);
     return offered.length ? t('commandHint').replace('{commands}', offered.join(' · ')) : '';

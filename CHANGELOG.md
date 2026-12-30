@@ -18,6 +18,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.
+- **Chapters of a recording:** a new game begins one by itself, and the streamer marks a moment with a button in the
+  Studio or `/marker` in the chat.
 - **The player on other sites:** the owner names the sites, and they show the stream in a frame.
 - **The next stream** goes into a viewer's calendar.
 - **The state of the server:** its processor, memory and network over the last hour, and the latest troubles, in the

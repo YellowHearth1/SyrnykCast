@@ -849,6 +849,7 @@ async fn save_stream(
     settings.sanitize();
     app.save_setting("site", &settings).await?;
     store_settings(&app, settings);
+    crate::chapters::note_game(&app, false).await;
     app.audit(&actor.display_name, "stream_info", "stream", "")
         .await?;
     app.publish(crate::app::ServerEvent::Status {

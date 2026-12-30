@@ -15,6 +15,7 @@ pub mod ban_evasion;
 pub mod buy_me_a_coffee;
 pub mod channel_friends;
 pub mod channel_goals;
+pub mod chapters;
 pub mod chat;
 pub mod chat_admission;
 pub mod chat_clip;
