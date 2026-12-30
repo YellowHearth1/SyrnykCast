@@ -1311,6 +1311,16 @@ async fn harness_configured(
     }
 }
 
+/// Every test has a folder of its own of some 2 MB, and there are many tests. The folder of a failed
+/// one stays, to look into.
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.data_dir);
+        }
+    }
+}
+
 struct Browser {
     client: reqwest::Client,
     base: String,

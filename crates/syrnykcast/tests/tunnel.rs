@@ -40,6 +40,16 @@ struct Doors {
     tunnel: String,
     local: String,
     client: reqwest::Client,
+    data_dir: std::path::PathBuf,
+}
+
+/// The folder of a failed test stays, to look into.
+impl Drop for Doors {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.data_dir);
+        }
+    }
 }
 
 /// A site with the Cloudflare tunnel on, its country database loaded, and all three listeners.
@@ -72,6 +82,7 @@ async fn site() -> (Arc<App>, Doors) {
         public: serve(syrnykcast::http::router(Arc::clone(&app))).await,
         tunnel: serve(syrnykcast::http::tunnel::router(Arc::clone(&app))).await,
         local: serve(syrnykcast::http::local::router(Arc::clone(&app))).await,
+        data_dir,
         client: reqwest::Client::builder()
             .redirect(Policy::none())
             .build()

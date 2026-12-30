@@ -84,6 +84,15 @@ async fn site(trusted_proxy: bool) -> Site {
     }
 }
 
+/// The folder of a failed test stays, to look into.
+impl Drop for Site {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.data_dir);
+        }
+    }
+}
+
 impl Site {
     /// One request as it arrives from Caddy: the status, the page and the pass code it sets.
     async fn visit(
