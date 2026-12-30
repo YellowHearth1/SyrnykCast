@@ -5,6 +5,7 @@ import { guardRegion } from './region-gate.js';
 import { $, api, setIcon } from './common.js';
 import { t } from './i18n.js';
 import { Player } from './player.js';
+import { playableLayers } from './codecs.js';
 
 /** How often the frame asks whether the channel is live; the spread keeps many frames apart. */
 const STATUS_MS = 10_000;
@@ -46,6 +47,10 @@ async function refresh() {
     $('#live-pill').textContent = t('live');
     site.textContent = status.live && status.title ? status.title : t('embedOpenSite');
     site.title = t('embedOpenSite');
+    // The frame is often small, so the player asks only for as much picture as fits into it.
+    const { layers, reason } = playableLayers(status);
+    player.setUnplayable(reason);
+    if (status.live) player.setLayers(layers);
     player.setLive(status.live, status.returning);
   }
   setTimeout(refresh, STATUS_MS * (0.75 + Math.random() * 0.5));
