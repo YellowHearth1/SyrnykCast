@@ -349,10 +349,12 @@ pub fn parse_gateway(routes: &str) -> Option<Ipv4Addr> {
     })
 }
 
-/// Reads the external address from a NAT-PMP answer (RFC 6886).
+/// Reads the external address from a NAT-PMP answer (RFC 6886). A router without a line at the
+/// moment answers `0.0.0.0`, which is no address.
 #[must_use]
 pub fn parse_nat_pmp(answer: &[u8]) -> Option<Ipv4Addr> {
     match answer {
+        [0, 128, 0, 0, _, _, _, _, 0, 0, 0, 0, ..] => None,
         [0, 128, 0, 0, _, _, _, _, a, b, c, d, ..] => Some(Ipv4Addr::new(*a, *b, *c, *d)),
         _ => None,
     }
@@ -1829,6 +1831,11 @@ mod tests {
             parse_nat_pmp(&[0, 128, 0, 3, 0, 0, 0, 1, 1, 2, 3, 4]),
             None,
             "an error result has no address"
+        );
+        assert_eq!(
+            parse_nat_pmp(&[0, 128, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]),
+            None,
+            "a router that waits for its line has none either"
         );
     }
 

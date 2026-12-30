@@ -79,7 +79,7 @@ function dyndnsCard(dyndns, domain, manual) {
   const address = dyndns.address ? `${fill('netDyndnsAddress', { address: dyndns.address })} ` : '';
   return card(title, ...block.nodes,
     el('p', { class: 'note', text: address + fill('netDyndnsChecked', { domain, minutes: manual.dyndns_every_minutes, when: when(dyndns.checked_ms) }) }),
-    el('p', { class: 'note', text: t('netDyndnsRestart') }),
+    el('p', { class: 'note', text: t('netDyndnsVideo') }),
     manualPanel({
       did: [[t('netDyndnsService'), manual.dyndns_provider], [t('netDyndnsRecord'), `A ${domain}`],
         [t('netDyndnsEvery'), manual.dyndns_every_minutes], [t('netTokenFile'), manual.dyndns_token_file]],

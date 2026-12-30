@@ -1,10 +1,10 @@
 //! Dynamic DNS: keeps the site's own name on the home address when the internet provider changes
 //! it (В-738).
 //!
-//! For a home connection with a public but changing IPv4 address. Every few minutes the server
-//! learns its outside address — its own when it has a public one, from the router over NAT-PMP
-//! when the router answers, otherwise from the two address services the setup wizard asks — and
-//! writes it into the `A` record of the host of `base_url` at the service the owner chose. The
+//! For a home connection with a public but changing IPv4 address. The server learns its outside
+//! address — its own when it has a public one, from the router over NAT-PMP when the router
+//! answers, otherwise from the two address services the setup wizard asks — and writes it into
+//! the `A` record of the host of `base_url` at the service the owner chose. The
 //! record stays "DNS only": visitors reach this computer directly, so video works as with a
 //! static address and no intermediary sees the traffic. An address that is not public (the
 //! router's outside address behind CGNAT) is never written: the owner's check says that only a
@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use syrnyk_bridge::now_ms;
+use tokio::sync::Notify;
 
 /// File in the data directory holding the sealed token of the DNS service.
 pub(crate) const TOKEN_FILE: &str = "dyndns.sealed";
@@ -31,9 +32,13 @@ const TOKEN_LABEL: &str = "dyndns_token";
 /// Cloudflare API tokens are 40 characters and deSEC tokens 28; this range only catches paste
 /// errors such as an empty field or a whole page.
 const TOKEN_LENGTH: std::ops::RangeInclusive<usize> = 16..=512;
-/// How often the outside address is looked at. deSEC allows two updates per two minutes for a
+/// How often the outside address is found out anew. deSEC allows two updates per two minutes for a
 /// domain, and the record is written only when the address changed, so this stays far below.
 pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often this computer and its router are asked in between, which costs one small packet at
+/// home; the address services are not asked without a sign of a new address. Also the shortest time
+/// between two checks and the first wait after a failed one.
+const LOOK_EVERY: Duration = Duration::from_secs(30);
 /// The record is written again after this long even without a change, which repairs a record
 /// someone edited by hand in the meantime.
 const REFRESH_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -43,8 +48,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const ANSWER_LIMIT: usize = 64 * 1024;
 /// Longest error text kept for the owner's check.
 const DETAIL_LIMIT: usize = 300;
-/// Cloudflare's "automatic" time to live: five minutes for records that are DNS only.
+/// Cloudflare's "automatic" time to live: five minutes for records that are DNS only. So long do
+/// visitors go to the old address.
 const CLOUDFLARE_AUTOMATIC_TTL: u32 = 1;
+/// The shortest time to live Cloudflare allows everybody, in seconds.
+const CLOUDFLARE_SHORT_TTL: u32 = 60;
 
 /// Addresses of the DNS services; tests replace them with a local server.
 #[derive(Debug, Clone)]
@@ -97,16 +105,23 @@ pub struct DyndnsStatus {
 
 /// Shared dynamic DNS state.
 #[derive(Debug)]
-pub struct DyndnsState(Mutex<DyndnsStatus>);
+pub struct DyndnsState {
+    status: Mutex<DyndnsStatus>,
+    /// The internet is back after a break, maybe with another address.
+    back: Notify,
+}
 
 impl Default for DyndnsState {
     fn default() -> Self {
-        Self(Mutex::new(DyndnsStatus {
-            phase: Phase::Off,
-            address: None,
-            detail: String::new(),
-            checked_ms: now_ms(),
-        }))
+        Self {
+            status: Mutex::new(DyndnsStatus {
+                phase: Phase::Off,
+                address: None,
+                detail: String::new(),
+                checked_ms: now_ms(),
+            }),
+            back: Notify::new(),
+        }
     }
 }
 
@@ -114,14 +129,20 @@ impl DyndnsState {
     /// A copy of the current state.
     #[must_use]
     pub fn status(&self) -> DyndnsStatus {
-        self.0
+        self.status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
+    /// A lasting connection to a platform is there again. Providers change the address together
+    /// with a break of the line, so the address is looked at now and not minutes later.
+    pub fn connection_is_back(&self) {
+        self.back.notify_one();
+    }
+
     fn set(&self, phase: Phase, address: Option<Ipv4Addr>, detail: &str) {
-        let mut status = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         status.phase = phase;
         status.address = address;
         status.detail = detail.chars().take(DETAIL_LIMIT).collect();
@@ -195,18 +216,23 @@ pub fn judge_local_facts(own: Option<Ipv4Addr>, router: Option<Ipv4Addr>) -> Out
 /// address services. Behind a router without NAT-PMP the services cannot tell CGNAT apart; the
 /// setup wizard's network check covers that case.
 pub async fn outside_address(guarded: &GuardedClient) -> OutsideAddress {
+    match local_facts().await {
+        OutsideAddress::Unknown => crate::wizard::public_ipv4(guarded)
+            .await
+            .map_or(OutsideAddress::Unknown, OutsideAddress::Public),
+        known => known,
+    }
+}
+
+/// What this computer and its router say by themselves.
+async fn local_facts() -> OutsideAddress {
     let router = match system_files::read(SystemFile::Routes)
         .and_then(|routes| crate::wizard::parse_gateway(&routes))
     {
         Some(gateway) => crate::wizard::router_external_address(gateway).await,
         None => None,
     };
-    match judge_local_facts(crate::wizard::local_ipv4(), router) {
-        OutsideAddress::Unknown => crate::wizard::public_ipv4(guarded)
-            .await
-            .map_or(OutsideAddress::Unknown, OutsideAddress::Public),
-        known => known,
-    }
+    judge_local_facts(crate::wizard::local_ipv4(), router)
 }
 
 /// The address video should be announced on at startup when dynamic DNS is on: the record may
@@ -309,6 +335,8 @@ struct Record {
     content: String,
     #[serde(default)]
     proxied: bool,
+    #[serde(default)]
+    ttl: u32,
 }
 
 /// Identifiers from Cloudflare go into request paths, so only plain ones are accepted.
@@ -414,7 +442,7 @@ async fn cloudflare_update(
                     "type": "A",
                     "name": hostname,
                     "content": content,
-                    "ttl": CLOUDFLARE_AUTOMATIC_TTL,
+                    "ttl": CLOUDFLARE_SHORT_TTL,
                     "proxied": false,
                 })),
                 token,
@@ -423,12 +451,21 @@ async fn cloudflare_update(
             Ok(Outcome::Written)
         }
         [record] if record.proxied => Err(UpdateError::Proxied(hostname.to_owned())),
-        [record] if record.content == content => Ok(Outcome::Unchanged),
         [record] => {
+            let mut change = serde_json::Map::new();
+            if record.content != content {
+                change.insert("content".to_owned(), content.into());
+            }
+            // A time the owner chose stays; the automatic one is too long for a changing address.
+            if record.ttl == CLOUDFLARE_AUTOMATIC_TTL {
+                change.insert("ttl".to_owned(), CLOUDFLARE_SHORT_TTL.into());
+            }
+            if change.is_empty() {
+                return Ok(Outcome::Unchanged);
+            }
             let id = plain_id(&record.id)?;
             let _: serde_json::Value = cloudflare_call(
-                http.patch(format!("{records_url}/{id}"))
-                    .json(&serde_json::json!({ "content": content })),
+                http.patch(format!("{records_url}/{id}")).json(&change),
                 token,
             )
             .await?;
@@ -490,51 +527,135 @@ pub async fn run(app: Arc<App>, endpoints: Endpoints) {
         return;
     };
     app.dyndns.set(Phase::Waiting, None, "");
-    let mut written: Option<(Ipv4Addr, Instant)> = None;
-    // The address the relay gives new sessions; the server started on the current one.
-    let mut announced: Option<Ipv4Addr> = None;
+    let mut record = SiteRecord {
+        provider,
+        hostname,
+        endpoints,
+        written: None,
+        announced: None,
+    };
+    let mut failures = 0;
     loop {
-        match load_token(&app.secrets, &app.config.data_dir) {
-            None => app.dyndns.set(Phase::NoToken, None, ""),
-            Some(token) => match outside_address(&app.guarded).await {
-                OutsideAddress::NotPublic(address) => {
-                    app.dyndns.set(Phase::NoPublicAddress, Some(address), "");
-                }
-                OutsideAddress::Unknown => {
-                    app.dyndns
-                        .set(Phase::Failed, None, "не вдалося дізнатися зовнішню адресу")
-                }
-                OutsideAddress::Public(address) => {
-                    // Video follows the new address at once, without a restart: whoever connects
-                    // from now on gets it, even before the DNS record changes.
-                    if announced != Some(address) {
-                        app.media.set_announce_ip(IpAddr::V4(address));
-                        announced = Some(address);
-                    }
-                    let fresh = written
-                        .is_some_and(|(last, at)| last == address && at.elapsed() < REFRESH_EVERY);
-                    if !fresh {
-                        match update(&app.http, &endpoints, provider, &token, &hostname, address)
-                            .await
-                        {
-                            Ok(outcome) => {
-                                if outcome == Outcome::Written {
-                                    tracing::info!(%address, "dynamic DNS record written");
-                                }
-                                written = Some((address, Instant::now()));
-                                app.dyndns.set(Phase::Current, Some(address), "");
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, "dynamic DNS update failed");
-                                app.dyndns
-                                    .set(Phase::Failed, Some(address), &error.to_string());
-                            }
-                        }
-                    }
-                }
-            },
+        let (known, wait) = match load_token(&app.secrets, &app.config.data_dir) {
+            None => {
+                app.dyndns.set(Phase::NoToken, None, "");
+                (None, CHECK_EVERY)
+            }
+            Some(token) => {
+                let (address, soon) = record.check(&app, &token).await;
+                failures = if soon { failures + 1 } else { 0 };
+                (Some(address), wait_after(failures))
+            }
+        };
+        rest(&app.dyndns, known, wait, LOOK_EVERY, local_facts).await;
+    }
+}
+
+/// How long until the next check: the usual time, less after a check that a broken line spoiled.
+fn wait_after(failures: u32) -> Duration {
+    match failures {
+        0 => CHECK_EVERY,
+        failures => (LOOK_EVERY * 2_u32.pow((failures - 1).min(4))).min(CHECK_EVERY),
+    }
+}
+
+/// Waits for the next check, less when something tells of a new address: this computer or the
+/// router has another one, or a connection to a platform is back after a break.
+async fn rest<Look: Future<Output = OutsideAddress>>(
+    state: &DyndnsState,
+    known: Option<OutsideAddress>,
+    wait: Duration,
+    look_every: Duration,
+    look: impl Fn() -> Look,
+) {
+    let Some(known) = known else {
+        return tokio::time::sleep(wait).await;
+    };
+    let checked = tokio::time::Instant::now();
+    loop {
+        let left = wait.saturating_sub(checked.elapsed());
+        if left.is_zero() {
+            return;
         }
-        tokio::time::sleep(CHECK_EVERY).await;
+        tokio::select! {
+            () = tokio::time::sleep(left.min(look_every)) => {
+                let now = look().await;
+                if now != OutsideAddress::Unknown && now != known {
+                    return;
+                }
+            }
+            () = state.back.notified() => {
+                return tokio::time::sleep_until(checked + look_every).await;
+            }
+        }
+    }
+}
+
+/// The record of this site and what is known to be in it.
+struct SiteRecord {
+    provider: DyndnsProvider,
+    hostname: String,
+    endpoints: Endpoints,
+    written: Option<(Ipv4Addr, Instant)>,
+    /// The address the relay gives new sessions; the server started on the current one.
+    announced: Option<Ipv4Addr>,
+}
+
+impl SiteRecord {
+    /// Finds the outside address and brings the record up to it. The second value says that the
+    /// line failed and not the owner's settings, so another try soon makes sense.
+    async fn check(&mut self, app: &App, token: &str) -> (OutsideAddress, bool) {
+        let found = outside_address(&app.guarded).await;
+        let address = match found {
+            OutsideAddress::NotPublic(address) => {
+                app.dyndns.set(Phase::NoPublicAddress, Some(address), "");
+                return (found, false);
+            }
+            OutsideAddress::Unknown => {
+                app.dyndns
+                    .set(Phase::Failed, None, "не вдалося дізнатися зовнішню адресу");
+                return (found, true);
+            }
+            OutsideAddress::Public(address) => address,
+        };
+        // Video follows the new address at once, without a restart: whoever connects from now on
+        // gets it, even before the DNS record changes.
+        if self.announced != Some(address) {
+            app.media.set_announce_ip(IpAddr::V4(address));
+            self.announced = Some(address);
+        }
+        let fresh = self
+            .written
+            .is_some_and(|(last, at)| last == address && at.elapsed() < REFRESH_EVERY);
+        if fresh {
+            app.dyndns.set(Phase::Current, Some(address), "");
+            return (found, false);
+        }
+        match update(
+            &app.http,
+            &self.endpoints,
+            self.provider,
+            token,
+            &self.hostname,
+            address,
+        )
+        .await
+        {
+            Ok(outcome) => {
+                if outcome == Outcome::Written {
+                    tracing::info!(%address, "dynamic DNS record written");
+                }
+                self.written = Some((address, Instant::now()));
+                app.dyndns.set(Phase::Current, Some(address), "");
+                (found, false)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "dynamic DNS update failed");
+                app.dyndns
+                    .set(Phase::Failed, Some(address), &error.to_string());
+                (found, matches!(error, UpdateError::Network(_)))
+            }
+        }
     }
 }
 
@@ -676,10 +797,31 @@ mod tests {
         assert_eq!(result.unwrap(), Outcome::Written);
         let created: serde_json::Value =
             serde_json::from_str(seen.last().unwrap().strip_prefix("POST ").unwrap()).unwrap();
+        assert_eq!(
+            created["ttl"], 60,
+            "visitors learn a new address in a minute"
+        );
         assert_eq!(created["type"], "A");
         assert_eq!(created["name"], "stream.example.ua");
         assert_eq!(created["content"], "198.51.100.23");
         assert_eq!(created["proxied"], false);
+    }
+
+    #[tokio::test]
+    async fn cloudflare_shortens_only_the_automatic_time() {
+        let record = |ttl: u32| {
+            serde_json::json!([
+                { "id": "rec1", "content": "198.51.100.23", "proxied": false, "ttl": ttl }
+            ])
+        };
+        let (result, seen) = cloudflare_case(record(1), TOKEN).await;
+        assert_eq!(result.unwrap(), Outcome::Written);
+        assert_eq!(seen.last().unwrap(), "PATCH rec1 {\"ttl\":60}");
+
+        // The owner chose this one.
+        let (result, seen) = cloudflare_case(record(3600), TOKEN).await;
+        assert_eq!(result.unwrap(), Outcome::Unchanged);
+        assert!(!seen.iter().any(|line| line.starts_with("PATCH")));
     }
 
     #[tokio::test]
@@ -793,6 +935,57 @@ mod tests {
             judge_local_facts(Some(Ipv4Addr::new(9, 9, 9, 9)), None),
             OutsideAddress::Public(Ipv4Addr::new(9, 9, 9, 9))
         );
+    }
+
+    /// How long the server rests with these signs, when it looks every 50 ms.
+    async fn rested(
+        state: &DyndnsState,
+        known: Option<OutsideAddress>,
+        wait: Duration,
+        sign: OutsideAddress,
+    ) -> Duration {
+        let started = Instant::now();
+        rest(state, known, wait, Duration::from_millis(50), || {
+            std::future::ready(sign)
+        })
+        .await;
+        started.elapsed()
+    }
+
+    #[tokio::test]
+    async fn a_sign_of_a_new_address_ends_the_wait() {
+        let home = OutsideAddress::Public(HOME);
+        let moved = OutsideAddress::Public(Ipv4Addr::new(198, 51, 100, 77));
+        let long = Duration::from_secs(20);
+        let short = Duration::from_millis(400);
+        let state = DyndnsState::default();
+
+        // The router says another address.
+        assert!(rested(&state, Some(home), long, moved).await < long);
+        // It says the same one, or nothing: the usual time passes.
+        assert!(rested(&state, Some(home), short, home).await >= short);
+        let silent = OutsideAddress::Unknown;
+        assert!(rested(&state, Some(home), short, silent).await >= short);
+
+        // A platform is connected again after a break, though the router says nothing. The
+        // services are still asked no sooner than after one look's time.
+        state.connection_is_back();
+        let after = rested(&state, Some(home), long, silent).await;
+        assert!(
+            after < long && after >= Duration::from_millis(50),
+            "{after:?}"
+        );
+        // One sign means one check.
+        assert!(rested(&state, Some(home), short, silent).await >= short);
+
+        // Without a token there is nothing to hurry for.
+        assert!(rested(&state, None, short, moved).await >= short);
+    }
+
+    #[test]
+    fn a_failed_check_is_repeated_soon_and_then_more_rarely() {
+        let seconds: Vec<u64> = (0..8).map(|n| wait_after(n).as_secs()).collect();
+        assert_eq!(seconds, [300, 30, 60, 120, 240, 300, 300, 300]);
     }
 
     #[test]
