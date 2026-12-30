@@ -1291,8 +1291,8 @@ export default {
   // {address} is this connection's external address.
   netDyndnsAddress: 'External address: {address}.',
   // {domain} is the site's domain, {minutes} a number, {when} a date and time.
-  netDyndnsChecked: 'The A record of {domain} is checked every {minutes} minutes; last check {when}.',
-  netDyndnsRestart: 'When the address changes, nothing needs a restart: whoever connects after the change gets the video from the new address at once.',
+  netDyndnsChecked: 'The address for the A record of {domain} is checked every {minutes} minutes, and at once after the internet was away; last check {when}.',
+  netDyndnsVideo: 'Video follows the new address by itself, without a restart. Viewers who were watching connect again.',
   netExternalAddress: 'External address',
   netDyndnsService: 'DNS service',
   netDyndnsRecord: 'Record',

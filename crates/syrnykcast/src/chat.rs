@@ -1765,6 +1765,9 @@ pub async fn handle_bridge_event(app: &App, event: BridgeEvent) -> Result<(), Ap
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(platform, (connected, detail.clone()));
+            if connected {
+                app.dyndns.connection_is_back();
+            }
             app.publish(ServerEvent::Connection {
                 platform,
                 connected,

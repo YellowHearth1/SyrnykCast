@@ -229,6 +229,8 @@ the home address, and it has to be updated when the address changes.
   `"proxied": false` the record stays «DNS only» and traffic does not go through Cloudflare
   ([API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/edit/),
   [dynamic addresses](https://developers.cloudflare.com/dns/manage-dns-records/how-to/managing-dynamic-ip-addresses/)).
+  The TTL «Auto» of a «DNS only» record is 300 s, the shortest for every plan except Enterprise is 60 s
+  ([TTL](https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/), checked on 30 December 2026).
 - deSEC (a non-profit service, free `dedyn.io` domains): `GET https://update.dedyn.io/?hostname=…&myipv4=…` with the
   header `Authorization: Token …`, the answer `good` by the dyndns2 protocol; updates are rate-limited
   ([deSEC dynDNS](https://desec.readthedocs.io/en/latest/dyndns/update-api.html)).

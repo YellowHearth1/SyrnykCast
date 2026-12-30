@@ -1291,8 +1291,8 @@ export default {
   // {address} is this connection's external address.
   netDyndnsAddress: 'Зовнішня адреса: {address}.',
   // {domain} is the site's domain, {minutes} a number, {when} a date and time.
-  netDyndnsChecked: 'Запис A домену {domain} перевіряється раз на {minutes} хв; остання перевірка {when}.',
-  netDyndnsRestart: 'Коли адреса змінюється, перезапускати нічого не треба: хто під\'єднається після зміни, одразу отримає відео з нової адреси.',
+  netDyndnsChecked: 'Адреса для запису A домену {domain} перевіряється раз на {minutes} хв, а після обриву інтернету одразу; остання перевірка {when}.',
+  netDyndnsVideo: "Відео йде за новою адресою саме, без перезапуску сервера. Глядачі, що вже дивилися, під'єднаються знову.",
   netExternalAddress: 'Зовнішня адреса',
   netDyndnsService: 'Служба DNS',
   netDyndnsRecord: 'Запис',
