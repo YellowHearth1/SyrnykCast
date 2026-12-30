@@ -349,7 +349,14 @@ async function checkInk(page, where, selectors, density) {
   if (!regions.length) return null;
   const clip = { x: 0, y: Math.max(0, Math.floor(Math.min(...regions.map((row) => row.top)))), width: page.viewportSize().width };
   clip.height = Math.ceil(Math.max(...regions.map((row) => row.bottom))) - clip.y;
-  const image = decodePng(await page.screenshot({ clip, scale: 'device' }));
+  const letterOf = (image, { letter, top, bottom }) => inkOf(image, letter.left * density, letter.right * density, (top - clip.y) * density, (bottom - clip.y) * density);
+  // A busy Firefox may lay the text out in a font that came a moment ago and draw it only later.
+  let image = null;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    image = decodePng(await page.screenshot({ clip, scale: 'device' }));
+    if (regions.every((row) => !row.letter || letterOf(image, row))) break;
+    await page.waitForTimeout(200);
+  }
   const worst = { centre: 0, height: 0, faint: 0 };
   for (const row of regions) {
     const y0 = (row.top - clip.y) * density;
@@ -361,7 +368,7 @@ async function checkInk(page, where, selectors, density) {
       if (Math.max(Math.abs(offset.x), Math.abs(offset.y)) > PLATE_CENTRE) problems.push(`${where} «${row.name}» ${mark.kind}: the drawing is ${offset.x.toFixed(2)}, ${offset.y.toFixed(2)} device px off its plate's centre`);
     }
     if (!row.letter) continue;
-    const letter = inkOf(image, row.letter.left * density, row.letter.right * density, y0, y1);
+    const letter = letterOf(image, row);
     if (!letter) { problems.push(`${where} «${row.name}»: no ink found for the first letter`); continue; }
     for (const mark of row.marks) {
       // One device pixel to each side catches anti-aliasing; the gaps are wider than that.
