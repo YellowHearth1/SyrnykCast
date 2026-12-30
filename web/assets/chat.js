@@ -29,6 +29,8 @@ const ANSWERS = new Set(['sent', 'error', 'notice', 'clip_started']);
 const TIMEOUT_SECONDS = 600;
 /** How often the balance on the points button is refreshed: points come once per interval. */
 const POINTS_REFRESH_MS = 2 * 60 * 1000;
+/** How soon a history that did not come is asked for again. */
+const HISTORY_AGAIN_MS = 5000;
 export const NOTICE_ICONS = { subscription: 'star-four-points-outline', gift: 'gift-outline', raid: 'share-variant-outline', announcement: 'alert-outline', support: 'star', membership: 'star-outline', milestone: 'calendar-clock', other: 'history', follow: 'heart-outline', rename: 'card-account-details-outline' };
 /** How long the answered message stays highlighted after jumping to it. */
 const JUMP_HIGHLIGHT_MS = 1600;
@@ -424,6 +426,7 @@ export class Chat {
     this.unsent = [];
     // The same of the connection before this one: whether it arrived, the history tells.
     this.adrift = [];
+    this.connected = null;
     // The newest message of this person that the page has seen.
     this.lastOwn = null;
     this.input.placeholder = viewer ? t('chat') : t('signInToChat');
@@ -620,8 +623,14 @@ export class Chat {
     // After a reconnect a newer load draws instead; the frames it waits for are its own.
     if (this.waiting !== waiting) return;
     this.waiting = null;
-    // Without an answer the page keeps what it shows.
-    if (!messages) { waiting.forEach((event) => this.handle(event)); return; }
+    // Without an answer the page keeps what it shows, and asks again while it is connected: what was
+    // said, or did not get through, during a break is known only from the history.
+    if (!messages) {
+      waiting.forEach((event) => this.handle(event));
+      const connection = this.connected;
+      if (connection) setTimeout(() => { if (this.connected === connection && !this.waiting) this.loadHistory(); }, HISTORY_AGAIN_MS);
+      return;
+    }
     this.returnUnsent(messages);
     const known = new Set(messages.map((message) => message.id));
     this.queue = this.queue.filter((message) => !known.has(message.id));
@@ -666,6 +675,7 @@ export class Chat {
       spread: true,
       opened: () => {
         this.root.dataset.connected = 'true';
+        this.connected = Symbol('this connection');
         listening = false;
         this.adrift.push(...this.unsent.splice(0));
       },
@@ -682,6 +692,7 @@ export class Chat {
       },
       closed: () => {
         delete this.root.dataset.connected;
+        this.connected = null;
         // Without a working connection the page still shows what was written before.
         if (!listening && !this.historyShown) this.loadHistory();
       },

@@ -9,7 +9,7 @@ const BROWSER = [
   'EventTarget', 'fetch', 'FontFace', 'getComputedStyle', 'getSelection', 'history', 'HTMLDetailsElement', 'Image',
   'innerHeight', 'innerWidth', 'IntersectionObserver', 'localStorage', 'location', 'matchMedia', 'MediaMetadata',
   'MediaStream', 'MutationObserver', 'navigator', 'Node', 'NodeFilter', 'Notification', 'OffscreenCanvas',
-  'performance', 'prompt', 'queueMicrotask', 'requestAnimationFrame', 'ResizeObserver', 'Response',
+  'performance', 'prompt', 'queueMicrotask', 'requestAnimationFrame', 'Request', 'ResizeObserver', 'Response',
   'RTCPeerConnection', 'RTCRtpReceiver', 'scrollX', 'scrollY', 'self', 'sessionStorage', 'setInterval',
   'setTimeout', 'SpeechSynthesisUtterance', 'structuredClone', 'TextDecoder', 'TextEncoder', 'URL',
   'URLSearchParams', 'WebSocket', 'window', 'WritableStream',

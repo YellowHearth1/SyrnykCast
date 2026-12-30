@@ -2,6 +2,8 @@
 // more and nobody says so. Between the browser and the server stands a door made here, which can stop
 // passing what goes through the connections it already has. The chat must notice and come back, and a
 // message written meanwhile must not vanish; a page for OBS must show again what happens in the chat.
+// Everything on its way from the server takes a while, as over a mobile network, so the connections die
+// while the page is still getting its files: a browser keeps six to a site, and all six are held by then.
 // One engine per run: `FIREFOX=<path> node dead-connection.mjs` for Firefox, Chromium otherwise.
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
@@ -27,17 +29,21 @@ const problems = [];
 const passing = new Set();
 let browser = null;
 
+/** How long an answer of the server is on its way. */
+const WAY_MS = 150;
+
 const door = createServer((from) => {
   const to = connect(serverPort, '127.0.0.1');
   const way = { from, to, dead: false };
   passing.add(way);
-  const pass = (one, other) => {
-    one.on('data', (data) => { if (!way.dead) other.write(data); });
+  const pass = (one, other, wayMs = 0) => {
+    const go = (data) => { if (!way.dead) other.write(data); };
+    one.on('data', (data) => { if (wayMs) setTimeout(go, wayMs, data); else go(data); });
     one.on('error', () => {});
-    one.on('close', () => { passing.delete(way); if (!way.dead) other.destroy(); });
+    one.on('close', () => { passing.delete(way); if (!way.dead) setTimeout(() => other.destroy(), wayMs); });
   };
   pass(from, to);
-  pass(to, from);
+  pass(to, from, WAY_MS);
 });
 /** Everything open now goes on to look open and passes nothing. */
 const killConnections = () => { for (const way of passing) way.dead = true; };
