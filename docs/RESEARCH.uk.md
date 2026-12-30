@@ -221,6 +221,8 @@ TURN у браузера глядача нічого не дає: до серв�
   `"proxied": false` запис лишається «лише DNS» і трафік через Cloudflare не йде
   ([API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/edit/),
   [динамічні адреси](https://developers.cloudflare.com/dns/manage-dns-records/how-to/managing-dynamic-ip-addresses/)).
+  TTL «Auto» для запису «лише DNS» — 300 с, найменший для всіх тарифів, крім Enterprise, — 60 с
+  ([TTL](https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/), перевірено 30.12.2026).
 - deSEC (некомерційна служба, безплатні домени `dedyn.io`): `GET https://update.dedyn.io/?hostname=…&myipv4=…` із
   заголовком `Authorization: Token …`, відповідь `good` за протоколом dyndns2; оновлення обмежені за частотою
   ([deSEC dynDNS](https://desec.readthedocs.io/en/latest/dyndns/update-api.html)).

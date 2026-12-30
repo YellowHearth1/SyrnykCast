@@ -121,8 +121,14 @@ pub async fn build(
         announce_local: config.media.announce_local,
         max_viewers: config.media.max_viewers,
     })?;
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(15));
+    // A connection from before a break of the line, or one that lost its other end, gives way to
+    // a new one while the request still has time. `reqwest` offers this only on these systems.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let http = http.tcp_user_timeout(Duration::from_secs(10));
+    let http = http
+        // Shared among the addresses of a service, so one that is down leaves time for the next.
+        .connect_timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("SyrnykCast/", env!("CARGO_PKG_VERSION")))
         .build()?;
