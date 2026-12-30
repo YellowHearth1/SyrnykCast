@@ -220,10 +220,10 @@ export class Player {
     return this.heights.length ? this.heights.map((height) => ({ height })) : STEPS;
   }
 
-  /** The broadcast's picture heights, strongest first, and their rates, from the site's status. */
-  setLayers(heights, rates = []) {
-    const known = heights.length > 0 && heights.every((height) => height > 0) ? heights : [];
-    this.rates = known.length ? rates : [];
+  /** The qualities of the broadcast that this browser plays, strongest first (`playableLayers`). */
+  setLayers(layers) {
+    const known = layers.every((layer) => layer.height > 0) ? layers.map((layer) => layer.height) : [];
+    this.rates = known.length ? layers.map((layer) => layer.kbps || 0) : [];
     if (known.join() === this.heights.join()) return;
     const before = JSON.stringify(this.chosenQuality());
     this.heights = known;

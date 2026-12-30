@@ -4,6 +4,7 @@ import { t, count, language, money } from './i18n.js';
 import { Chat, chatMarkup, loadSubscriptionOffer } from './chat.js';
 import { Player } from './player.js';
 import { chosenAmong } from './quality-steps.js';
+import { playableLayers } from './codecs.js';
 import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
 import { guardRegion } from './region-gate.js';
 import { outsideHref } from './trusted-domains.js';
@@ -172,39 +173,6 @@ let lastStatus = null;
 /** What the viewer chose in the menu, also while the broadcast does not have it. */
 let wishedQuality = 'auto';
 
-/** H.264 profiles from the lightest; a decoder of one plays the lighter ones too. */
-const H264_PROFILES = ['baseline', 'main', 'extended', 'high'];
-const PROFILE_IDS = { 42: 'baseline', '4d': 'main', 58: 'extended', 64: 'high' };
-
-/** Codecs this browser receives over WebRTC, and the strongest H.264 profile it takes. */
-const receivable = (() => {
-  const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('video')?.codecs || [];
-  const names = new Set();
-  let profile = -1;
-  for (const codec of codecs) {
-    const name = codec.mimeType.split('/')[1]?.toLowerCase();
-    names.add(name);
-    const id = /profile-level-id=([0-9a-f]{2})/i.exec(codec.sdpFmtpLine || '')?.[1]?.toLowerCase();
-    if (name === 'h264' && PROFILE_IDS[id]) profile = Math.max(profile, H264_PROFILES.indexOf(PROFILE_IDS[id]));
-  }
-  return { names, profile };
-})();
-
-/** Whether this browser plays a quality: its codec and, for H.264, its profile. Unknown means yes. */
-function playable(layer) {
-  if (!layer.codec || !receivable.names.size) return true;
-  if (!receivable.names.has(layer.codec)) return false;
-  if (layer.codec !== 'h264' || !layer.profile || receivable.profile < 0) return true;
-  return H264_PROFILES.indexOf(layer.profile) <= receivable.profile;
-}
-
-/** «AV1», «HEVC», «H.264 High». */
-function codecLabel(layer) {
-  const names = { h264: 'H.264', h265: 'HEVC', h266: 'VVC', vp8: 'VP8', vp9: 'VP9', av1: 'AV1' };
-  const name = names[layer?.codec] || layer?.codec || '?';
-  return layer?.profile && layer.profile !== 'baseline' ? `${name} ${layer.profile[0].toUpperCase()}${layer.profile.slice(1)}` : name;
-}
-
 /**
  * The quality menu (requirements В-487 and В-490). When the broadcast
  * tells its picture heights, every quality is its own choice with numbers: «Авто · 720p»,
@@ -215,13 +183,9 @@ function codecLabel(layer) {
 function showQualities(status) {
   lastStatus = status;
   const select = $('#quality');
-  const offered = status.live ? status.layers || [] : [];
   // Only what this browser plays (В-498…В-500): the relay sends nothing else either.
-  const layers = offered.filter(playable);
-  const unplayable = offered.find((layer) => !playable(layer));
-  player.setUnplayable(offered.length && !layers.length
-    ? { codec: codecLabel(unplayable), lacking: unplayable.codec === 'h264' && !receivable.names.has('h264') } : null);
-  const sized = layers.length > 0 && layers.every((layer) => layer.height > 0);
+  const { layers, sized, reason } = playableLayers(status);
+  player.setUnplayable(reason);
   const decimal = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 1 });
   const rate = (kbps) => (kbps >= 1000 ? `${decimal.format(kbps / 1000)} ${t('mbps')}` : `${kbps} ${t('kbps')}`);
   // «1080p60», «2160p144»: the frame rate is named from 45 up (В-493, В-494); a measured
@@ -230,7 +194,7 @@ function showQualities(status) {
   const last = layers.length - 1;
   const named = { high: layers[0], medium: layers[Math.ceil(last / 2)], low: layers[last] };
   // When the browser plays none of the qualities, only the sound is left to choose.
-  const choices = offered.length && !layers.length ? [['auto'], ['audio']] : sized
+  const choices = reason ? [['auto'], ['audio']] : sized
     ? [['auto'], ...layers.map((layer) => [`h:${layer.height}`, layer]), ['audio']]
     : [['auto'], ['high', named.high], ['medium', named.medium], ['low', named.low], ['audio']];
   const values = choices.map(([value]) => value);
@@ -241,7 +205,7 @@ function showQualities(status) {
     if (select.value !== chosen) player.chooseQuality(select.value);
   }
   // After the broadcast ends the player keeps the last heights: nothing is left to switch.
-  if (status.live) player.setLayers(sized ? layers.map((layer) => layer.height) : [], layers.map((layer) => layer.kbps || 0));
+  if (status.live) player.setLayers(layers);
   choices.forEach(([value, layer], index) => {
     const parts = [];
     if (value === 'auto') {

@@ -238,6 +238,8 @@ window sees the badges level.
   into the page's HTML. The frame holds only the player (the `/embed` address): the picture, the sound and a link to your
   site. On sites that are not listed the browser shows no frame, and the chat, sign-in and panel open in no frame
   anywhere. An empty list turns the page off. A stream only for people who signed in does not play in the frame.
+  When the stream has several qualities, the frame takes the lightest one that is enough for its size, so a small frame
+  hardly loads your internet.
 - **«Версія»** (Version): which version of SyrnykCast runs on the server. Once a day the server asks GitHub whether a
   newer one is out and tells you on the panel's home page and by a webhook with the «Нагадування безпеки» (Security
   reminder) event. It updates nothing by itself: see [updating](update.md). The same card switches the look off.
