@@ -19,7 +19,6 @@ use syrnyk_core::pacing::SlidingWindow;
 use syrnyk_media::MediaRelay;
 use thiserror::Error;
 use tokio::sync::broadcast;
-use tokio::task::JoinHandle;
 
 /// Events buffered for slow WebSocket clients before they skip ahead.
 const EVENT_BUFFER: usize = 512;
@@ -307,7 +306,9 @@ pub struct App {
     /// Running platform bridge.
     pub bridge: RwLock<Option<Bridge>>,
     /// Task consuming bridge events.
-    pub bridge_task: Mutex<Option<JoinHandle<()>>>,
+    pub bridge_task: Mutex<Option<crate::linked::BridgeTask>>,
+    /// One restart of the bridge at a time: two at once would leave two bridges running.
+    pub bridge_turn: tokio::sync::Mutex<()>,
     /// Request limiter.
     pub limiter: RateLimiter,
     /// Client for fixed, trusted services.

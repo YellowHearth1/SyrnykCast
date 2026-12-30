@@ -34,6 +34,8 @@ const WAIT: Duration = Duration::from_secs(15);
 #[derive(Default)]
 struct Mock {
     twitch_sent: Vec<Value>,
+    /// Open EventSub connections: two for a linked channel.
+    twitch_connections: usize,
     /// What Twitch's follower list answers, newest first.
     twitch_followers: Vec<Value>,
     /// The monobank jar's statement, as `/personal/statement` lists it.
@@ -949,24 +951,39 @@ async fn eventsub(State(mock): State<Shared>, upgrade: WebSocketUpgrade) -> impl
             .send(eventsub_frame("w", "session_welcome", None, welcome))
             .await
             .unwrap();
-        let receiver = mock.lock().unwrap().events.take();
-        let Some(mut receiver) = receiver else {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            return;
+        let mut receiver = {
+            let mut mock = mock.lock().unwrap();
+            mock.twitch_connections += 1;
+            mock.events.take()
         };
-        while let Some(frame) = receiver.recv().await {
+        // Until the site hangs up; the next connection then gets the events.
+        loop {
+            let next = async {
+                match receiver.as_mut() {
+                    Some(events) => events.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let frame = tokio::select! {
+                frame = next => frame,
+                heard = socket.recv() => if let Some(Ok(_)) = heard { continue } else { None },
+            };
+            let Some(frame) = frame else { break };
             let value: Value = serde_json::from_str(&frame).unwrap();
             let subscription = value["type"].as_str().unwrap();
             let id = value["id"].as_str().unwrap();
-            socket
-                .send(eventsub_frame(
-                    id,
-                    "notification",
-                    Some(subscription),
-                    json!({"event": value["event"]}),
-                ))
-                .await
-                .unwrap();
+            let notification = eventsub_frame(
+                id,
+                "notification",
+                Some(subscription),
+                json!({"event": value["event"]}),
+            );
+            socket.send(notification).await.unwrap();
+        }
+        let mut mock = mock.lock().unwrap();
+        mock.twitch_connections -= 1;
+        if receiver.is_some() {
+            mock.events = receiver;
         }
     })
 }
@@ -7599,6 +7616,45 @@ async fn a_person_downloads_everything_the_site_keeps_about_them() {
     let mine = owner.get("/api/v1/me/data").await.1;
     assert!(!mine.to_string().contains("password_hash"), "{mine}");
     assert!(!mine.to_string().contains("$argon2"), "{mine}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restarts_of_the_bridge_leave_one_connection_and_the_accounts_newest_tokens() {
+    use syrnyk_bridge::{AccountKind, OAuthTokens};
+    use syrnykcast::linked::{load_account, restart_bridge, save_tokens};
+    let h = harness().await;
+    owner_with_twitch(&h).await;
+    twitch_is_connected(&h).await;
+    // One connection for the chat and one for the streamer's own events.
+    let mock = h.mock.clone();
+    let open = || mock.lock().unwrap().twitch_connections;
+    eventually("both connections", || open() == 2).await;
+    // Settings saved several times in a row while nobody writes in the chat.
+    let (first, second) = tokio::join!(restart_bridge(&h.app), restart_bridge(&h.app));
+    first.unwrap();
+    second.unwrap();
+    restart_bridge(&h.app).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    eventually("only the newest connections", || open() == 2).await;
+
+    let kind = AccountKind::TwitchBot;
+    let linked = load_account(&h.app, kind).await.unwrap().unwrap().tokens;
+    let renewed = |access: &str| OAuthTokens {
+        access_token: access.into(),
+        refresh_token: Some(format!("refresh-{access}")),
+        ..linked.clone()
+    };
+    // A renewal of the account linked before this one comes late: it has nothing to replace here.
+    save_tokens(&h.app, kind, &renewed("before"), renewed("late"))
+        .await
+        .unwrap();
+    let kept = load_account(&h.app, kind).await.unwrap().unwrap().tokens;
+    assert_eq!(kept.access_token, linked.access_token);
+    save_tokens(&h.app, kind, &linked, renewed("next"))
+        .await
+        .unwrap();
+    let kept = load_account(&h.app, kind).await.unwrap().unwrap().tokens;
+    assert_eq!(kept.refresh_token.as_deref(), Some("refresh-next"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

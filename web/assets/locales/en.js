@@ -1255,7 +1255,7 @@ export default {
   netDyndnsAddress: 'External address: {address}.',
   // {domain} is the site's domain, {minutes} a number, {when} a date and time.
   netDyndnsChecked: 'The A record of {domain} is checked every {minutes} minutes; last check {when}.',
-  netDyndnsRestart: 'When the address changes, restart the server after the stream: video announces the address found at start.',
+  netDyndnsRestart: 'When the address changes, nothing needs a restart: whoever connects after the change gets the video from the new address at once.',
   netExternalAddress: 'External address',
   netDyndnsService: 'DNS service',
   netDyndnsRecord: 'Record',

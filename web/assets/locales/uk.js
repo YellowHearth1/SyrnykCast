@@ -1255,7 +1255,7 @@ export default {
   netDyndnsAddress: 'Зовнішня адреса: {address}.',
   // {domain} is the site's domain, {minutes} a number, {when} a date and time.
   netDyndnsChecked: 'Запис A домену {domain} перевіряється раз на {minutes} хв; остання перевірка {when}.',
-  netDyndnsRestart: 'Коли адреса змінюється, перезапустіть сервер після етеру: відео оголошує адресу, визначену під час запуску.',
+  netDyndnsRestart: 'Коли адреса змінюється, перезапускати нічого не треба: хто під\'єднається після зміни, одразу отримає відео з нової адреси.',
   netExternalAddress: 'Зовнішня адреса',
   netDyndnsService: 'Служба DNS',
   netDyndnsRecord: 'Запис',

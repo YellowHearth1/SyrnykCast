@@ -4,6 +4,7 @@ use crate::{AccountKind, BridgeError, BridgeEvent, now_ms};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, mpsc};
 
 /// Tokens are renewed this long before they expire.
@@ -75,6 +76,7 @@ pub struct TokenCell {
     http: reqwest::Client,
     tokens: Arc<Mutex<OAuthTokens>>,
     events: mpsc::Sender<BridgeEvent>,
+    retired: Arc<AtomicBool>,
 }
 
 impl TokenCell {
@@ -93,7 +95,16 @@ impl TokenCell {
             http,
             tokens: Arc::new(Mutex::new(tokens)),
             events,
+            retired: Arc::default(),
         }
+    }
+
+    /// Renews nothing from now on and waits for a renewal under way, whose new tokens are then
+    /// already among the events. A refresh token may work only once, so a renewal cut off in the
+    /// middle would lose the account's link.
+    pub async fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+        drop(self.tokens.lock().await);
     }
 
     /// Returns a valid access token, refreshing it first when needed.
@@ -122,6 +133,10 @@ impl TokenCell {
     }
 
     async fn refresh_locked(&self, tokens: &mut OAuthTokens) -> Result<(), BridgeError> {
+        if self.retired.load(Ordering::SeqCst) {
+            return Err(BridgeError::Unavailable("the bridge is stopping"));
+        }
+        let replaced = tokens.clone();
         let refresh = tokens
             .refresh_token
             .clone()
@@ -158,6 +173,7 @@ impl TokenCell {
         }
         let event = BridgeEvent::TokensRefreshed {
             account: self.account,
+            replaced,
             tokens: tokens.clone(),
         };
         // The refresh token may be single-use, so saving it must not be skipped under load.

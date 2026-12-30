@@ -1677,9 +1677,11 @@ pub async fn handle_bridge_event(app: &App, event: BridgeEvent) -> Result<(), Ap
                 .await?;
             Ok(())
         }
-        BridgeEvent::TokensRefreshed { account, tokens } => {
-            crate::linked::save_tokens(app, account, tokens).await
-        }
+        BridgeEvent::TokensRefreshed {
+            account,
+            replaced,
+            tokens,
+        } => crate::linked::save_tokens(app, account, &replaced, tokens).await,
         BridgeEvent::Connection {
             platform,
             connected,

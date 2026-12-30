@@ -6,13 +6,16 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::PoisonError;
+use std::time::Duration;
 use syrnyk_bridge::engine::{Bridge, Connectors};
 use syrnyk_bridge::tokens::{OAuthApp, TokenCell};
 use syrnyk_bridge::twitch::{TwitchClient, TwitchConfig};
 use syrnyk_bridge::youtube::{YouTubeClient, YouTubeConfig};
 use syrnyk_bridge::{AccountKind, BridgeEvent, OAuthTokens};
 use syrnyk_core::chat::Platform;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 /// Bridge events waiting to be processed.
 const EVENT_BUFFER: usize = 1_024;
@@ -69,13 +72,17 @@ pub async fn load_account(app: &App, kind: AccountKind) -> Result<Option<LinkedA
     app.load_secret(account_key(kind)).await
 }
 
-/// Saves renewed tokens right away; Twitch refresh tokens cannot be used twice.
+/// Saves renewed tokens right away; Twitch refresh tokens cannot be used twice. The last renewal of a
+/// bridge that is being replaced may come after another account was linked: that one is left alone.
 pub async fn save_tokens(
     app: &App,
     kind: AccountKind,
+    replaced: &OAuthTokens,
     tokens: OAuthTokens,
 ) -> Result<(), AppError> {
-    if let Some(mut account) = load_account(app, kind).await? {
+    if let Some(mut account) = load_account(app, kind).await?
+        && account.tokens.refresh_token == replaced.refresh_token
+    {
         account.tokens = tokens;
         app.save_secret(account_key(kind), &account).await?;
     }
@@ -219,18 +226,47 @@ async fn remember_own_bots(app: &App) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Starts, or restarts, the bridge with the current accounts.
-pub async fn restart_bridge(app: &Arc<App>) -> Result<(), AppError> {
-    if let Some(task) = app
+/// The task that takes the bridge's events, and the way to end it.
+pub struct BridgeTask {
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+/// How long the old bridge may take to save what it still holds: a token being renewed waits for the
+/// platform's answer at most as long as any request of the server.
+const STOP_WITHIN: Duration = Duration::from_secs(16);
+
+/// Stops the running bridge. The tokens it is renewing are saved first, since a refresh token may
+/// work only once, and its connections to the platforms close at once.
+pub async fn stop_bridge(app: &App) {
+    let bridge = app
+        .bridge
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let task = app
         .bridge_task
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .take()
+        .take();
+    if let Some(bridge) = bridge
+        && timeout(STOP_WITHIN, bridge.retire()).await.is_err()
     {
-        // Dropping the receiver makes the old connectors stop on their next event.
-        task.abort();
+        tracing::warn!("a platform did not answer in time while its account's token was renewed");
     }
-    *app.bridge.write().unwrap_or_else(PoisonError::into_inner) = None;
+    if let Some(BridgeTask { stop, mut task }) = task {
+        // The task may have ended already.
+        let _ = stop.send(());
+        if timeout(STOP_WITHIN, &mut task).await.is_err() {
+            task.abort();
+        }
+    }
+}
+
+/// Starts, or restarts, the bridge with the current accounts.
+pub async fn restart_bridge(app: &Arc<App>) -> Result<(), AppError> {
+    let _turn = app.bridge_turn.lock().await;
+    stop_bridge(app).await;
     app.connections
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -255,8 +291,18 @@ pub async fn restart_bridge(app: &Arc<App>) -> Result<(), AppError> {
     let bridge = Bridge::start(connectors, events);
     *app.bridge.write().unwrap_or_else(PoisonError::into_inner) = Some(bridge);
     let worker = Arc::clone(app);
+    let (stop, mut stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
-        while let Some(event) = inbox.recv().await {
+        loop {
+            let event = tokio::select! {
+                event = inbox.recv() => event,
+                // What has already come is still taken; the connectors stop on the closed door.
+                _ = &mut stopped, if !inbox.is_closed() => {
+                    inbox.close();
+                    continue;
+                }
+            };
+            let Some(event) = event else { return };
             if let Err(error) = crate::chat::handle_bridge_event(&worker, event).await {
                 tracing::error!(%error, "bridge event failed");
             }
@@ -264,7 +310,7 @@ pub async fn restart_bridge(app: &Arc<App>) -> Result<(), AppError> {
     });
     *app.bridge_task
         .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(task);
+        .unwrap_or_else(PoisonError::into_inner) = Some(BridgeTask { stop, task });
     if let Some((client, sender)) = catch_up {
         tokio::spawn(catch_up_follows(Arc::clone(app), client, sender));
     }
