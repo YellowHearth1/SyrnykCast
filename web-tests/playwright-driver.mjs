@@ -57,9 +57,16 @@ async function command(method, session, parts, body) {
   const { page, context, elements } = session;
   const what = `${method} ${parts.filter((part, index) => !(parts[0] === 'element' && index === 1) && !(parts[0] === 'cookie' && index === 1)).join('/')}`;
   switch (what) {
-    case 'POST url': await page.goto(body.url, { waitUntil: 'load' }); return null;
-    case 'POST execute/sync': return run(page, body.script, body.args);
-    case 'POST execute/async': return runAsync(page, body.script, body.args);
+    case 'POST url': session.frame = null; await page.goto(body.url, { waitUntil: 'load' }); return null;
+    // Scripts run in the frame chosen by its number, or in the page itself after `null`.
+    case 'POST frame': {
+      const frame = body.id === null ? null : page.mainFrame().childFrames()[body.id];
+      if (frame === undefined) throw new Error(`no such frame: ${body.id}`);
+      session.frame = frame;
+      return null;
+    }
+    case 'POST execute/sync': return run(session.frame || page, body.script, body.args);
+    case 'POST execute/async': return runAsync(session.frame || page, body.script, body.args);
     case 'GET screenshot': return (await page.screenshot()).toString('base64');
     case 'POST window/rect': await page.setViewportSize({ width: body.width, height: body.height }); return body;
     case 'POST element': {
