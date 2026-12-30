@@ -5,6 +5,8 @@ use std::process::ExitCode;
 use syrnykcast::config::Config;
 use syrnykcast::sandbox::{self, SandboxState};
 use syrnykcast::{probe_helper, server, wizard};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 const USAGE: &str = "Використання:
   syrnykcast setup [--config ФАЙЛ] [--no-open]   відкрити майстер налаштування на цьому комп'ютері
@@ -488,8 +490,10 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(syrnykcast::privacy::log_filter())
+    tracing_subscriber::registry()
+        .with(syrnykcast::privacy::log_filter())
+        .with(tracing_subscriber::fmt::layer())
+        .with(syrnykcast::server_health::Journal)
         .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("network-apply") {

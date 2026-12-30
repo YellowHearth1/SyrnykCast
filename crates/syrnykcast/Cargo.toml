@@ -60,7 +60,7 @@ mime_guess = "2"
 landlock = "0.4"
 # Free disk space for the limits of subscribers' packs (`disk.rs`) and the memory cap of FFmpeg for pictures
 # (`images.rs`); already in the build through tempfile.
-rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
+rustix = { version = "1.1", default-features = false, features = ["fs", "param", "process", "std"] }
 
 [dev-dependencies]
 

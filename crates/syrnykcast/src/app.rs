@@ -322,6 +322,10 @@ pub struct App {
     pub chat_limits: Mutex<HashMap<String, SlidingWindow>>,
     /// Held while a backup is made, so two never run at once.
     pub backup_turn: tokio::sync::Mutex<()>,
+    /// When the server started, Unix milliseconds.
+    pub started_at: i64,
+    /// The computer's processor, memory and network over the last hour.
+    pub health: crate::server_health::Health,
     /// The last picture of the broadcast (`/frame.jpg`).
     pub live_frame: crate::live_frame::FrameCache,
     /// The broadcast on now, also while OBS is reconnecting.

@@ -374,7 +374,7 @@ async function namedButtons(session) {
   const nameless = 'return [...document.querySelectorAll("button")].filter((button) => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden" && !button.textContent.trim() && !button.getAttribute("aria-label") && !button.title && !button.getAttribute("aria-labelledby")).map((button) => button.id || button.className || button.outerHTML.slice(0, 80));';
   // A field's name comes from its <label>, aria-label or title; a placeholder vanishes as one types.
   const unlabelled = 'return [...document.querySelectorAll("input:not([type=hidden]), select, textarea")].filter((field) => field.getClientRects().length && !field.labels?.length && !field.getAttribute("aria-label") && !field.title && !field.getAttribute("aria-labelledby")).map((field) => field.id || field.name || field.className || field.outerHTML.slice(0, 80));';
-  const sections = ['home', 'stats', 'alerts', 'chat_overlay', 'commands', 'friends', 'timers', 'auto_replies', 'quotes', 'start', 'security', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'requests', 'cinema', 'votes', 'space', 'backups', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
+  const sections = ['home', 'stats', 'alerts', 'chat_overlay', 'commands', 'friends', 'timers', 'auto_replies', 'quotes', 'start', 'security', 'health', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'requests', 'cinema', 'votes', 'space', 'backups', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
   const problems = [];
   for (const [path, selector] of [['/', '#share'], ...sections.map((name) => [`/admin#${name}`, '.card']), ['/studio', '.studio-main'], ['/help', 'h1']]) {
     const errors = await visit(session, path, selector, `named-${path.slice(1) || 'home'}`);
@@ -917,6 +917,31 @@ async function sharedLinks(session) {
   if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
 }
 
+/** «Стан сервера»: the numbers of this very computer, a chart for each of them, and the log. */
+async function serverHealth(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const errors = await visit(session, '/admin#health', '.card', 'admin-health');
+  // The first look comes ten seconds after the start, the second one makes a line.
+  await until('the numbers and the lines', async () => js('const values = [...document.querySelectorAll(".stat-tile-value")].map((node) => node.textContent); return values.length === 4 && /^\\d+ %$/.test(values[0]) && /^\\d+ %$/.test(values[1]) && document.querySelectorAll(".health-line").length >= 3;'), 40000);
+  const seen = await js(`const plot = document.querySelector('.health-plot'); const box = plot.getBoundingClientRect();
+    plot.dispatchEvent(new PointerEvent('pointermove', { clientX: box.right - 2, clientY: box.top + 5, bubbles: true }));
+    const moment = document.querySelector('.health-note').textContent;
+    plot.dispatchEvent(new PointerEvent('pointerleave'));
+    return { moment, rest: document.querySelector('.health-note').textContent, log: [...document.querySelectorAll('.card h2')].map((node) => node.textContent) };`);
+  check(/^О \d\d:\d\d: \d+ %$/.test(seen.moment) && /^Найбільше за годину: \d+ %/.test(seen.rest) && seen.log.includes('Останні збої'), `the server's health: ${JSON.stringify(seen)}`);
+  // A whole hour with a broadcast, a restart in the middle and a computer that does not cope: the
+  // panel reads the numbers again within ten seconds.
+  await js(`const real = window.fetch; const now = Date.now();
+    const looks = Array.from({ length: 360 }, (_, i) => ({ at: now - (359 - i) * 10000, cpu: i > 330 ? 97 : 30 + 20 * Math.sin(i / 9), memory: 6e9 + i * 5e6, received: 8e5, sent: i > 120 ? 2.4e6 + 3e5 * Math.sin(i / 5) : 2e4, late_ms: 0 })).filter((_, i) => i < 60 || i > 90);
+    window.fetch = (url, options) => (String(url).endsWith('/admin/health') ? Promise.resolve(new Response(JSON.stringify({ looks, every_s: 10, cores: 8, memory_total: 16e9, own_memory: 2.1e8, started_at: now - 2.7e6, viewers: 41, chats: 38, troubles: ['processor'],
+      journal: [{ at: now - 60000, error: true, text: 'a clip could not be kept error=No space left on device', times: 1 }, { at: now - 900000, error: false, text: 'the relay did not answer relay=wss://relay.example.ua', times: 12 }] }), { headers: { 'Content-Type': 'application/json' } })) : real(url, options));`);
+  await until('the trouble in words', async () => js('return /Процесор зайнятий повністю/.test(document.getElementById("panel").textContent) && document.querySelectorAll(".health-line").length === 6 && document.querySelectorAll(".health-log li").length === 2;'));
+  const contrast = await js(LOW_CONTRAST);
+  check(contrast.length === 0, `text hard to read in the server's health: ${contrast.join('; ')}`);
+  writeFileSync(join(results, 'webkit-admin-health.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  if (errors.length) throw new Error(`the server's health: ${errors.join('; ')}`);
+}
+
 /**
  * The player on other sites (/embed): the owner names a site in the panel, the page of the player
  * opens, and a frame on a site that was not named stays empty.
@@ -1009,7 +1034,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, playerElsewhere, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, playerElsewhere, serverHealth, namedButtons]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

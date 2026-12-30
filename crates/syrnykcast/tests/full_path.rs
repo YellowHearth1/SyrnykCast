@@ -6579,6 +6579,28 @@ async fn a_shared_link_shows_the_channel_and_search_engines_skip_the_panel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_sees_how_the_servers_computer_feels() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    assert_eq!(
+        Browser::new(&h.base).get("/api/v1/admin/health").await.0,
+        401
+    );
+    configure_provider(&owner, "github").await;
+    let (viewer, _) = signed_in_viewer(&h, "olena").await;
+    assert_eq!(viewer.get("/api/v1/admin/health").await.0, 403);
+    let (status, state) = owner.get("/api/v1/admin/health").await;
+    assert_eq!(status, 200, "{state}");
+    assert!(state["cores"].as_u64().unwrap() >= 1);
+    assert!(state["started_at"].as_i64().unwrap() > 1_700_000_000_000);
+    assert_eq!(state["viewers"], 0);
+    assert!(state["looks"].is_array() && state["journal"].is_array());
+    if cfg!(target_os = "linux") {
+        assert!(state["memory_total"].as_u64().unwrap() > state["own_memory"].as_u64().unwrap());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_player_page_opens_only_in_frames_of_the_named_sites() {
     let h = harness().await;
     let owner = owner(&h).await;

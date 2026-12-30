@@ -145,6 +145,8 @@ pub async fn build(
         directory: Mutex::new(crate::directory::DirectoryStatus::default()),
         chat_limits: Mutex::new(HashMap::new()),
         backup_turn: tokio::sync::Mutex::new(()),
+        started_at: syrnyk_bridge::now_ms(),
+        health: crate::server_health::Health::default(),
         live_frame: crate::live_frame::FrameCache::default(),
         broadcast: crate::lifecycle::BroadcastState::default(),
         uploaded_today: Mutex::new(HashMap::new()),
@@ -279,6 +281,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     crate::backups::spawn(Arc::clone(app));
     crate::space::spawn(Arc::clone(app));
     crate::releases::spawn(Arc::clone(app));
+    crate::server_health::spawn(Arc::clone(app));
     crate::timers::spawn(Arc::clone(app));
     crate::channel_friends::spawn(Arc::clone(app));
     crate::media_requests::resume(app).await?;

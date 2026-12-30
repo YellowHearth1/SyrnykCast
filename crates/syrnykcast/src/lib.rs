@@ -95,6 +95,7 @@ pub mod rtmp_ingest;
 pub mod sandbox;
 pub mod security;
 pub mod server;
+pub mod server_health;
 pub mod set_marks;
 pub mod settings;
 pub mod site_language;

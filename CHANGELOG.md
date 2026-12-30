@@ -20,4 +20,6 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   The owner can show the stream chat beside them.
 - **The player on other sites:** the owner names the sites, and they show the stream in a frame.
 - **The next stream** goes into a viewer's calendar.
+- **The state of the server:** its processor, memory and network over the last hour, and the latest troubles, in the
+  panel.
 - **A new version:** the panel says when one is out.
