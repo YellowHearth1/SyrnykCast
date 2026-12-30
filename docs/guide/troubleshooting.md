@@ -110,8 +110,9 @@ otherwise.
 ## A viewer's internet was gone
 
 Nothing needs doing. The page notices by itself that the connection has died, even when nobody said so: the router
-reconnected, the phone slept, the network changed from Wi-Fi to mobile. The chat comes back and reads what it missed. A
-message that did not get through stays in the box with an explanation, so it can be sent again.
+reconnected, the phone slept, the network changed from Wi-Fi to mobile. The video returns a few seconds after the network
+does, also when the viewer has another address now. The chat comes back and reads what it missed. A message that did not
+get through stays in the box with an explanation, so it can be sent again.
 
 ## A service does not accept the keys
 

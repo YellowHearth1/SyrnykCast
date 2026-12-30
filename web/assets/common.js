@@ -27,28 +27,50 @@ export function apiRecent(path, maxAgeMs) {
 }
 
 /** How long a read waits for its answer; over a connection that died without a word it would wait for good. */
-const READ_WAITS = [60_000];
-/**
- * The same for a while after the page noticed that its live connection had died that way
- * (`steady-socket.js`). The ones that carry requests died with it, up to six of them, and a browser
- * notices only while it waits: each request that is given up ends one.
- */
-const READ_WAITS_AFTER_DEATH = [...Array(6).fill(2000), 60_000];
+const READ_WAITS_MS = 60_000;
+/** So long after the page noticed that its live connection had died that way (`steady-socket.js`), reads ask first. */
 const AFTER_DEATH_MS = 30_000;
-let diedAt = 0;
+let diedAt = -Infinity;
 globalThis.addEventListener?.('connections-died', () => { diedAt = Date.now(); inflight.clear(); });
 
-/** `fetch` for a read, over another connection when the first ones turn out dead. */
+/** Questions whether the site is there: how many, how far apart, how long each waits, and the last one. */
+const [PROBES, PROBE_EVERY_MS, PROBE_WAIT_MS, PROBES_WAIT_MS] = [7, 400, 2000, 12_000];
+
+/**
+ * Whether the site answers. The connections that carried requests may have died with the network, and one
+ * sent into such a connection waits for good. A browser keeps up to six of them, so one question more goes
+ * out while the ones before it hang. Each that is given up ends its connection; the first answer ends all.
+ */
+export function siteAnswers() {
+  const asked = [];
+  let over = false;
+  return new Promise((resolve) => {
+    const decide = (there) => { over = true; clearInterval(asking); asked.forEach((one) => one.abort()); resolve(there); };
+    const ask = () => {
+      const one = new AbortController();
+      asked.push(one);
+      // The last one waits longer: a server with much to do answers late.
+      const last = asked.length === PROBES;
+      if (last) clearInterval(asking);
+      let late = false;
+      const limit = setTimeout(() => { if (last) decide(false); else { late = true; one.abort(); } }, last ? PROBES_WAIT_MS : PROBE_WAIT_MS);
+      fetch('/healthz', { cache: 'no-store', signal: one.signal })
+        .then((answer) => answer.ok, () => (late ? null : false))
+        .then((there) => { clearTimeout(limit); if (there !== null && !over) decide(there); });
+    };
+    const asking = setInterval(ask, PROBE_EVERY_MS);
+    ask();
+  });
+}
+
+/** `fetch` for a read, with the text of its answer. */
 async function read(path, init) {
-  const waits = Date.now() - diedAt < AFTER_DEATH_MS ? READ_WAITS_AFTER_DEATH : READ_WAITS;
-  for (let tries = 0; ; tries += 1) {
-    try {
-      const response = await fetch(path, { ...init, signal: AbortSignal.timeout?.(waits[tries]) });
-      return { response, text: await response.text() };
-    } catch (error) {
-      if (error.name !== 'TimeoutError') throw error;
-      if (tries === waits.length - 1) throw new Error(FAILED);
-    }
+  if (Date.now() - diedAt < AFTER_DEATH_MS) await siteAnswers();
+  try {
+    const response = await fetch(path, { ...init, signal: AbortSignal.timeout?.(READ_WAITS_MS) });
+    return { response, text: await response.text() };
+  } catch (error) {
+    throw error.name === 'TimeoutError' ? new Error(FAILED) : error;
   }
 }
 

@@ -37,5 +37,9 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   comes back by itself, and what was written and did not get through stays in the box. The chat and the alerts in OBS
   show what they missed in the last 10 minutes. The server's connection to the YouTube chat comes back the same way:
   before, it stayed silent after such a break until a restart.
+- **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
+  seconds. Before, the page could wait for an answer on a dead connection until somebody reloaded it.
+- **A phone whose storage is full** no longer leaves the site without styles and code: files reach the page even when there
+  is no room to keep them.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.

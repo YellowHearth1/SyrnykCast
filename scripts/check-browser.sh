@@ -86,6 +86,8 @@ page -u FIREFOX node recordings.mjs
 if [[ -n "${CHROMIUM:-}" ]]; then
   step "Перемотування етеру, кліп і чіткіше збільшення (В-733, В-734)"
   page -u FIREFOX node rewind.mjs
+  step "Мережа глядача зникла й вернулася з іншою адресою: картинка вертається сама"
+  page -u FIREFOX node lost-network.mjs
 fi
 step "Конструктор значків у Chromium"
 page -u FIREFOX node layout-editor.mjs

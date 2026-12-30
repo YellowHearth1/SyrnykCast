@@ -1,9 +1,11 @@
 // WHEP player. The server sends the broadcaster's packets without transcoding.
-import { api } from './common.js';
+import { api, siteAnswers } from './common.js';
 import { t } from './i18n.js';
 import { BLIND_LOOKS, blindLooks, nextStep, STABLE_CHECKS_TO_STEP_UP } from './quality-steps.js';
 
 const RETRY_MS = 3000;
+/** How long the server has to answer an offer. */
+const ANSWER_MS = 20_000;
 // After this many failed tries in a row the picture comes the backup way through the site.
 const FAILURES_TO_FALL_BACK = 3;
 const STATS_MS = 2000;
@@ -27,6 +29,8 @@ export class Player {
     // What the player found out by itself and says until it passes; the page's own note is `notice`.
     this.trouble = '';
     this.pc = null;
+    // The try to connect that is on its way; another one, or a stop, ends it.
+    this.attempt = null;
     this.resource = null;
     this.mode = 'auto';
     // Picture heights of the broadcast's qualities, strongest first; empty while unknown.
@@ -96,9 +100,10 @@ export class Player {
 
   stop() {
     clearInterval(this.statsTimer);
-    if (this.resource) fetch(this.resource, { method: 'DELETE' }).catch(() => {});
+    if (this.resource) fetch(this.resource, { method: 'DELETE', signal: AbortSignal.timeout?.(ANSWER_MS) }).catch(() => {});
     this.resource = null;
     this.sentQuality = '';
+    this.attempt = null;
     this.pc?.close();
     this.pc = null;
   }
@@ -111,7 +116,7 @@ export class Player {
     this.show(t('connecting'));
     // When the broadcast drops, every player retries together; a spread keeps hundreds of offers
     // from reaching the server in the same moment.
-    setTimeout(() => this.wanted && !this.pc && !this.fellBack && this.connect(), RETRY_MS * (0.75 + Math.random() * 0.75));
+    setTimeout(() => this.wanted && !this.attempt && !this.fellBack && this.connect(), RETRY_MS * (0.75 + Math.random() * 0.75));
   }
 
   /**
@@ -147,6 +152,12 @@ export class Player {
     // says so once instead of trying again forever. Recordings still play: they need no WebRTC.
     if (typeof RTCPeerConnection === 'undefined') { if (!this.fallBack()) this.show(t('noWebrtc')); return; }
     this.show(t('connecting'));
+    const attempt = {};
+    this.attempt = attempt;
+    // A viewer whose network is gone waits here. That is no reason for the backup way: it needs the
+    // network just as much, and shows the stream later than the direct one.
+    while (this.failures && !(await siteAnswers()) && attempt === this.attempt) await new Promise((resolve) => { setTimeout(resolve, RETRY_MS); });
+    if (attempt !== this.attempt) return;
     const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
     this.pc = pc;
     this.counted = {};
@@ -170,7 +181,7 @@ export class Player {
       this.fitScreen();
       const quality = this.chosenQuality();
       const start = typeof quality === 'string' ? quality : String(quality.height);
-      const response = await fetch(`/whep?quality=${encodeURIComponent(start)}`, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
+      const response = await fetch(`/whep?quality=${encodeURIComponent(start)}`, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp, signal: AbortSignal.timeout?.(ANSWER_MS) });
       // The streamer shows this stream to signed-in people only: say so instead of trying again.
       if (response.status === 401) { this.stop(); this.locked = true; this.show(t('signInToWatch')); return; }
       if (!response.ok) throw new Error('whep');
