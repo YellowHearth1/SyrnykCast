@@ -37,7 +37,7 @@ pub async fn run(app: Arc<App>) {
             continue;
         }
         let cutoff = syrnyk_bridge::now_ms() - i64::from(days.min(MAX_DAYS)) * DAY_MS;
-        match forget(&app, cutoff).await {
+        match forget(&app.db, cutoff).await {
             Ok(0) => {}
             Ok(removed) => tracing::info!(removed, days, "old chat messages were removed"),
             Err(error) => tracing::warn!(%error, "old chat messages could not be removed"),
@@ -47,11 +47,11 @@ pub async fn run(app: Arc<App>) {
 
 /// [`forget_before`] in small steps with pauses, so the chat and the rest of the site write in
 /// between: a first run on an old site may have a million messages to go through.
-async fn forget(app: &App, cutoff: i64) -> Result<usize, crate::db::DbError> {
-    app.db.run(move |db| count_streams(db, cutoff)).await?;
+async fn forget(db: &crate::db::Db, cutoff: i64) -> Result<usize, crate::db::DbError> {
+    db.run(move |db| count_streams(db, cutoff)).await?;
     let mut handled = 0;
     loop {
-        let step = app.db.run(move |db| forget_step(db, cutoff)).await?;
+        let step = db.run(move |db| forget_step(db, cutoff)).await?;
         handled += step;
         if step < BATCH {
             return Ok(handled);
@@ -268,5 +268,41 @@ mod tests {
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(left, (2_501, 0, 0, 1, 1, 2_500, 0, 2_500));
+    }
+
+    #[tokio::test]
+    async fn others_write_while_a_long_clean_up_goes_on() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-chat-steps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("test.db")).unwrap();
+        let day = 20_000 * DAY_MS;
+        db.run(move |db| {
+            for index in 0..2_000 {
+                message(db, &format!("old-{index:05}"), "olena", day + index, None);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let other = db.clone();
+        let clean_up = tokio::spawn(async move { forget(&other, day + DAY_MS).await.unwrap() });
+        let left = || {
+            db.run(|db| {
+                db.query_row("SELECT COUNT(*) FROM messages", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            })
+        };
+        // Someone writes in the middle: part of the old messages is gone, part still waits.
+        let mut in_between = false;
+        while !clean_up.is_finished() {
+            in_between |= (1..2_000).contains(&left().await.unwrap());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(clean_up.await.unwrap(), 2_000);
+        assert_eq!(left().await.unwrap(), 0);
+        assert!(in_between);
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

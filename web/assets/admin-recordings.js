@@ -188,6 +188,7 @@ export function recordingsCard() {
     const [view, { recordings }] = await Promise.all([api('/api/v1/admin/recordings'), api('/api/v1/recordings')]);
     const chosen = view.settings;
     const enabled = check(tr('enabled'), chosen.enabled);
+    const showChat = check(tr('showChat'), chosen.show_chat);
     const days = input(chosen.keep_days, { type: 'number', min: 0, max: 3650 });
     const maxGb = input(chosen.max_gb, { type: 'number', min: 1, max: 100000 });
     const minFree = input(chosen.min_free_gb, { type: 'number', min: 1, max: 100000 });
@@ -197,7 +198,7 @@ export function recordingsCard() {
     const quality = qualityPart(view, chosen.quality);
     const buffer = bufferPart(view);
     const save = el('button', { type: 'button', class: 'primary', text: tr('save'), onclick: async () => {
-      const body = { ...chosen, enabled: enabled.box.checked, keep_days: Number(days.value), max_gb: Number(maxGb.value), min_free_gb: Number(minFree.value), quality: quality.read(), buffer_seconds: buffer.read(), clips_gb: Number(clipsGb.value), clips_per_day: Number(clipsPerDay.value), max_clip_seconds: Number(clipLength.value) };
+      const body = { ...chosen, enabled: enabled.box.checked, keep_days: Number(days.value), max_gb: Number(maxGb.value), min_free_gb: Number(minFree.value), quality: quality.read(), buffer_seconds: buffer.read(), clips_gb: Number(clipsGb.value), clips_per_day: Number(clipsPerDay.value), max_clip_seconds: Number(clipLength.value), show_chat: showChat.box.checked };
       if (await run(() => api('/api/v1/admin/recordings', { method: 'PUT', body }), tr('saved'))) show();
     } });
     box.replaceChildren(...[
@@ -211,6 +212,8 @@ export function recordingsCard() {
       field(tr('days'), days, tr('daysHint')),
       field(tr('maxGb'), maxGb, tr('maxGbHint')),
       field(tr('minFree'), minFree, tr('minFreeHint')),
+      showChat,
+      el('p', { class: 'note', text: tr('showChatHint') }),
       quality.node,
       ...estimate(view),
       buffer.node,

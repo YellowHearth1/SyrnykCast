@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { check, until, startProcess, liveFacts, UNNAMED, LOW_CONTRAST, startDriver, engineResults, ENGINE, ENGINE_NAME } from './support.mjs';
 
@@ -1110,13 +1111,29 @@ async function sharedLinks(session) {
   writeFileSync(join(data, 'recordings', '1700000000000', 'parts.csv'), 'part-00000.mp4,0,4\n');
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(join(data, 'syrnykcast.db'));
-  db.exec("INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes) VALUES (900, '1700000000000', 'Перший бос', 1700000000000, 4000, 10)");
+  db.exec("INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes, keep) VALUES (900, '1700000000000', 'Перший бос', 1700000000000, 4000, 10, 1)");
+  db.exec("INSERT INTO messages (id, platform, author_id, author_name, text, sent_at) VALUES ('rc-1', 'syrnykcast', 'taras', 'Тарас', 'початок', 1700000001000), ('rc-2', 'syrnykcast', 'taras', 'Тарас', 'кінець', 1700000003500)");
   db.exec("INSERT INTO kept_clips (id, person_id, title, duration_ms, bytes, created_at) SELECT id + 900, (SELECT id FROM people LIMIT 1), title, 4000, 10, 1700000000000 FROM (SELECT 1 AS id, 'Стрибок' AS title UNION SELECT 2, 'Падіння')");
   db.close();
+  const shown = await inPage(session, `(async () => {
+    const { settings } = await (await fetch('/api/v1/admin/recordings')).json();
+    return (await fetch('/api/v1/admin/recordings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...settings, show_chat: true }) })).status;
+  })().then(arguments[0]);`, []);
+  check(shown === 200, `the chat beside recordings: ${shown}`);
   let errors = await visit(session, '/recordings?id=900&t=2', '.recording-item', 'recording-link');
   await until('the cover', async () => js('const cover = document.querySelector(".recording-cover"); return !!cover && cover.complete && cover.naturalWidth === 640;'));
   const seen = await js('return { title: document.getElementById("watch-title").textContent, open: !document.getElementById("watch").hidden, buttons: [...document.querySelectorAll(".recording-controls button")].map((button) => button.textContent) };');
   check(seen.open && seen.title === 'Перший бос' && seen.buttons.some((text) => /Поділитися|Share/.test(text)), `the recording's link: ${JSON.stringify(seen)}`);
+  // This WebKitGTK plays no H.264, so the module itself is asked for two moments of the recording.
+  const lines = await inPage(session, `(async () => {
+    const { RecordingChat } = await import('/assets/recording-chat.js');
+    const list = document.getElementById('chat-list');
+    const chat = new RecordingChat(list);
+    await chat.open(900);
+    const words = async (time) => { chat.show(time); await new Promise((next) => setTimeout(next, 600)); chat.show(time); return [...list.children].map((node) => node.textContent); };
+    return [document.getElementById('chat').hidden, await words(2), await words(3.9), await words(1.5), await words(0.5)];
+  })().then(arguments[0]);`, []);
+  check(JSON.stringify(lines) === JSON.stringify([false, ['Тарас: початок'], ['Тарас: початок', 'Тарас: кінець'], ['Тарас: початок'], []]), `the chat beside the recording: ${JSON.stringify(lines)}`);
   writeFileSync(join(results, 'webkit-recording-link.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   errors = errors.concat(await visit(session, '/clips?id=901', '.clip-tile', 'clip-link'));
   const tiles = await until('both clips', async () => js('const names = [...document.querySelectorAll(".clip-tile h2")].map((node) => node.textContent); return names.length === 2 ? names : null;'));
@@ -1457,6 +1474,66 @@ async function obsScene(session) {
   if (errors.length) throw new Error(`the scene for OBS: ${errors.join('; ')}`);
 }
 
+/**
+ * The player on other sites (/embed): the owner names a site in the panel, the page of the player
+ * opens, and a frame on a site that was not named stays empty.
+ */
+async function playerElsewhere(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const embed = async () => (await fetch(`${base}/embed`)).status;
+  check(await embed() === 404, 'the player page before the owner named a site');
+  let errors = await visit(session, '/admin#site', '.card', 'admin-embed');
+  const card = `[...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Програвач на інших сайтах')`;
+  const save = (sites) => js(`const card = ${card}; card.querySelector('textarea').value = ${JSON.stringify(sites)}; card.querySelector('button.primary').click();`);
+  await until('the player card', async () => js(`return !!${card};`));
+  await save('example.ua');
+  await until('a wrong address refused', async () => js('return /Не схоже на адресу сайту: example.ua/.test(document.getElementById("failed").textContent);'));
+  // Something saved elsewhere since this page opened stays: an old tab does not put old settings back.
+  const titled = await inPage(session, `(async () => {
+    const { settings } = await (await fetch('/api/v1/admin/overview')).json();
+    settings.tagline = 'Змінено деінде';
+    settings.next_stream_at_ms = Date.now() + 86400000;
+    return (await fetch('/api/v1/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) })).status;
+  })().then(arguments[0]);`, []);
+  check(titled === 200, `the settings changed elsewhere: ${titled}`);
+  await save('https://blog.example.ua/post');
+  await until('the code to paste', async () => js(`const card = ${card}; const box = card.querySelector('input[readonly]'); return card.querySelector('textarea').value === 'https://blog.example.ua' && box.checkVisibility() && box.value.includes('/embed"');`));
+  await js(`${card}.scrollIntoView();`);
+  writeFileSync(join(results, 'webkit-embed-card.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  const kept = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.settings.tagline));', []);
+  check(kept === 'Змінено деінде', `an old tab put the old settings back: ${kept}`);
+  errors = errors.concat(await visit(session, '/embed', '#site', 'embed'));
+  await until('the player saying the channel is offline', async () => js('const text = document.getElementById("player-message"); return !text.hidden && text.textContent.length > 10 && document.getElementById("site").textContent.length > 5;'));
+  // The announced stream has a link to the viewer's calendar.
+  errors = errors.concat(await visit(session, '/', '#next-stream a', 'next-stream'));
+  check((await (await fetch(`${base}/schedule.ics`)).text()).includes('BEGIN:VEVENT'), 'the announced stream in the calendar');
+  // A page of another site: localhost and 127.0.0.1 are different sites for the browser.
+  const other = createServer((request, response) => { response.setHeader('Content-Type', 'text/html'); response.end(`<iframe id="player" src="${base}/embed" width="640" height="360"></iframe>`); });
+  await new Promise((resolve) => other.listen(port + 118, 'localhost', resolve));
+  const inFrame = async () => {
+    await wd('POST', `/session/${session}/url`, { url: `http://localhost:${port + 118}/` });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await wd('POST', `/session/${session}/frame`, { id: 0 });
+    const shown = await js('return !!document.getElementById("player-message");').catch(() => false);
+    await wd('POST', `/session/${session}/frame`, { id: null });
+    return shown;
+  };
+  const strange = await inFrame();
+  await visit(session, '/admin#site', '.card', 'admin-embed');
+  await until('the player card', async () => js(`return !!${card};`));
+  await save('*');
+  await until('every site allowed', async () => (await fetch(`${base}/embed`)).headers.get('content-security-policy').endsWith("'self' *"));
+  const allowed = await inFrame();
+  writeFileSync(join(results, 'webkit-embed-frame.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  other.close();
+  check(!strange && allowed, `the frame on a strange site: ${strange}, on an allowed one: ${allowed}`);
+  await visit(session, '/admin#site', '.card', 'admin-embed');
+  await until('the player card', async () => js(`return !!${card};`));
+  await save('');
+  await until('the player page off again', async () => await embed() === 404);
+  if (errors.length) throw new Error(`the player on other sites: ${errors.join('; ')}`);
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -1489,7 +1566,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

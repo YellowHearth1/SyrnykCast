@@ -336,7 +336,7 @@ export class Player {
         kbps,
         silent: received === 0,
       });
-      if (entry.jitterBufferEmittedCount > 0) {
+      if (this.latency && entry.jitterBufferEmittedCount > 0) {
         const buffer = (entry.jitterBufferDelay / entry.jitterBufferEmittedCount) * 1000;
         this.latency.textContent = `${t('buffer')} ≈ ${Math.round(buffer)} мс`;
         this.latency.hidden = !new URLSearchParams(location.search).has('stats');

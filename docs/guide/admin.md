@@ -209,7 +209,8 @@ window sees the badges level.
   silence. By default it is on only on sites with Ukrainian as the main language. Your choice with the box is kept and
   does not change, even if you change the site's language.
 - **Announcement and social links:** the time of the next stream and links for the offline page. Here you can also
-  download a page for static hosting.
+  download a page for static hosting. A viewer adds the stream with the «To calendar» link beside the announcement. Who
+  subscribes to the `/schedule.ics` address in the phone's calendar also sees the next announcements and a changed time.
 - **Games catalogue:** the address of the site the game pages come from. The catalogue itself is not downloaded to your
   server.
 - **Chat:** the bot's name, slow mode, the longest message, bans from platforms, forwarding messages between platforms.
@@ -232,6 +233,11 @@ window sees the badges level.
   shows the stream's title, the game and a frame of the stream no older than a minute (the `/frame.jpg` address). Apps
   show the same frame in the shared SyrnykCast list. You can switch the frame off; there is none either when the stream is
   only for people who signed in or when «Режим фільму» (Film mode) is on.
+- **«Програвач на інших сайтах»** (The player on other sites): show the stream on your own site or blog. Enter the
+  addresses of those sites (`https://example.ua`, one per line; `*` allows every site) and paste the code from this card
+  into the page's HTML. The frame holds only the player (the `/embed` address): the picture, the sound and a link to your
+  site. On sites that are not listed the browser shows no frame, and the chat, sign-in and panel open in no frame
+  anywhere. An empty list turns the page off. A stream only for people who signed in does not play in the frame.
 - **«Версія»** (Version): which version of SyrnykCast runs on the server. Once a day the server asks GitHub whether a
   newer one is out and tells you on the panel's home page and by a webhook with the «Нагадування безпеки» (Security
   reminder) event. It updates nothing by itself: see [updating](update.md). The same card switches the look off.

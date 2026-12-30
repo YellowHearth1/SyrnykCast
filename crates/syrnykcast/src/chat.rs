@@ -407,6 +407,32 @@ pub async fn history(
     Ok(views)
 }
 
+/// Most messages [`between`] answers with at once.
+pub const MAX_BETWEEN: usize = 500;
+
+/// Messages everybody may see that were sent from `from` until `until` (Unix milliseconds, `until`
+/// not included), oldest first, at most [`MAX_BETWEEN`]: the chat beside a recording.
+///
+/// # Errors
+/// Fails when the database fails.
+pub async fn between(app: &App, from: i64, until: i64) -> Result<Vec<ChatView>, AppError> {
+    let free_site = app.site().free_site;
+    let mut views = app
+        .db
+        .run(move |db| {
+            let mut statement = db.prepare(&format!(
+                "{SELECT_VIEW} WHERE m.deleted_at IS NULL AND m.hidden = 0
+                   AND m.sent_at >= ?1 AND m.sent_at < ?2 ORDER BY m.sent_at, m.rowid LIMIT {MAX_BETWEEN}"
+            ))?;
+            let rows =
+                statement.query_map(params![from, until], |row| view_from_row(row, free_site))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await?;
+    attach_previews(app, &mut views).await?;
+    Ok(views)
+}
+
 /// 🇷🇺 becomes the `moskovia` flag in the text and the name before a message is stored, shown,
 /// sent to webhooks or relayed (В-665). Why, and why it stays: `syrnyk_core::muscovy_flag`.
 fn replace_muscovy_flag(message: &mut ChatMessage) {

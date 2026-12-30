@@ -63,6 +63,8 @@ export default {
   signInToWatch: 'Only signed-in people can watch this stream. Sign in to see it.',
   noWebrtc: 'This browser has no WebRTC, so the live stream cannot play here. Open the page in Firefox, Chrome or Safari. Stream recordings work here too.',
   noDecoder: 'The browser receives the video but has nothing to show it with (H.264), so only the sound plays. Firefox downloads the needed part by itself a few minutes after its first start: wait and reload the page, or open it in Chrome or Safari.',
+  // Shown in: the player on other sites (/embed).
+  embedOpenSite: 'Watch on the channel\'s site',
   // Shown in: player, viewer page.
   high: 'High',
   // Shown in: «Cinema» window, player, «Subscribe» window, viewer page.
@@ -303,6 +305,8 @@ export default {
   loginBanned: 'Sign-in refused: this e-mail address belongs to a banned account. If this is a mistake, write to the site owner.',
   loginOwner: 'The owner signs in with the password only.',
   nextStream: 'Next stream',
+  // Link: adds the announced stream to the viewer's calendar.
+  toCalendar: 'To calendar',
   recordingsLink: 'Stream recordings',
   chatTitle: 'Stream chat',
   collapseChat: 'Collapse chat',
@@ -1374,6 +1378,7 @@ export default {
   recUntitled: 'Untitled stream',
   recUpscale: 'Sharper enlargement',
   recClip: 'Clip',
+  recChat: 'Stream chat',
   recUpscaleNote: "Sharper enlargement: a smaller recording is enlarged to the size of the screen with sharpening on your device's graphics card (the AMD FSR 1 approach). It adds no real detail: the recording does not have it.",
 
   // ── Creator's panel: «Stream recordings» card (recordings, the last minutes in memory, clips in the chat) ──
@@ -1383,6 +1388,8 @@ export default {
   recAdminOpen: 'Open the recordings page',
   recAdminNoFfmpeg: 'Recordings need FFmpeg, which was not found on this computer. Install it with one of these commands and reload the page (the SyrnykCast container already has FFmpeg):',
   recAdminEnabled: 'Record every stream',
+  recAdminShowChat: 'Show the stream chat beside the recording',
+  recAdminShowChatHint: 'Messages appear at the moment of the recording when they were written, and everybody who sees the recording sees them. Deleted and hidden ones are not there. When the chat gets older than the time you keep it, it is gone beside the recording too.',
   recAdminDays: 'Keep for days',
   recAdminDaysHint: '0 keeps them while there is space.',
   recAdminMaxGb: 'All recordings together, at most GB',

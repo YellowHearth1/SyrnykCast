@@ -63,6 +63,8 @@ export default {
   signInToWatch: 'Цей етер бачать лише ті, хто ввійшов. Увійдіть, щоб дивитися.',
   noWebrtc: 'Цей браузер не вміє WebRTC, тож етер тут не показати. Відкрийте сторінку у Firefox, Chrome чи Safari. Записи етерів працюють і тут.',
   noDecoder: 'Браузер отримує відео, але не має чим його показати (H.264), тож іде лише звук. Firefox завантажує потрібний модуль сам за кілька хвилин після першого запуску: зачекайте й оновіть сторінку або відкрийте її в Chrome чи Safari.',
+  // Shown in: the player on other sites (/embed).
+  embedOpenSite: 'Дивитися на сайті каналу',
   // Shown in: player, viewer page.
   high: 'Висока',
   // Shown in: «Cinema» window, player, «Subscribe» window, viewer page.
@@ -303,6 +305,8 @@ export default {
   loginBanned: 'Вхід заборонено: ця пошта належить забаненому акаунту. Якщо це помилка, напишіть власнику сайту.',
   loginOwner: 'Власник входить лише за паролем.',
   nextStream: 'Наступний етер',
+  // Link: adds the announced stream to the viewer's calendar.
+  toCalendar: 'У календар',
   recordingsLink: 'Записи етерів',
   chatTitle: 'Чат трансляції',
   collapseChat: 'Згорнути чат',
@@ -1374,6 +1378,7 @@ export default {
   recUntitled: 'Етер без назви',
   recUpscale: 'Чіткіше збільшення',
   recClip: 'Кліп',
+  recChat: 'Чат етеру',
   recUpscaleNote: 'Чіткіше збільшення: менший запис збільшується до розміру екрана з підвищенням різкості на відеокарті вашого пристрою (підхід AMD FSR 1). Справжніх деталей це не додає: їх немає в записі.',
 
   // ── Creator's panel: «Stream recordings» card (recordings, the last minutes in memory, clips in the chat) ──
@@ -1383,6 +1388,8 @@ export default {
   recAdminOpen: 'Відкрити сторінку записів',
   recAdminNoFfmpeg: "Для записів потрібен FFmpeg, а його не знайдено на цьому комп'ютері. Встановіть його однією з команд і оновіть сторінку (у контейнері SyrnykCast FFmpeg уже є):",
   recAdminEnabled: 'Записувати кожен етер',
+  recAdminShowChat: 'Показувати чат етеру поруч із записом',
+  recAdminShowChatHint: 'Повідомлення з\'являються в ту мить запису, коли їх написали, і бачать їх усі, хто бачить запис. Видалених і прихованих там немає. Коли чат старішає за строк зберігання, він зникає й біля запису.',
   recAdminDays: 'Зберігати днів',
   recAdminDaysHint: '0 — доки вистачає місця.',
   recAdminMaxGb: 'Усі записи разом, не більше ГБ',

@@ -10,7 +10,7 @@ use crate::recordings::clips::{self, Refusal, Source};
 use crate::recordings::kept::{self, KeepRefusal, RemoveRefusal};
 use crate::recordings::{self, RecordingSettings};
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
@@ -30,6 +30,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/v1/recordings", get(list))
         .route("/api/v1/recordings/{id}/parts", get(parts))
+        .route("/api/v1/recordings/{id}/chat", get(chat))
         .route("/api/v1/rewind", get(rewind))
         .route("/api/v1/rewind/clip", axum::routing::post(clip_live))
         .route(
@@ -380,7 +381,67 @@ async fn parts(State(app): State<Arc<App>>, Path(id): Path<i64>) -> ApiResult<Js
         .map(|part| json!({ "start": part.start, "end": part.end }))
         .collect();
     let duration = parts.last().map_or(0.0, |part| part.end);
-    Ok(Json(json!({ "parts": times, "duration": duration })))
+    let chat = recordings::settings(&app).await?.show_chat;
+    Ok(Json(
+        json!({ "parts": times, "duration": duration, "chat": chat }),
+    ))
+}
+
+/// Seconds of chat one answer holds at most.
+const CHAT_WINDOW: f64 = 600.0;
+
+/// Where on the recording's timeline the chat is read from, in seconds.
+#[derive(Deserialize)]
+struct ChatFrom {
+    #[serde(default)]
+    from: f64,
+}
+
+/// What the chat said while a part of the recording was live, when the owner lets it show. Each
+/// message stands at its second of the recording; `until` is where the next answer begins.
+async fn chat(
+    State(app): State<Arc<App>>,
+    Path(id): Path<i64>,
+    Query(ChatFrom { from }): Query<ChatFrom>,
+) -> ApiResult<Json<Value>> {
+    if !recordings::settings(&app).await?.show_chat {
+        return Err(ApiError::NotFound);
+    }
+    let Some((recording, _)) = recordings::find(&app, id).await? else {
+        return Err(ApiError::NotFound);
+    };
+    // The parts and not `duration_ms`, which a recording cut short by a power cut does not have.
+    let parts = recordings::parts(&app, id).await?;
+    let length = parts
+        .and_then(|(_, parts)| parts.last().map(|part| part.end))
+        .unwrap_or(0.0);
+    if !(0.0..=length).contains(&from) {
+        return Ok(Json(json!({ "messages": [], "until": length })));
+    }
+    let until = (from + CHAT_WINDOW).min(length);
+    let moment = |seconds: f64| recording.started_at + (seconds * 1000.0) as i64;
+    let messages = crate::chat::between(&app, moment(from), moment(until)).await?;
+    let second = |sent_at: i64| (sent_at - recording.started_at) as f64 / 1000.0;
+    // A busy chat fills the answer before its time is over: the next one goes on from there. When
+    // that many messages share one moment, the rest of them is skipped rather than asked forever.
+    let until = match messages.last() {
+        Some(last) if messages.len() == crate::chat::MAX_BETWEEN => {
+            second(last.sent_at_ms).max(from + 0.001)
+        }
+        _ => until,
+    };
+    let messages = messages
+        .into_iter()
+        .filter(|message| second(message.sent_at_ms) < until || until >= length)
+        .map(|message| {
+            let at = second(message.sent_at_ms);
+            serde_json::to_value(message).map(|mut message| {
+                message["at"] = json!(at);
+                message
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(json!({ "messages": messages, "until": until })))
 }
 
 async fn overview(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {

@@ -231,6 +231,9 @@ pub struct SiteSettings {
     pub reconnect_minutes: u8,
     /// During a broadcast anyone may see one picture of it, at most once a minute (`/frame.jpg`).
     pub live_frame: bool,
+    /// Sites that may show the player in a frame (`/embed`): origins such as
+    /// `https://example.ua`, or `*` for every site. Empty turns the page off.
+    pub embed_sites: Vec<String>,
     /// Seconds between messages of one person; zero disables slow mode.
     pub slow_mode_seconds: u32,
     /// Chat rules people agree to before their first message. Empty means no agreement is asked.
@@ -317,6 +320,7 @@ impl Default for SiteSettings {
             next_stream_note: String::new(),
             reconnect_minutes: DEFAULT_RECONNECT_MINUTES,
             live_frame: true,
+            embed_sites: Vec::new(),
             slow_mode_seconds: 0,
             chat_rules: String::new(),
             chat_admission: ChatAdmission::default(),
@@ -473,11 +477,14 @@ impl SiteSettings {
         self.layout.clamp();
         self.custom_css = limited(&self.custom_css);
         self.design_gallery = clean_gallery(&self.design_gallery);
+        self.embed_sites = clean_embed_sites(&self.embed_sites);
         self.custom_header_html = ammonia::clean(&limited(&self.custom_header_html));
         self.custom_footer_html = ammonia::clean(&limited(&self.custom_footer_html));
     }
 }
 
+/// Most sites the player may be shown on.
+pub const MAX_EMBED_SITES: usize = 20;
 /// Most designs in the streamer's gallery.
 pub const MAX_GALLERY_DESIGNS: usize = 24;
 /// Longest design code; a longer link is cut by messengers anyway.
@@ -490,6 +497,28 @@ pub struct GalleryDesign {
     pub name: String,
     /// The base64url code after «#design=»; the page reads and checks it as it does a link.
     pub code: String,
+}
+
+/// The sites as the browser compares them. They go into a header, so only what the URL parser wrote
+/// itself is kept, never the text as typed.
+fn clean_embed_sites(sites: &[String]) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for site in sites.iter().map(|site| site.trim()) {
+        if site == "*" {
+            return vec!["*".into()];
+        }
+        let origin = url::Url::parse(site)
+            .ok()
+            .filter(|url| url.scheme() == "https" && url.host_str().is_some())
+            .map(|url| url.origin().ascii_serialization());
+        if let Some(origin) = origin
+            && !kept.contains(&origin)
+            && kept.len() < MAX_EMBED_SITES
+        {
+            kept.push(origin);
+        }
+    }
+    kept
 }
 
 /// Keeps named designs whose code looks like a design link, without repeats. A whole pasted link
@@ -592,6 +621,30 @@ mod tests {
     #[test]
     fn a_new_site_stays_out_of_the_public_list_until_its_owner_joins() {
         assert!(!SiteSettings::default().directory.enabled);
+    }
+
+    #[test]
+    fn the_player_is_shown_only_on_whole_https_sites() {
+        let sites = |typed: &[&str]| {
+            clean_embed_sites(&typed.iter().map(|&site| site.into()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            sites(&[
+                " https://Example.ua/blog?a=1 ",
+                "https://example.ua",
+                "https://example.ua:8443",
+                "http://example.ua",
+                "example.ua",
+                "https://example.ua; script-src *",
+                "javascript:alert(1)",
+                "",
+            ]),
+            ["https://example.ua", "https://example.ua:8443"]
+        );
+        assert_eq!(sites(&["https://example.ua", "*"]), ["*"]);
+        assert_eq!(sites(&[]), Vec::<String>::new());
+        let many: Vec<String> = (0..50).map(|n| format!("https://{n}.example.ua")).collect();
+        assert_eq!(clean_embed_sites(&many).len(), MAX_EMBED_SITES);
     }
 
     #[test]
