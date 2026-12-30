@@ -27,6 +27,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **The bot on Twitch** no longer loses its place after several changes of the settings while the chat is quiet.
 - **The setup wizard** keeps a settings file with a mistake in it, says why a server stopped right after
   the start, and refuses ports that would clash.
+- **Qualities made by the server** no longer drift from the sound when packets from OBS are lost.
 - **The panel in two windows:** commands, timers and channel friends added in another window no longer disappear.
 - **Polls with a large audience** load the server less: open pages gather the votes and ask once in a few seconds.
 - **A new version:** the panel says when one is out.

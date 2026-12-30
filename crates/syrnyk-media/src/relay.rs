@@ -535,6 +535,8 @@ struct Frame {
 enum Action {
     Frame(Frame),
     NeedKeyframe(Option<Rid>),
+    /// Pictures of the original were lost on the way from the broadcaster.
+    PicturesLost,
     ViewerConnected(u64),
 }
 
@@ -687,6 +689,7 @@ impl Session {
                 };
                 if !data.contiguous && kind == MediaKind::Video {
                     actions.push_back(Action::NeedKeyframe(data.rid));
+                    actions.push_back(Action::PicturesLost);
                 }
                 actions.push_back(Action::Frame(Frame {
                     kind,
@@ -990,6 +993,8 @@ struct Relay {
     transcode: Option<TranscodeLink>,
     /// Counts the original's pictures offered to the transcoder, so it notices skipped ones.
     tap_seq: u64,
+    /// The transcoder gets nothing until a keyframe, because pictures before it were lost.
+    tap_waits: bool,
     /// Payload of the original video, which the made layers reuse: viewers agreed on it.
     original_params: Option<PayloadParams>,
     /// Sound bytes since the last bitrate measurement, and the last measurement.
@@ -1087,6 +1092,7 @@ impl Relay {
             next_deadline: Instant::now(),
             transcode: None,
             tap_seq: 0,
+            tap_waits: false,
             original_params: None,
             audio_window_bytes: 0,
             audio_kbps: 0,
@@ -1395,6 +1401,7 @@ impl Relay {
                     wrote = true;
                 }
                 Action::NeedKeyframe(rid) => self.request_keyframe(rid),
+                Action::PicturesLost => self.tap_waits = true,
                 Action::ViewerConnected(id) => {
                     self.replay_cache(id);
                     wrote = true;
@@ -1425,6 +1432,14 @@ impl Relay {
             return;
         }
         self.original_params = Some(frame.params);
+        // After some losses FFmpeg makes no picture until the next keyframe: three pictures lost
+        // where their counter starts again cost twelve more (measured 30.12.2026). The made pictures
+        // get the times of the original ones in turn, so from then on the lighter layers would run
+        // ahead of the sound for good. With a keyframe right after the hole each picture is made.
+        if self.tap_waits && !frame.keyframe {
+            return;
+        }
+        self.tap_waits = false;
         self.tap_seq += 1;
         // A full queue means FFmpeg is behind; the skipped number tells it to start afresh.
         let _ = link.tap.try_send(TapFrame {
@@ -2244,6 +2259,62 @@ mod tests {
             send: WANTED_SOCKET_BUFFER,
         };
         assert!(raised.fit(200_000));
+    }
+
+    /// Three pictures lost on the way: the transcoder is not given those that refer to them, and
+    /// sees neither the hole nor a skipped number, which would mean that FFmpeg is slow.
+    #[test]
+    fn the_transcoder_waits_for_a_keyframe_after_a_loss() {
+        use str0m::format::{CodecSpec, FormatParams};
+        use str0m::media::{Frequency, Pt};
+        let params = PayloadParams::new(
+            Pt::from(102),
+            None,
+            CodecSpec {
+                codec: Codec::H264,
+                clock_rate: Frequency::NINETY_KHZ,
+                channels: None,
+                format: FormatParams::default(),
+            },
+        );
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = socket.local_addr().unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: address,
+            announce: address,
+            announce_local: None,
+            max_viewers: 1,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let (tap, tapped) = mpsc::sync_channel(100);
+        let (_made, made) = mpsc::channel();
+        relay.transcode = Some(TranscodeLink { tap, made });
+        for number in 0..12_u64 {
+            if (3..6).contains(&number) {
+                continue;
+            }
+            if number == 6 {
+                relay.actions.push_back(Action::PicturesLost);
+            }
+            relay.actions.push_back(Action::Frame(Frame {
+                kind: MediaKind::Video,
+                rid: None,
+                params,
+                time: MediaTime::from_90khz(number),
+                network_time: Instant::now(),
+                data: Arc::from(vec![1u8; 10]),
+                keyframe: number % 9 == 0,
+                sender: None,
+            }));
+        }
+        relay.flush_actions();
+        let given: Vec<(u64, u64)> = tapped
+            .try_iter()
+            .map(|frame| (frame.seq, frame.time.numer()))
+            .collect();
+        assert_eq!(given, [(1, 0), (2, 1), (3, 2), (4, 9), (5, 10), (6, 11)]);
     }
 
     #[test]
