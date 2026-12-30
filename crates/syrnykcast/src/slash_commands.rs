@@ -1,6 +1,6 @@
 //! Moderation commands typed in the site's chat, as on Twitch: `/ban`, `/timeout`, `/unban`,
 //! `/untimeout`, `/mod`, `/unmod`, `/vip` and `/unvip` followed by a name, and `/clear`, `/slow`
-//! and `/slowoff` for the site's chat itself.
+//! and `/slowoff` for the site's chat itself; `/marker` marks a moment of the broadcast.
 //!
 //! A command is never posted to the chat. The name is looked up among the people who wrote in the
 //! chat during the last week, on the site or on another platform; when it fits nobody or more than
@@ -42,6 +42,7 @@ enum Command {
     Clear,
     Slow,
     SlowOff,
+    Marker,
 }
 
 /// Slow mode without a length, as on Twitch: thirty seconds.
@@ -60,6 +61,7 @@ impl Command {
             "/clear" => Self::Clear,
             "/slow" => Self::Slow,
             "/slowoff" => Self::SlowOff,
+            "/marker" => Self::Marker,
             _ => return None,
         })
     }
@@ -69,6 +71,7 @@ impl Command {
             Self::Ban | Self::Clear => Permission::Ban,
             Self::Timeout => Permission::Timeout,
             Self::Slow | Self::SlowOff => Permission::ManageBot,
+            Self::Marker => Permission::ManageStream,
             Self::Unban => Permission::LiftSanctions,
             Self::Mod | Self::Unmod | Self::Vip | Self::Unvip => Permission::ManageRoles,
         }
@@ -86,6 +89,7 @@ impl Command {
             Self::Clear => "/clear",
             Self::Slow => "/slow [секунди]",
             Self::SlowOff => "/slowoff",
+            Self::Marker => "/marker [назва]",
         }
     }
 }
@@ -168,6 +172,18 @@ pub async fn run(app: &App, actor: &Viewer, text: &str) -> Result<Option<Answer>
                 format!("Повільний режим чату сайту: одне повідомлення на {applied} с.")
             })));
         }
+        Command::Marker => {
+            let name = words.collect::<Vec<_>>().join(" ");
+            return Ok(Some(match crate::chapters::mark(app, &name).await {
+                Ok(_) => {
+                    app.audit(&actor.display_name, "moment_marked", "stream", "command")
+                        .await?;
+                    Answer::Done("Момент позначено: у записі тут почнеться розділ.".into())
+                }
+                Err(crate::chapters::MarkError::Internal(error)) => return Err(error),
+                Err(refused) => Answer::Refused(refused.to_string()),
+            }));
+        }
         _ => {}
     }
     let Some(name) = words.next().map(|name| name.trim_start_matches('@')) else {
@@ -188,7 +204,7 @@ pub async fn run(app: &App, actor: &Viewer, text: &str) -> Result<Option<Answer>
             set_role(app, actor, command, name, &target, false).await?
         }
         // Answered above, before a name is read.
-        Command::Clear | Command::Slow | Command::SlowOff => {
+        Command::Clear | Command::Slow | Command::SlowOff | Command::Marker => {
             Answer::Refused(command.usage().into())
         }
     };

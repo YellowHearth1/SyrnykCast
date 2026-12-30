@@ -76,6 +76,8 @@ pub enum BridgeEvent {
     TokensRefreshed {
         /// Which account they belong to.
         account: AccountKind,
+        /// The tokens they replace: an account linked anew meanwhile keeps its own.
+        replaced: OAuthTokens,
         /// The new tokens.
         tokens: OAuthTokens,
     },

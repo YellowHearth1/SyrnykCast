@@ -1,6 +1,6 @@
 // «Резервні копії» in the creator's panel: the copies the server makes by itself on a schedule and
 // before updates, one more now, a download and the way back.
-import { api, el } from './common.js';
+import { api, el, fillBox } from './common.js';
 import { card, check, commandRow, field, flash, input } from './admin-ui.js';
 
 const size = (bytes) => (bytes >= 1e9
@@ -49,7 +49,7 @@ export function backupsPanel() {
       now.disabled = false;
       now.textContent = 'Зробити копію зараз';
     } });
-    box.replaceChildren(
+    fillBox(box,
       el('p', { text: 'Копія — це архів, такий самий, як для перенесення: база, ключі, сертифікат, голоси й кліпи. Сервер робить його сам, не зупиняючи сайт, звіряє кожен файл і лишає кілька найновіших. Перед оновленням, яке змінює базу, він робить окрему копію.' }),
       el('p', { class: tone, role: 'status', text: words }),
       enabled,

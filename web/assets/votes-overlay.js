@@ -3,7 +3,7 @@
 // YouTube see it too. The streamer adds /votes-overlay as a browser source; the page is empty and
 // transparent while nothing runs and keeps the results up for as long as the site does.
 // It reads /api/v1/votes again whenever the server says the votes moved (`votes_changed`).
-import { api } from './common.js';
+import { api, gently } from './common.js';
 import { listen } from './overlay-socket.js';
 import { pollPlate, predictionPlate } from './votes-overlay-render.js';
 
@@ -27,6 +27,9 @@ async function load() {
   draw();
 }
 
+// One page in OBS reads at once, and gathers the votes that come one after another.
+const moved = gently(load, 0, 500);
+
 // The site's own address, as on its QR code: OBS often opens this page on the streamer's computer.
 const codes = await api('/api/v1/qr').catch(() => null);
 site = codes?.site?.label || '';
@@ -41,4 +44,4 @@ setInterval(() => {
   else draw();
 }, 1000);
 root.dataset.ready = 'true';
-listen((event) => { if (event.t === 'votes_changed') load(); }, load);
+listen((event) => { if (event.t === 'votes_changed') moved(); }, load);

@@ -158,3 +158,70 @@ fn the_scripts_explain_their_options() {
         "a wrong option stops before any check"
     );
 }
+
+/// Runs `script` with the port checks of `start.sh` and an `ss` that knows only the ports in `busy`,
+/// such as `t:80` for TCP and `u:8189` for UDP.
+fn with_ports(busy: &str, script: &str) -> String {
+    let start = std::fs::read_to_string(repository().join("deploy/container/start.sh")).unwrap();
+    let from = start.find("tcp_busy() {").expect("the port checks");
+    let to = start.find("check_ports() {").expect("the end of them");
+    let output = Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            r#"set -eu; PORT_TRIES=5
+            ss() {{ case " {busy} " in *" ${{1:3:1}}:${{2##*:}} "*) echo busy ;; esac; }}
+            {}
+            {script}"#,
+            &start[from..to]
+        ))
+        .output()
+        .expect("bash runs");
+    String::from_utf8(output.stdout).expect("UTF-8")
+}
+
+#[test]
+fn the_video_port_is_free_only_when_both_udp_and_tcp_are() {
+    let next = |busy: &str| with_ports(busy, "free_port video 8189 || printf none");
+    assert_eq!(next(""), "8189");
+    assert_eq!(next("u:8189"), "8190");
+    assert_eq!(
+        next("t:8189 u:8190"),
+        "8191",
+        "Docker publishes the port over TCP too"
+    );
+    assert_eq!(next("t:8189 t:8190 t:8191 t:8192 t:8193"), "none");
+    assert_eq!(with_ports("t:8081", "free_port tcp 8081"), "8082");
+}
+
+#[test]
+fn the_containers_publish_the_video_both_ways_and_name_the_ports_for_rtmp() {
+    let video = "${SYRNYKCAST_MEDIA_PORT:-8189}:${SYRNYKCAST_MEDIA_PORT:-8189}";
+    for file in ["compose.yaml", "existing-stack.compose.yaml"] {
+        let text =
+            std::fs::read_to_string(repository().join("deploy/container").join(file)).unwrap();
+        for way in ["udp", "tcp"] {
+            assert!(
+                text.contains(&format!("- \"{video}/{way}\"")),
+                "{file} {way}"
+            );
+        }
+        // Closed until the streamer opens them in the panel; the guide says to remove the «#».
+        for port in [1935, 1936] {
+            assert!(
+                text.contains(&format!("# - \"{port}:{port}/tcp\"")),
+                "{file} {port}"
+            );
+        }
+    }
+    let quadlet =
+        std::fs::read_to_string(repository().join("deploy/container/syrnykcast.container"))
+            .unwrap();
+    assert!(quadlet.contains("# PublishPort=1935:1935/tcp"));
+    for guide in ["obs.md", "obs.uk.md"] {
+        let text = std::fs::read_to_string(repository().join("docs/guide").join(guide)).unwrap();
+        assert!(
+            text.contains("compose.yaml") && text.contains("1935"),
+            "{guide}"
+        );
+    }
+}

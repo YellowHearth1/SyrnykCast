@@ -52,7 +52,9 @@ pub enum PlanError {
     #[error("порт {0} не можна використати")]
     Port(u16),
     /// The same port was chosen twice.
-    #[error("порти не повинні збігатися")]
+    #[error(
+        "порти не повинні збігатися: порт відео зайнятий і через UDP, і через TCP, а два номери після внутрішнього порту сервер бере для сторінок власника й тунелю"
+    )]
     SamePort,
     /// The main Caddyfile already serves this domain.
     #[error("домен {0} уже описано у Caddyfile. Приберіть той блок або виберіть інший домен")]
@@ -106,6 +108,25 @@ impl NetworkPlan {
             return Err(PlanError::Port(self.media_port));
         }
         if self.app_port == self.https_port {
+            return Err(PlanError::SamePort);
+        }
+        Ok(())
+    }
+
+    /// Checks that no two parts of the site want the same port. Asked when the owner chooses: a plan
+    /// already in use still opens its ports after a reboot.
+    ///
+    /// # Errors
+    /// Returns [`PlanError::SamePort`] when two of them do.
+    pub fn ports_apart(&self) -> Result<(), PlanError> {
+        // The site itself, the owner's door and the tunnel's (`Config::local_address`,
+        // `Config::tunnel_address`). The video is served over TCP too, so its port has to be free
+        // of the others: whoever starts second would stay without one.
+        let servers_own = self.app_port..=self.app_port.saturating_add(2);
+        if servers_own.contains(&self.https_port)
+            || servers_own.contains(&self.media_port)
+            || self.media_port == self.https_port
+        {
             return Err(PlanError::SamePort);
         }
         Ok(())
@@ -631,6 +652,16 @@ mod tests {
             Err(PlanError::Port(443))
         );
         plan().validate().unwrap();
+        plan().ports_apart().unwrap();
+        // Caddy over TCP and the video over TCP; the owner's door next to the site.
+        for (https_port, media_port) in [(8443, 8443), (443, 8081), (443, 8082), (8080, 3478)] {
+            let clash = NetworkPlan {
+                https_port,
+                media_port,
+                ..plan()
+            };
+            assert_eq!(clash.ports_apart(), Err(PlanError::SamePort), "{clash:?}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The backups the site makes by itself, in the panel: the schedule, the copies in the folder, one
-//! more now, a download and the way back; and the room on the disk. Only the owner: a copy opens
-//! every stored secret.
+//! more now, a download and the way back; the room on the disk, and how the computer feels. Only the
+//! owner: a copy opens every stored secret.
 
 use super::{ApiError, ApiResult, moving, require_owner};
 use crate::app::App;
@@ -22,6 +22,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/api/v1/admin/backups/{name}", get(download).delete(remove))
         .route("/api/v1/admin/backups/{name}/restore", post(restore))
         .route("/api/v1/admin/space", get(space).post(compact))
+        .route("/api/v1/admin/health", get(health))
         .route(
             "/api/v1/admin/version",
             get(version).put(save_version).post(look_for_version),
@@ -45,6 +46,15 @@ impl From<CompactError> for ApiError {
             other => Self::BadRequest(other.to_string()),
         }
     }
+}
+
+/// How the server's computer feels. The log's words may name files and services, so only the owner.
+async fn health(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<crate::server_health::State>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(crate::server_health::state(&app)))
 }
 
 /// The version that runs and the newer one, when there is one.

@@ -254,7 +254,7 @@ async function loadDiscover(refresh = false) {
 function showToast(text, actionLabel, action) {
   clearTimeout(toastTimer);
   const toast = $('#toast');
-  toast.replaceChildren(el('span', { text }), actionLabel ? el('button', { type: 'button', text: actionLabel, onclick: () => { toast.hidden = true; action(); } }) : null);
+  toast.replaceChildren(el('span', { text }), ...(actionLabel ? [el('button', { type: 'button', text: actionLabel, onclick: () => { toast.hidden = true; action(); } })] : []));
   toast.hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; }, UNDO_MS);
 }

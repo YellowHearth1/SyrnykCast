@@ -373,6 +373,9 @@ async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
 }
 
 async fn parts(State(app): State<Arc<App>>, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    let Some((recording, _)) = recordings::find(&app, id).await? else {
+        return Err(ApiError::NotFound);
+    };
     let Some((_, parts)) = recordings::parts(&app, id).await? else {
         return Err(ApiError::NotFound);
     };
@@ -382,8 +385,9 @@ async fn parts(State(app): State<Arc<App>>, Path(id): Path<i64>) -> ApiResult<Js
         .collect();
     let duration = parts.last().map_or(0.0, |part| part.end);
     let chat = recordings::settings(&app).await?.show_chat;
+    let chapters = crate::chapters::of_recording(&app, recording.started_at, duration).await?;
     Ok(Json(
-        json!({ "parts": times, "duration": duration, "chat": chat }),
+        json!({ "parts": times, "duration": duration, "chat": chat, "chapters": chapters }),
     ))
 }
 

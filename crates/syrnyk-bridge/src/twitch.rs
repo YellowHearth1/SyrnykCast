@@ -6,6 +6,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use syrnyk_core::chat::{AuthorBadge, ChatNotice, NoticeKind, ReplyHint};
 use syrnyk_core::relay::leading_mention;
@@ -57,6 +59,7 @@ const REPLY_EXCERPT_CHARS: usize = 80;
 const SLOW_MODE_SECONDS: (u32, u32) = (3, 120);
 /// Shown for gifts and subscriptions made anonymously.
 const ANONYMOUS_NAME: &str = "Анонім";
+const CHAT_CONNECTED: &str = "чат підключено";
 /// Everything the bot reads with its own `user:read:chat` permission.
 const BOT_EVENTS: [&str; 5] = [
     "channel.chat.message",
@@ -91,6 +94,8 @@ pub struct TwitchClient {
     http: reqwest::Client,
     bot: TokenCell,
     broadcaster: Option<TokenCell>,
+    /// Whether the chat itself is being read, for [`Self::connection`].
+    chat_up: Arc<AtomicBool>,
 }
 
 /// Result of publishing a chat line.
@@ -632,7 +637,37 @@ impl TwitchClient {
             http,
             bot,
             broadcaster,
+            chat_up: Arc::default(),
         }
+    }
+
+    /// The accounts this client speaks for.
+    pub(crate) fn tokens(&self) -> Vec<TokenCell> {
+        let mut accounts = vec![self.bot.clone()];
+        accounts.extend(self.broadcaster.clone());
+        accounts
+    }
+
+    /// What the panel hears about a connection that came up or was lost. The chat decides whether
+    /// Twitch is connected. The streamer's own events (bans, follows) come over a second connection:
+    /// its trouble is named, and does not make a working chat look broken.
+    fn connection(&self, streamers: bool, up: bool, detail: &str) -> Option<BridgeEvent> {
+        if !streamers {
+            self.chat_up.store(up, Ordering::Relaxed);
+        }
+        let detail = match (streamers, up) {
+            (true, _) if !self.chat_up.load(Ordering::Relaxed) => return None,
+            (true, false) => {
+                format!("{CHAT_CONNECTED}, але бани й фоловери з Twitch не надходять: {detail}")
+            }
+            (_, true) => CHAT_CONNECTED.to_owned(),
+            (false, false) => detail.to_owned(),
+        };
+        Some(BridgeEvent::Connection {
+            platform: Platform::Twitch,
+            connected: streamers || up,
+            detail,
+        })
     }
 
     async fn helix(
@@ -1129,10 +1164,13 @@ impl TwitchClient {
 
     /// Reads chat until the event channel closes, reconnecting as needed.
     pub async fn run(self, events: mpsc::Sender<BridgeEvent>) {
-        if let Some(cell) = self.broadcaster.clone() {
-            tokio::spawn(self.clone().run_stream(Some(cell), events.clone()));
+        let chat = self.clone().run_stream(None, events.clone());
+        match self.broadcaster.clone() {
+            Some(cell) => {
+                tokio::join!(chat, self.run_stream(Some(cell), events));
+            }
+            None => chat.await,
         }
-        self.run_stream(None, events).await;
     }
 
     async fn run_stream(self, broadcaster: Option<TokenCell>, events: mpsc::Sender<BridgeEvent>) {
@@ -1161,12 +1199,9 @@ impl TwitchClient {
                     url = self.config.eventsub_url.clone();
                     needs_subscribe = true;
                     failures += 1;
-                    let connection = BridgeEvent::Connection {
-                        platform: Platform::Twitch,
-                        connected: false,
-                        detail,
-                    };
-                    if events.send(connection).await.is_err() {
+                    if let Some(lost) = self.connection(broadcaster.is_some(), false, &detail)
+                        && events.send(lost).await.is_err()
+                    {
                         return;
                     }
                     sleep(Duration::from_secs(
@@ -1238,12 +1273,9 @@ impl TwitchClient {
                         }
                     }
                     *failures = 0;
-                    let connected = BridgeEvent::Connection {
-                        platform: Platform::Twitch,
-                        connected: true,
-                        detail: "чат підключено".into(),
-                    };
-                    if events.send(connected).await.is_err() {
+                    if let Some(connected) = self.connection(broadcaster.is_some(), true, "")
+                        && events.send(connected).await.is_err()
+                    {
                         return SessionEnd::Lost("зупинка".into());
                     }
                 }
@@ -1288,6 +1320,54 @@ impl TwitchClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The streamer's second connection fails when, for example, the account was linked long ago and
+    /// lacks a permission. The chat works all the same.
+    #[test]
+    fn trouble_with_bans_and_follows_does_not_make_the_chat_look_broken() {
+        let (events, _received) = mpsc::channel(1);
+        let app = crate::tokens::OAuthApp {
+            client_id: String::new(),
+            client_secret: String::new(),
+            token_url: String::new(),
+        };
+        let tokens = crate::OAuthTokens {
+            access_token: String::new(),
+            refresh_token: None,
+            expires_at_ms: 0,
+            scopes: Vec::new(),
+        };
+        let http = reqwest::Client::new();
+        let cell = TokenCell::new(
+            crate::AccountKind::TwitchBot,
+            app,
+            http.clone(),
+            tokens,
+            events,
+        );
+        let config = TwitchConfig {
+            client_id: String::new(),
+            broadcaster_id: String::new(),
+            bot_user_id: String::new(),
+            helix_url: String::new(),
+            eventsub_url: String::new(),
+        };
+        let client = TwitchClient::new(config, http, cell, None);
+        let hear = |streamers, up, detail| match client.connection(streamers, up, detail) {
+            Some(BridgeEvent::Connection {
+                connected, detail, ..
+            }) => Some((connected, detail)),
+            _ => None,
+        };
+        // Before the chat is there, only the chat speaks.
+        assert_eq!(hear(true, false, "403"), None);
+        assert_eq!(hear(false, true, ""), Some((true, CHAT_CONNECTED.into())));
+        let (connected, detail) = hear(true, false, "403").unwrap();
+        assert!(connected && detail.contains("фоловери") && detail.ends_with("403"));
+        assert_eq!(hear(true, true, ""), Some((true, CHAT_CONNECTED.into())));
+        assert_eq!(hear(false, false, "зник"), Some((false, "зник".into())));
+        assert_eq!(hear(true, true, ""), None);
+    }
 
     #[test]
     fn eventsub_reconnects_only_to_the_same_service() {

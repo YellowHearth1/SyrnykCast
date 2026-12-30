@@ -362,12 +362,12 @@ function watchVotesOverVideo(viewer, chat) {
   $('#player').append(box);
   const overVideo = { votesBox: box, viewer, votesOverVideo: true, loadPoints: () => chat.loadPoints?.() };
   // Like the box above the chat, the cards' code loads only while a poll or a prediction runs (В-706).
-  const draw = async () => {
-    const data = await api('/api/v1/votes').catch(() => null);
+  const draw = async (known) => {
+    const data = known ?? await api('/api/v1/votes').catch(() => null);
     if ((!data?.poll && !data?.prediction) || data.place?.over_video === false) { box.replaceChildren(); box.hidden = true; return; }
     import('./votes-panel.js').then((module) => module.showVotes(overVideo, data)).catch(() => {});
   };
-  document.addEventListener('syrnyk-votes-folded', () => { draw(); chat.loadVotes?.(); });
+  document.addEventListener('syrnyk-votes-folded', () => { if (chat.loadVotes) chat.loadVotes(); else draw(); });
   chat.onVotesChanged = draw;
   draw();
 }

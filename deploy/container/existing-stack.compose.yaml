@@ -38,7 +38,9 @@ services:
       - /tmp:size=64m,noexec,nosuid,nodev
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    pids_limit: 256
+    # A guard against a runaway program. FFmpeg opens threads by the processor's cores, and several
+    # qualities made on 16 or more of them did not fit into a smaller number.
+    pids_limit: 2048
     mem_limit: 2g
     # Docker keeps a container's log without a limit otherwise.
     logging:

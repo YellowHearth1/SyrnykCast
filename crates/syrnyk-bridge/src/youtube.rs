@@ -15,7 +15,7 @@ use syrnyk_core::pacing::{
 };
 use syrnyk_core::{ChatAuthor, ChatMessage, Platform};
 use tokio::sync::{Mutex, mpsc};
-use tokio::time::sleep;
+use tokio::time::{MissedTickBehavior, sleep};
 use tonic::codegen::http::uri::PathAndQuery;
 use tonic::metadata::MetadataValue;
 use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
@@ -43,6 +43,9 @@ const STREAM_METHOD: &str = "/youtube.api.v3.V3DataLiveChatMessageService/Stream
 const BROADCAST_POLL: Duration = Duration::from_secs(120);
 /// Pause before opening the chat stream again after it ended.
 const STREAM_RETRY: Duration = Duration::from_secs(15);
+/// The chat is asked for again no sooner than this after the last time: an answer that ends at once,
+/// over and over, would otherwise burn the day's quota in a minute.
+const SHORTEST_ANSWER: Duration = Duration::from_secs(5);
 /// Quota units kept for moderation: ten bans.
 const MODERATION_RESERVE: u32 = 2_000;
 /// Cost of listing or changing moderators and of updating a broadcast.
@@ -303,6 +306,11 @@ impl YouTubeClient {
             live_chat_id: Arc::new(Mutex::new(None)),
             bans: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// The account this client speaks for.
+    pub(crate) fn tokens(&self) -> TokenCell {
+        self.token.clone()
     }
 
     async fn spend(&self, cost: u32, purpose: QuotaUse) -> Result<(), BridgeError> {
@@ -657,9 +665,12 @@ impl YouTubeClient {
         page_token: &mut Option<String>,
         events: &mpsc::Sender<BridgeEvent>,
     ) -> Result<(), BridgeError> {
+        let mut turns = tokio::time::interval(SHORTEST_ANSWER);
+        turns.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let channel = self.channel().await?;
         let mut grpc = tonic::client::Grpc::new(channel);
         loop {
+            turns.tick().await;
             self.spend(YOUTUBE_STREAM_COST, QuotaUse::Essential).await?;
             grpc.ready()
                 .await

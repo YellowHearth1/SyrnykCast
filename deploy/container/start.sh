@@ -269,7 +269,9 @@ check_dns() {
 tcp_busy() { [[ -n $(ss -Hltn "sport = :$1" 2>/dev/null) ]]; }
 udp_busy() { [[ -n $(ss -Hlun "sport = :$1" 2>/dev/null) ]]; }
 
-# Prints the first free port from $2 up; $1 is tcp or udp.
+video_busy() { udp_busy "$1" || tcp_busy "$1"; }
+
+# Prints the first free port from $2 up; $1 is tcp, udp or video (both).
 free_port() {
   local kind=$1 port=$2 last=$(($2 + PORT_TRIES))
   while ((port < last)); do
@@ -301,10 +303,11 @@ check_ports() {
           "Тоді під'єднайте SyrnykCast до нього: docs/CONTAINERS.uk.md, розділ «Наявний стек із Caddy»."
       fi
     done
-    if udp_busy "$media"; then
+    # Docker publishes the video port over UDP and, for networks without UDP, over TCP.
+    if video_busy "$media"; then
       local other
-      other=$(free_port udp $((media + 1))) || fail "Не знайшлося вільного UDP-порту для відео після $media."
-      warn "UDP-порт $media зайнятий іншою програмою: відео піде через $other."
+      other=$(free_port video $((media + 1))) || fail "Не знайшлося вільного порту для відео після $media."
+      warn "Порт $media зайнятий іншою програмою: відео піде через $other."
       media=$other
     fi
     if tcp_busy "$door"; then
@@ -313,7 +316,7 @@ check_ports() {
       warn "Порт $door зайнятий іншою програмою: сторінки власника будуть на $other."
       door=$other
     fi
-    good "Порти вільні: TCP $http і $https для сайту, UDP $media для відео, $door для сторінок власника."
+    good "Порти вільні: TCP $http і $https для сайту, UDP і TCP $media для відео, $door для сторінок власника."
   fi
   MEDIA_PORT=$media HTTP_PORT=$http HTTPS_PORT=$https
   set_env SYRNYKCAST_MEDIA_PORT "$media"
@@ -477,12 +480,12 @@ finish() {
     printf '\n    ssh -L %s:localhost:%s %s@%s\n\n' "$port" "$port" "$USER" "$domain"
   fi
   if [[ -n $(host_public_ipv4s) ]]; then
-    say "Якщо в панелі провайдера VPS є брандмауер (Firewall, Security group), відкрийте в ньому TCP 80, TCP 443 і UDP $MEDIA_PORT:"
+    say "Якщо в панелі провайдера VPS є брандмауер (Firewall, Security group), відкрийте в ньому TCP 80, TCP 443, UDP $MEDIA_PORT і TCP $MEDIA_PORT:"
     say "цей скрипт його не бачить."
   elif [[ $HTTP_PORT == 80 && $HTTPS_PORT == 443 ]]; then
-    say "Якщо сервер стоїть удома за роутером, перенаправте на цей комп'ютер TCP 80, TCP 443 і UDP $MEDIA_PORT."
+    say "Якщо сервер стоїть удома за роутером, перенаправте на цей комп'ютер TCP 80, TCP 443, UDP $MEDIA_PORT і TCP $MEDIA_PORT."
   else
-    say "Якщо сервер стоїть удома за роутером, перенаправте на цей комп'ютер TCP 80 на порт $HTTP_PORT, TCP 443 на $HTTPS_PORT і UDP $MEDIA_PORT."
+    say "Якщо сервер стоїть удома за роутером, перенаправте на цей комп'ютер TCP 80 на порт $HTTP_PORT, TCP 443 на $HTTPS_PORT, UDP $MEDIA_PORT і TCP $MEDIA_PORT."
   fi
   firewall_advice
   if ! host_has_gpu; then

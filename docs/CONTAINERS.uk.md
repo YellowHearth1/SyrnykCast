@@ -39,7 +39,7 @@ podman build -f deploy/container/Containerfile -t syrnykcast:local .
 podman compose -f deploy/container/compose.yaml up -d
 ```
 
-На роутері перенаправте TCP 80, TCP 443 і UDP 8189 на цей комп'ютер.
+На роутері перенаправте TCP 80, TCP 443, UDP 8189 і TCP 8189 на цей комп'ютер.
 
 ## Наявний стек із Caddy
 

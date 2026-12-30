@@ -9,8 +9,10 @@ use axum::routing::{any, post};
 use axum::{Form, Json, Router};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use syrnyk_bridge::engine::{Bridge, Connectors};
 use syrnyk_bridge::tokens::{OAuthApp, TokenCell};
 use syrnyk_bridge::twitch::{TwitchClient, TwitchConfig};
 use syrnyk_bridge::{AccountKind, BridgeEvent, ModerationCommand, OAuthTokens, now_ms};
@@ -288,4 +290,116 @@ async fn eventsub_subscribes_and_delivers_each_message_once() {
             "channel.chat.clear_user_messages"
         ]
     );
+}
+
+/// Twitch as it is while nobody writes: it only keeps the connections alive. Counts the open ones.
+async fn start_quiet_twitch() -> (String, Arc<AtomicUsize>) {
+    let open = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&open);
+    let eventsub = move |socket: WebSocketUpgrade| {
+        let open = Arc::clone(&counted);
+        async move {
+            socket.on_upgrade(move |mut socket| async move {
+                open.fetch_add(1, Ordering::SeqCst);
+                let welcome = json!({"session": {"id": "quiet", "keepalive_timeout_seconds": 10}});
+                socket
+                    .send(envelope("w", "session_welcome", None, welcome))
+                    .await
+                    .unwrap();
+                while let Some(Ok(_)) = socket.recv().await {}
+                open.fetch_sub(1, Ordering::SeqCst);
+            })
+        }
+    };
+    let slow_token = || async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Json(json!({"access_token": "fresh", "refresh_token": "refresh-2", "expires_in": 14_000}))
+    };
+    let app = Router::new()
+        .route(
+            "/helix/eventsub/subscriptions",
+            post(|| async { StatusCode::ACCEPTED }),
+        )
+        .route("/token", post(slow_token))
+        .route("/ws", any(eventsub));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (address, open)
+}
+
+async fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if ready() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("{what}");
+}
+
+/// Twitch gives an account three connections. Each saved setting restarts the bridge, so the old
+/// connections must not wait for somebody to write in a quiet chat before they close.
+#[tokio::test]
+async fn a_stopped_bridge_closes_its_connections_though_the_chat_is_quiet() {
+    let (address, open) = start_quiet_twitch().await;
+    let (events, mut received) = mpsc::channel(16);
+    let connectors = Connectors {
+        twitch: Some(client(&address, events.clone())),
+        ..Connectors::default()
+    };
+    let bridge = Bridge::start(connectors, events);
+    while !matches!(
+        timeout(Duration::from_secs(5), received.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        BridgeEvent::Connection {
+            connected: true,
+            ..
+        }
+    ) {}
+    until("no connection", || open.load(Ordering::SeqCst) == 1).await;
+    drop(bridge);
+    drop(received);
+    until("the connection stayed", || open.load(Ordering::SeqCst) == 0).await;
+}
+
+/// The shared application's refresh token works once: a restart in the middle of a renewal must
+/// neither lose the new one nor renew again with the old one.
+#[tokio::test]
+async fn a_renewal_under_way_is_saved_before_the_bridge_stops() {
+    let (address, _open) = start_quiet_twitch().await;
+    let (events, mut received) = mpsc::channel(16);
+    let app = OAuthApp {
+        client_id: "app".into(),
+        client_secret: String::new(),
+        token_url: format!("http://{address}/token"),
+    };
+    let expired = OAuthTokens {
+        access_token: "old".into(),
+        refresh_token: Some("refresh-1".into()),
+        expires_at_ms: 0,
+        scopes: Vec::new(),
+    };
+    let cell = TokenCell::new(
+        AccountKind::TwitchBot,
+        app,
+        reqwest::Client::new(),
+        expired,
+        events,
+    );
+    let renewing = tokio::spawn({
+        let cell = cell.clone();
+        async move { cell.access_token().await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cell.retire().await;
+    let BridgeEvent::TokensRefreshed { tokens, .. } = received.try_recv().unwrap() else {
+        panic!("the new tokens were not announced");
+    };
+    assert_eq!(tokens.refresh_token.as_deref(), Some("refresh-2"));
+    assert_eq!(renewing.await.unwrap().unwrap(), "fresh");
+    assert_eq!(cell.access_token().await.unwrap(), "fresh");
+    assert!(cell.renew_after_rejection("fresh").await.is_err());
 }

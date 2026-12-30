@@ -138,6 +138,7 @@ pub async fn build(
         media,
         bridge: RwLock::new(None),
         bridge_task: Mutex::new(None),
+        bridge_turn: tokio::sync::Mutex::new(()),
         limiter: RateLimiter::new()?,
         http,
         guarded: GuardedClient::new()?,
@@ -145,6 +146,8 @@ pub async fn build(
         directory: Mutex::new(crate::directory::DirectoryStatus::default()),
         chat_limits: Mutex::new(HashMap::new()),
         backup_turn: tokio::sync::Mutex::new(()),
+        started_at: syrnyk_bridge::now_ms(),
+        health: crate::server_health::Health::default(),
         live_frame: crate::live_frame::FrameCache::default(),
         broadcast: crate::lifecycle::BroadcastState::default(),
         uploaded_today: Mutex::new(HashMap::new()),
@@ -279,6 +282,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     crate::backups::spawn(Arc::clone(app));
     crate::space::spawn(Arc::clone(app));
     crate::releases::spawn(Arc::clone(app));
+    crate::server_health::spawn(Arc::clone(app));
     crate::timers::spawn(Arc::clone(app));
     crate::channel_friends::spawn(Arc::clone(app));
     crate::media_requests::resume(app).await?;
@@ -353,11 +357,15 @@ pub async fn serve(
     tracing::info!(%bind, site = %app.config.origin(), "SyrnykCast is running");
     open_local_door(&app).await;
     open_tunnel_door(&app).await;
+    let closing = Arc::clone(&app);
     let service = crate::http::router(app).into_make_service_with_connect_info::<SocketAddr>();
     // `tap_io` only lends the door the connect-info that axum gives its own listeners.
     let door = axum::serve::ListenerExt::tap_io(crate::door::Door::new(listener), |_| {});
     axum::serve(door, service)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            crate::linked::stop_bridge(&closing).await;
+        })
         .await?;
     Ok(())
 }

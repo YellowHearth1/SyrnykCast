@@ -513,7 +513,7 @@ fn path_advice(case: NetworkCase, en: bool) -> Check {
             "info",
             tr!(en, "Рекомендований шлях: динамічний DNS", "Recommended path: dynamic DNS"),
             tr!(en, "Адреса публічна, але змінюється. Запис домену має оновлюватися сам, коли провайдер видає нову адресу; посередник для цього не потрібен.", "The address is public but changes. The domain's record has to update itself when the provider gives a new address; no middleman is needed for that."),
-            tr!(en, "Позначте вгорі «Моя публічна IP-адреса змінюється», виберіть службу DNS і вставте її токен: сервер сам оновлюватиме запис A. Після зміни адреси перезапустіть сервер, щоб відео оголосило нову.", "Tick «My public IP address changes» at the top, choose the DNS service and paste its token: the server updates the A record itself. After the address changes, restart the server so the video announces the new one."),
+            tr!(en, "Позначте вгорі «Моя публічна IP-адреса змінюється», виберіть службу DNS і вставте її токен: сервер сам оновлюватиме запис A й оголошуватиме нову адресу для відео.", "Tick «My public IP address changes» at the top, choose the DNS service and paste its token: the server updates the A record and announces the new address for the video itself."),
         )
         .id("dyndns_advised"),
         NetworkCase::NoPublicAddress => check(
@@ -649,17 +649,17 @@ async fn tool_checks(out: &mut Vec<Check>, local_only: bool, tunnel: bool, en: b
             "",
         )),
         None => out.push(check(
-            "info",
+            "warn",
             tr!(en, "FFmpeg не знайдено", "FFmpeg not found"),
             tr!(
                 en,
-                "Він потрібен лише для перевірки відеокарти в адмінці.",
-                "It is needed only to check the video card in the admin panel."
+                "Етер з OBS ітиме й без нього, але не буде записів, кліпів, легших якостей для глядачів, пересилання на Twitch і YouTube, своїх картинок і звуків.",
+                "The broadcast from OBS works without it, but there will be no recordings, clips, lighter qualities for viewers, forwarding to Twitch and YouTube, or pictures and sounds of your own."
             ),
             tr!(
                 en,
-                "Встановіть ffmpeg, якщо хочете автоматичний підбір якості.",
-                "Install ffmpeg if you want qualities chosen automatically."
+                "Встановіть пакунок ffmpeg і запустіть перевірку ще раз.",
+                "Install the ffmpeg package and run the check again."
             ),
         )),
     }
@@ -1235,7 +1235,7 @@ fn plan_error_text(error: &netplan::PlanError, en: bool) -> String {
             "Enter a domain like stream.example.ua, without https:// and without a path".to_owned()
         }
         netplan::PlanError::Port(port) => format!("Port {port} cannot be used"),
-        netplan::PlanError::SamePort => "The ports must not be the same".to_owned(),
+        netplan::PlanError::SamePort => "The ports must not be the same: the video port is taken over both UDP and TCP, and the server uses the two numbers after the internal port for the owner's pages and the tunnel".to_owned(),
         netplan::PlanError::SiteExists(domain) => format!(
             "The domain {domain} is already in the Caddyfile. Remove that block or choose another domain"
         ),
@@ -1251,7 +1251,7 @@ async fn diagnose(State(wizard): State<Arc<Wizard>>, Json(choice): Json<Choice>)
     port_checks(&mut out, &choice, running, en);
     if !choice.local_only {
         let plan = choice.plan();
-        match plan.validate() {
+        match plan.validate().and_then(|()| plan.ports_apart()) {
             Err(error) => out.push(
                 check(
                     "error",
@@ -1303,7 +1303,15 @@ fn updated_config(
     plan: &NetworkPlan,
     data_dir: &Path,
 ) -> Result<String, String> {
-    let mut table: toml::Table = existing.parse().unwrap_or_default();
+    // A file with a slip of the hand is not replaced: everything else set in it would be lost.
+    let mut table: toml::Table = existing.parse().map_err(|error: toml::de::Error| {
+        trf!(
+            choice.english(),
+            "У файлі налаштувань сервера є помилка, тож майстер його не змінює. Виправте її або приберіть файл: {}",
+            "The server's settings file has a mistake in it, so the wizard does not change it. Correct it or take the file away: {}",
+            error.message()
+        )
+    })?;
     let base_url = if choice.local_only {
         format!("http://localhost:{}", choice.app_port)
     } else {
@@ -1390,18 +1398,8 @@ fn save_choice(wizard: &Wizard, choice: &Choice) -> Result<Option<PathBuf>, Stri
     let plan = choice.plan();
     if !choice.local_only {
         plan.validate()
+            .and_then(|()| plan.ports_apart())
             .map_err(|error| plan_error_text(&error, en))?;
-    }
-    let tunnel_on = choice.tunnel && !choice.local_only;
-    if tunnel_on {
-        save_tunnel_token(wizard, choice)?;
-    } else {
-        tunnel::forget_token(&wizard.data_dir);
-    }
-    if choice.dyndns_provider() == DyndnsProvider::None {
-        dyndns::forget_token(&wizard.data_dir);
-    } else {
-        save_dyndns_token(wizard, choice)?;
     }
     if choice.relay_on() && choice.vps().is_none() {
         return Err(tr!(
@@ -1411,12 +1409,31 @@ fn save_choice(wizard: &Wizard, choice: &Choice) -> Result<Option<PathBuf>, Stri
         )
         .into());
     }
+    let existing = match std::fs::read_to_string(&wizard.config_path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.to_string()),
+    };
+    let text = updated_config(&existing, choice, &plan, &wizard.data_dir)?;
+    let tunnel_on = choice.tunnel && !choice.local_only;
+    let dyndns_on = choice.dyndns_provider() != DyndnsProvider::None;
+    if tunnel_on {
+        save_tunnel_token(wizard, choice)?;
+    }
+    if dyndns_on {
+        save_dyndns_token(wizard, choice)?;
+    }
+    write_private(&wizard.config_path, &text).map_err(|error| error.to_string())?;
+    // The tokens and keys of the paths not chosen go only once the new choice is saved.
+    if !tunnel_on {
+        tunnel::forget_token(&wizard.data_dir);
+    }
+    if !dyndns_on {
+        dyndns::forget_token(&wizard.data_dir);
+    }
     if !choice.relay_on() {
         vps_relay::forget_keys(&wizard.data_dir);
     }
-    let existing = std::fs::read_to_string(&wizard.config_path).unwrap_or_default();
-    let text = updated_config(&existing, choice, &plan, &wizard.data_dir)?;
-    write_private(&wizard.config_path, &text).map_err(|error| error.to_string())?;
     // Behind a tunnel neither Caddy nor the firewall needs changing: nothing comes in from outside.
     if choice.local_only || tunnel_on {
         return Ok(None);
@@ -1566,6 +1583,29 @@ async fn apply(State(wizard): State<Arc<Wizard>>) -> Response {
     }
 }
 
+/// Characters of the server's own words kept in case it stops.
+const LAST_WORDS: usize = 600;
+
+/// Reads what the server writes about itself until it ends, so it never waits for a reader, and
+/// gives the end of it.
+async fn last_words(mut words: impl tokio::io::AsyncRead + Unpin) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut kept = Vec::new();
+    let mut piece = [0_u8; 1024];
+    while let Ok(length @ 1..) = words.read(&mut piece).await {
+        kept.extend_from_slice(&piece[..length]);
+        let excess = kept.len().saturating_sub(LAST_WORDS * 4);
+        kept.drain(..excess);
+    }
+    let text = String::from_utf8_lossy(&kept);
+    let text = text.trim();
+    let start = text
+        .char_indices()
+        .nth_back(LAST_WORDS - 1)
+        .map_or(0, |(at, _)| at);
+    text[start..].to_owned()
+}
+
 async fn launch(State(wizard): State<Arc<Wizard>>) -> Response {
     let en = wizard.english.load(Ordering::Relaxed);
     let mut server = wizard.server.lock().await;
@@ -1583,10 +1623,10 @@ async fn launch(State(wizard): State<Arc<Wizard>>) -> Response {
         .arg(&wizard.config_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
-    match command.spawn() {
-        Ok(child) => *server = Some(child),
+    let mut child = match command.spawn() {
+        Ok(child) => child,
         Err(_) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1594,9 +1634,32 @@ async fn launch(State(wizard): State<Arc<Wizard>>) -> Response {
             )
                 .into_response();
         }
-    }
-    drop(server);
+    };
+    let said = child
+        .stderr
+        .take()
+        .map(|words| tokio::spawn(last_words(words)));
     tokio::time::sleep(Duration::from_millis(900)).await;
+    // A server that stops at once names the reason, such as a taken port or a disk not connected.
+    if let Ok(Some(_)) = child.try_wait() {
+        let why = match said {
+            Some(said) => said.await.unwrap_or_default(),
+            None => String::new(),
+        };
+        let error = trf!(
+            en,
+            "Сервер одразу зупинився. {}",
+            "The server stopped at once. {}",
+            why
+        );
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": error.trim_end() })),
+        )
+            .into_response();
+    }
+    *server = Some(child);
+    drop(server);
     let config = Config::load(&wizard.config_path).ok();
     let site = config.as_ref().map(Config::origin).unwrap_or_default();
     let setup_url = config
@@ -1876,6 +1939,77 @@ mod tests {
         assert_eq!(config.bind.port(), 8081);
         assert!(config.trusted_proxy);
         assert_eq!(config.tunnel_address(), None);
+    }
+
+    #[test]
+    fn a_refused_choice_changes_neither_the_settings_nor_the_saved_tokens() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-wizard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wizard = Wizard {
+            config_path: dir.join("config.toml"),
+            data_dir: dir.clone(),
+            token: String::new(),
+            origin_hosts: [String::new(), String::new()],
+            server: Mutex::new(None),
+            guarded: GuardedClient::new().unwrap(),
+            english: AtomicBool::new(true),
+        };
+        let choice = |fields: Value| -> Choice {
+            let mut whole = json!({ "domain": "stream.example.ua", "https_port": 443, "app_port": 8081, "media_port": 8189, "language": "en" });
+            whole
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            serde_json::from_value(whole).unwrap()
+        };
+        let token = "dedyn-token-0123456789abcdef";
+        save_choice(
+            &wizard,
+            &choice(json!({ "dyndns": "desec", "dyndns_token": token })),
+        )
+        .unwrap();
+        let settings = std::fs::read_to_string(&wizard.config_path).unwrap();
+        let kept = || {
+            saved_secrets(&dir)
+                .and_then(|secrets| dyndns::load_token(&secrets, &dir))
+                .is_some()
+        };
+        assert!(settings.contains("desec") && kept());
+        // The VPS path without the address of the VPS.
+        assert!(save_choice(&wizard, &choice(json!({ "relay": true }))).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&wizard.config_path).unwrap(),
+            settings
+        );
+        assert!(kept());
+        // A slip of the hand in the file: the rest of it is not thrown away.
+        let broken = format!("clips_dir = \"/srv/clips\nx =\n{settings}");
+        std::fs::write(&wizard.config_path, &broken).unwrap();
+        let refused = save_choice(&wizard, &choice(json!({}))).unwrap_err();
+        assert!(refused.contains("mistake"), "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(&wizard.config_path).unwrap(),
+            broken
+        );
+        assert!(kept());
+        // A choice that is saved forgets the token it no longer needs.
+        std::fs::write(&wizard.config_path, &settings).unwrap();
+        save_choice(&wizard, &choice(json!({}))).unwrap();
+        assert!(!kept());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_last_words_of_a_server_that_stopped_are_kept_short() {
+        assert_eq!(
+            last_words("  Порт зайнятий\n".as_bytes()).await,
+            "Порт зайнятий"
+        );
+        assert_eq!(last_words(&b""[..]).await, "");
+        let long = "ї".repeat(5_000) + "кінець";
+        let kept = last_words(long.as_bytes()).await;
+        assert_eq!(kept.chars().count(), LAST_WORDS);
+        assert!(kept.ends_with("їкінець"));
     }
 
     #[test]

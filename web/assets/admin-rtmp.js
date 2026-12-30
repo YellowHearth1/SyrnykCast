@@ -1,6 +1,6 @@
 // «Старий спосіб: RTMP»: a second door for OBS set up the old way, older OBS versions and other
 // programs without WHIP. Off until the streamer opens it, because it is one more open port.
-import { api, el } from './common.js';
+import { api, el, fillBox } from './common.js';
 import { card, check, copyRow, field, input, run } from './admin-ui.js';
 
 const PHASES = {
@@ -36,7 +36,7 @@ export function rtmpIngestCard() {
     const tlsPort = input(settings.tls_port, { type: 'number', min: 1024, max: 65535 });
     const state = (current) => el('p', { class: current.phase === 'failed' ? 'err' : 'note', role: 'status', text: statusText(current) });
     const host = location.hostname;
-    box.replaceChildren(
+    fillBox(box,
       el('p', { class: 'note', text: 'Для OBS, налаштованого по-старому, старіших версій OBS і програм без WHIP. Глядачі отримують звук і картинку так само, як через WHIP. Якщо ваш OBS уміє WHIP, краще лишити обидва вимкненими. Можна відкрити одне з двох або обидва.' }),
       el('ul', {}, ...CHOICE.map((text) => el('li', { text }))),
       container ? el('p', { class: 'note warn', text: 'Сервер працює в контейнері: порт, який ви тут відкриєте, треба ще опублікувати у файлі контейнера. Рядки для 1935 і 1936 там уже є, лише приберіть знак # на їхньому початку й запустіть контейнер знову.' }) : null,

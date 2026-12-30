@@ -19,7 +19,6 @@ use syrnyk_core::pacing::SlidingWindow;
 use syrnyk_media::MediaRelay;
 use thiserror::Error;
 use tokio::sync::broadcast;
-use tokio::task::JoinHandle;
 
 /// Events buffered for slow WebSocket clients before they skip ahead.
 const EVENT_BUFFER: usize = 512;
@@ -309,7 +308,9 @@ pub struct App {
     /// Running platform bridge.
     pub bridge: RwLock<Option<Bridge>>,
     /// Task consuming bridge events.
-    pub bridge_task: Mutex<Option<JoinHandle<()>>>,
+    pub bridge_task: Mutex<Option<crate::linked::BridgeTask>>,
+    /// One restart of the bridge at a time: two at once would leave two bridges running.
+    pub bridge_turn: tokio::sync::Mutex<()>,
     /// Request limiter.
     pub limiter: RateLimiter,
     /// Client for fixed, trusted services.
@@ -324,6 +325,10 @@ pub struct App {
     pub chat_limits: Mutex<HashMap<String, SlidingWindow>>,
     /// Held while a backup is made, so two never run at once.
     pub backup_turn: tokio::sync::Mutex<()>,
+    /// When the server started, Unix milliseconds.
+    pub started_at: i64,
+    /// The computer's processor, memory and network over the last hour.
+    pub health: crate::server_health::Health,
     /// The last picture of the broadcast (`/frame.jpg`).
     pub live_frame: crate::live_frame::FrameCache,
     /// The broadcast on now, also while OBS is reconnecting.

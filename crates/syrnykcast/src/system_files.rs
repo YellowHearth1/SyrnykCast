@@ -17,21 +17,43 @@ pub enum SystemFile {
     MountInfo,
     /// The network's routes.
     Routes,
+    /// Processor time since the computer started.
+    Processor,
+    /// The computer's memory.
+    Memory,
+    /// Bytes that went through each network card.
+    Traffic,
+    /// This process's own memory.
+    OwnMemory,
 }
 
 impl SystemFile {
-    const ALL: [Self; 3] = [Self::Fstab, Self::MountInfo, Self::Routes];
+    const COUNT: usize = 7;
+    /// In the order of the variants: a file is found by its number.
+    const ALL: [Self; Self::COUNT] = [
+        Self::Fstab,
+        Self::MountInfo,
+        Self::Routes,
+        Self::Processor,
+        Self::Memory,
+        Self::Traffic,
+        Self::OwnMemory,
+    ];
 
     fn path(self) -> &'static str {
         match self {
             Self::Fstab => "/etc/fstab",
             Self::MountInfo => "/proc/self/mountinfo",
             Self::Routes => "/proc/net/route",
+            Self::Processor => "/proc/stat",
+            Self::Memory => "/proc/meminfo",
+            Self::Traffic => "/proc/net/dev",
+            Self::OwnMemory => "/proc/self/statm",
         }
     }
 }
 
-static OPENED: OnceLock<[Option<Mutex<File>>; 3]> = OnceLock::new();
+static OPENED: OnceLock<[Option<Mutex<File>>; SystemFile::COUNT]> = OnceLock::new();
 
 /// Opens the files; called right before the isolation begins.
 pub fn open() {

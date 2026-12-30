@@ -1,5 +1,6 @@
 //! Sends relayed lines at a pace each platform tolerates and routes moderation orders.
 
+use crate::tokens::TokenCell;
 use crate::twitch::TwitchClient;
 use crate::youtube::YouTubeClient;
 use crate::{BadgeImage, BridgeError, BridgeEvent, IngestKey, ModerationCommand};
@@ -58,21 +59,42 @@ enum Command {
 #[derive(Clone)]
 pub struct Bridge {
     commands: mpsc::Sender<Command>,
+    tokens: Vec<TokenCell>,
+}
+
+/// Runs a connector until nobody takes its events any more. A quiet chat would otherwise keep an old
+/// connection open for hours after a restart of the bridge, and Twitch allows an account only three.
+async fn until_closed(connector: impl Future<Output = ()>, events: mpsc::Sender<BridgeEvent>) {
+    tokio::select! {
+        () = connector => {}
+        () = events.closed() => {}
+    }
 }
 
 impl Bridge {
     /// Starts connectors and the sending loop.
     #[must_use]
     pub fn start(connectors: Connectors, events: mpsc::Sender<BridgeEvent>) -> Self {
+        let mut tokens = Vec::new();
         if let Some(twitch) = connectors.twitch.clone() {
-            tokio::spawn(twitch.run(events.clone()));
+            tokens.extend(twitch.tokens());
+            tokio::spawn(until_closed(twitch.run(events.clone()), events.clone()));
         }
         if let Some(youtube) = connectors.youtube.clone() {
-            tokio::spawn(youtube.run(events.clone()));
+            tokens.push(youtube.tokens());
+            tokio::spawn(until_closed(youtube.run(events.clone()), events.clone()));
         }
         let (commands, inbox) = mpsc::channel(COMMAND_BUFFER);
         tokio::spawn(run_loop(connectors, inbox, events));
-        Self { commands }
+        Self { commands, tokens }
+    }
+
+    /// Prepares the bridge to stop: no token is renewed any more, and the ones being renewed are
+    /// among the events when this returns.
+    pub async fn retire(&self) {
+        for account in &self.tokens {
+            account.retire().await;
+        }
     }
 
     /// Queues a prepared line. A full queue drops it: chat must never stall the server.

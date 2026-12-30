@@ -1,7 +1,7 @@
 // «Команди бота»: what the bot answers to `!гра`, `!етер` and the streamer's own commands, in every
 // chat. Each answer shows at once with sample values, and nothing is stored until «Зберегти».
 import { api, el } from './common.js';
-import { card, check, field, flash, input, run } from './admin-ui.js';
+import { card, check, field, flash, input, mergeList, run } from './admin-ui.js';
 import { platformChecks, variableChips, whole } from './admin-bot-ui.js';
 
 /** Variables of a command's answer, in the order the panel offers them. */
@@ -63,6 +63,7 @@ function commandCard(command, list, { game, remove, changed, counts, saved }) {
 export async function commandsPanel(game) {
   const answer = await api('/api/v1/admin/commands');
   let list = answer.commands;
+  let base = structuredClone(list);
   const counts = answer.counts;
   // A counter belongs to a stored command; a new or renamed one gets it after «Зберегти».
   let stored = new Set(list.map((command) => command.name));
@@ -89,8 +90,8 @@ export async function commandsPanel(game) {
       ...cards,
       el('div', { class: 'row wrap sticky-save' },
         el('button', { class: 'primary', type: 'button', text: 'Зберегти команди', onclick: async () => {
-          const saved = await run(() => api('/api/v1/admin/commands', { method: 'PUT', body: list }), 'Команди збережено. Бот уже відповідає на них.');
-          if (saved) { list = saved.commands; stored = new Set(list.map((command) => command.name)); draw(); }
+          const saved = await run(async () => api('/api/v1/admin/commands', { method: 'PUT', body: mergeList(base, list, (await api('/api/v1/admin/commands')).commands, (command) => command.name) }), 'Команди збережено. Бот уже відповідає на них.');
+          if (saved) { list = saved.commands; base = structuredClone(list); stored = new Set(list.map((command) => command.name)); draw(); }
         } }),
         el('button', { type: 'button', text: 'Додати команду', onclick: () => { list.push(blank()); draw(); root.querySelector('.command-card:last-of-type input')?.focus(); } }),
         el('button', { type: 'button', text: 'Повернути початкові', onclick: () => {

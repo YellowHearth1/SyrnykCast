@@ -41,7 +41,7 @@ podman build -f deploy/container/Containerfile -t syrnykcast:local .
 podman compose -f deploy/container/compose.yaml up -d
 ```
 
-On the router forward TCP 80, TCP 443 and UDP 8189 to this computer.
+On the router forward TCP 80, TCP 443, UDP 8189 and TCP 8189 to this computer.
 
 ## An existing stack with Caddy
 

@@ -26,7 +26,7 @@ computer on your local network takes over this work — an **encoder** with a vi
 3. Fix the encoder's address in the router: in the router's DHCP settings find the encoder in the list of address
    leases and make the lease static.
 4. Forward the site's ports on the router to this address, as in the [installation guide](install.md): TCP 80, TCP
-   443 and the UDP video port (8189 by default).
+   443 and the video port, UDP and TCP (8189 by default).
 
 ## Step 2. OBS on the gaming computer
 

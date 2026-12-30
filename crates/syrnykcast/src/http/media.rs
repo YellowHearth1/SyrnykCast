@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use syrnyk_media::relay::StartedSession;
 use syrnyk_media::{QualityChoice, RelayError};
@@ -69,26 +69,36 @@ fn relay_error(error: RelayError) -> ApiError {
     }
 }
 
-/// Remembers a session; when the list is full, the older half is forgotten. Session numbers only
-/// grow, and a forgotten session still ends by itself when its connection goes silent.
-fn remember_session(sessions: &mut HashMap<String, u64>, token: String, id: u64) {
-    if sessions.len() >= MAX_TRACKED_SESSIONS {
-        let oldest_kept = id.saturating_sub(MAX_TRACKED_SESSIONS as u64 / 2);
-        sessions.retain(|_, known| *known > oldest_kept);
-    }
-    sessions.insert(token, id);
+/// Forgets the sessions that have ended without telling the site, as when a tab is closed at once.
+/// `running` was asked for after session `newest` started, so later ones stay too.
+fn forget_ended(sessions: &mut HashMap<String, u64>, running: &[u64], newest: u64) {
+    let running: HashSet<u64> = running.iter().copied().collect();
+    sessions.retain(|_, known| *known > newest || running.contains(known));
 }
 
-fn session_response(app: &App, kind: &str, session: StartedSession) -> ApiResult<Response> {
-    let token = random_token()?;
-    remember_session(
-        &mut app
-            .media_sessions
+/// Remembers a session. A long evening leaves many ended ones in the list, so now and then only the
+/// running ones are kept: everybody who still watches can change the quality.
+async fn remember_session(app: &App, token: String, id: u64) {
+    let list = || {
+        app.media_sessions
             .lock()
-            .unwrap_or_else(PoisonError::into_inner),
-        token.clone(),
-        session.id,
-    );
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    let full = {
+        let mut sessions = list();
+        sessions.insert(token, id);
+        sessions.len() >= MAX_TRACKED_SESSIONS.max(app.config.media.max_viewers.saturating_mul(2))
+    };
+    // A stopped relay runs nothing.
+    if full {
+        let running = app.media.sessions().await.unwrap_or_default();
+        forget_ended(&mut list(), &running, id);
+    }
+}
+
+async fn session_response(app: &App, kind: &str, session: StartedSession) -> ApiResult<Response> {
+    let token = random_token()?;
+    remember_session(app, token.clone(), session.id).await;
     let location =
         HeaderValue::from_str(&format!("/{kind}/{token}")).map_err(|_| ApiError::Internal)?;
     Ok((
@@ -135,7 +145,7 @@ async fn publish(
         .publish(sdp_text(&headers, &body)?)
         .await
         .map_err(relay_error)?;
-    session_response(&app, "whip", session)
+    session_response(&app, "whip", session).await
 }
 
 /// The quality a viewer starts with: `?quality=720`, `?quality=audio` and so on.
@@ -180,7 +190,7 @@ async fn watch(
         )
         .await
         .map_err(relay_error)?;
-    session_response(&app, "whep", session)
+    session_response(&app, "whep", session).await
 }
 
 fn take_session(app: &App, token: &str) -> Option<u64> {
@@ -252,15 +262,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_session_list_cannot_grow_forever() {
-        let mut sessions = HashMap::new();
-        let total = MAX_TRACKED_SESSIONS as u64 * 3;
-        for id in 1..=total {
-            remember_session(&mut sessions, format!("token-{id}"), id);
-        }
-        assert!(sessions.len() <= MAX_TRACKED_SESSIONS);
-        assert_eq!(sessions.get(&format!("token-{total}")), Some(&total));
-        assert_eq!(sessions.get("token-1"), None);
+    fn whoever_still_watches_stays_in_the_session_list() {
+        let mut sessions: HashMap<String, u64> =
+            (1..=10_000).map(|id| (format!("token-{id}"), id)).collect();
+        // Session 3 has watched since the start, 10 000 has just begun; one more began meanwhile.
+        sessions.insert("token-10001".into(), 10_001);
+        forget_ended(&mut sessions, &[3, 10_000], 10_000);
+        let mut kept: Vec<u64> = sessions.into_values().collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [3, 10_000, 10_001]);
     }
 
     #[test]

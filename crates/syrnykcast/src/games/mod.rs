@@ -713,6 +713,7 @@ async fn publish_game(app: &App, game: &StoredGame) -> Result<(), AppError> {
     settings.sanitize();
     app.save_setting("site", &settings).await?;
     *app.settings.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(settings);
+    crate::chapters::note_game(app, false).await;
     app.publish(ServerEvent::Status {
         status: crate::lifecycle::public_status(app),
     });

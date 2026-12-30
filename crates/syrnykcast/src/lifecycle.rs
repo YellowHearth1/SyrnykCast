@@ -55,7 +55,7 @@ impl BroadcastState {
             .is_some_and(|at| at.elapsed() < STOP_REACHES)
     }
 
-    fn now(&self) -> Option<(i64, bool)> {
+    pub(crate) fn now(&self) -> Option<(i64, bool)> {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -160,6 +160,7 @@ async fn start_record(app: &App, viewers: usize) -> Result<Broadcast, AppError> 
             .map(|_| ())
         })
         .await?;
+    crate::chapters::note_game(app, true).await;
     Ok(Broadcast {
         id,
         started_ms,

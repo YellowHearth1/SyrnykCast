@@ -1416,42 +1416,7 @@ mod tests {
         let Ok(ffmpeg) = which_ffmpeg() else { return };
         let base = std::env::temp_dir().join(format!("syrnyk-transcode-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
-        let source = base.join("source.h264");
-        let made = Command::new(&ffmpeg)
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-            ])
-            .arg("testsrc2=size=1280x720:rate=30:duration=3")
-            .args([
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-profile:v",
-                "baseline",
-            ])
-            .args([
-                "-g",
-                "30",
-                "-bsf:v",
-                "h264_metadata=aud=insert",
-                "-f",
-                "h264",
-            ])
-            .arg(&source)
-            .status()
-            .unwrap();
-        assert!(made.success());
-        let mut splitter = AccessUnits::default();
-        let mut pictures = splitter.push(&std::fs::read(&source).unwrap());
-        // The last picture has no delimiter after it.
-        pictures.extend(splitter.push(&[0, 0, 0, 1, 0x09, 0xf0]));
+        let pictures = original(&ffmpeg, &base);
         assert_eq!(pictures.len(), 90);
 
         let launcher = Arc::new(DirectLauncher::new(&ffmpeg, &base));
@@ -1859,6 +1824,90 @@ mod tests {
         let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).unwrap();
         let after_name = stat.rsplit_once(") ").unwrap().1;
         after_name.split(' ').nth(16).unwrap().parse().unwrap()
+    }
+
+    /// Three seconds of a 720p original, picture by picture, with a keyframe every second.
+    fn original(ffmpeg: &str, base: &Path) -> Vec<Vec<u8>> {
+        let source = base.join("source.h264");
+        let made = Command::new(ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .arg("testsrc2=size=1280x720:rate=30:duration=3")
+            .args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-profile:v",
+                "baseline",
+            ])
+            .args([
+                "-g",
+                "30",
+                "-bsf:v",
+                "h264_metadata=aud=insert",
+                "-f",
+                "h264",
+            ])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut splitter = AccessUnits::default();
+        let mut pictures = splitter.push(&std::fs::read(&source).unwrap());
+        // The last picture has no delimiter after it.
+        pictures.extend(splitter.push(&[0, 0, 0, 1, 0x09, 0xf0]));
+        pictures
+    }
+
+    /// The relay keeps back what refers to a lost picture, so FFmpeg sees a hole closed by a
+    /// keyframe: it still makes one picture for each, and the times stay right after the hole. With
+    /// the pictures from 48 on it would make none of them until the keyframe at 60.
+    #[test]
+    fn a_hole_closed_by_a_keyframe_shifts_no_times() {
+        let Ok(ffmpeg) = which_ffmpeg() else { return };
+        let base = std::env::temp_dir().join(format!("syrnyk-hole-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut pictures: Vec<(u64, Vec<u8>)> = (0_u64..).zip(original(&ffmpeg, &base)).collect();
+        pictures.retain(|(number, _)| !(45..60).contains(number));
+        let launcher = Arc::new(DirectLauncher::new(&ffmpeg, &base));
+        let layer = ServerLayer {
+            height: 240,
+            kbps: 350,
+        };
+        let (transcoder, link) =
+            Transcoder::start(&base, "libx264".into(), vec![layer], false, launcher).unwrap();
+        for (seq, (number, picture)) in (0_u64..).zip(&pictures) {
+            link.tap
+                .send(TapFrame {
+                    seq,
+                    keyframe: is_keyframe(picture),
+                    data: picture.clone().into(),
+                    time: MediaTime::from_90khz(number * 3_000),
+                    network_time: Instant::now(),
+                })
+                .unwrap();
+            thread::sleep(Duration::from_millis(33));
+        }
+        let mut times = Vec::new();
+        while let Ok(frame) = link.made.recv_timeout(Duration::from_secs(2)) {
+            times.push(frame.time);
+        }
+        drop(transcoder);
+        let _ = std::fs::remove_dir_all(&base);
+        let fed = pictures
+            .iter()
+            .map(|(number, _)| MediaTime::from_90khz(number * 3_000));
+        // FFmpeg may still hold the last picture or two when the input stops.
+        assert!(times.len() + 3 >= pictures.len(), "{} made", times.len());
+        assert!(fed.take(times.len()).eq(times));
     }
 
     fn which_ffmpeg() -> Result<String, ()> {

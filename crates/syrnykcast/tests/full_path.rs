@@ -36,6 +36,8 @@ struct Mock {
     twitch_sent: Vec<Value>,
     /// What Donatello's `/subscribers` answers; `None` for an unknown address.
     donatello_subscribers: Option<Value>,
+    /// Open EventSub connections: two for a linked channel.
+    twitch_connections: usize,
     /// What Twitch's follower list answers, newest first.
     twitch_followers: Vec<Value>,
     /// The monobank jar's statement, as `/personal/statement` lists it.
@@ -995,24 +997,39 @@ async fn eventsub(State(mock): State<Shared>, upgrade: WebSocketUpgrade) -> impl
             .send(eventsub_frame("w", "session_welcome", None, welcome))
             .await
             .unwrap();
-        let receiver = mock.lock().unwrap().events.take();
-        let Some(mut receiver) = receiver else {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            return;
+        let mut receiver = {
+            let mut mock = mock.lock().unwrap();
+            mock.twitch_connections += 1;
+            mock.events.take()
         };
-        while let Some(frame) = receiver.recv().await {
+        // Until the site hangs up; the next connection then gets the events.
+        loop {
+            let next = async {
+                match receiver.as_mut() {
+                    Some(events) => events.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let frame = tokio::select! {
+                frame = next => frame,
+                heard = socket.recv() => if let Some(Ok(_)) = heard { continue } else { None },
+            };
+            let Some(frame) = frame else { break };
             let value: Value = serde_json::from_str(&frame).unwrap();
             let subscription = value["type"].as_str().unwrap();
             let id = value["id"].as_str().unwrap();
-            socket
-                .send(eventsub_frame(
-                    id,
-                    "notification",
-                    Some(subscription),
-                    json!({"event": value["event"]}),
-                ))
-                .await
-                .unwrap();
+            let notification = eventsub_frame(
+                id,
+                "notification",
+                Some(subscription),
+                json!({"event": value["event"]}),
+            );
+            socket.send(notification).await.unwrap();
+        }
+        let mut mock = mock.lock().unwrap();
+        mock.twitch_connections -= 1;
+        if receiver.is_some() {
+            mock.events = receiver;
         }
     })
 }
@@ -6684,6 +6701,28 @@ async fn a_shared_link_shows_the_channel_and_search_engines_skip_the_panel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_sees_how_the_servers_computer_feels() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    assert_eq!(
+        Browser::new(&h.base).get("/api/v1/admin/health").await.0,
+        401
+    );
+    configure_provider(&owner, "github").await;
+    let (viewer, _) = signed_in_viewer(&h, "olena").await;
+    assert_eq!(viewer.get("/api/v1/admin/health").await.0, 403);
+    let (status, state) = owner.get("/api/v1/admin/health").await;
+    assert_eq!(status, 200, "{state}");
+    assert!(state["cores"].as_u64().unwrap() >= 1);
+    assert!(state["started_at"].as_i64().unwrap() > 1_700_000_000_000);
+    assert_eq!(state["viewers"], 0);
+    assert!(state["looks"].is_array() && state["journal"].is_array());
+    if cfg!(target_os = "linux") {
+        assert!(state["memory_total"].as_u64().unwrap() > state["own_memory"].as_u64().unwrap());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_player_page_opens_only_in_frames_of_the_named_sites() {
     let h = harness().await;
     let owner = owner(&h).await;
@@ -8154,6 +8193,45 @@ async fn a_person_downloads_everything_the_site_keeps_about_them() {
     let mine = owner.get("/api/v1/me/data").await.1;
     assert!(!mine.to_string().contains("password_hash"), "{mine}");
     assert!(!mine.to_string().contains("$argon2"), "{mine}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restarts_of_the_bridge_leave_one_connection_and_the_accounts_newest_tokens() {
+    use syrnyk_bridge::{AccountKind, OAuthTokens};
+    use syrnykcast::linked::{load_account, restart_bridge, save_tokens};
+    let h = harness().await;
+    owner_with_twitch(&h).await;
+    twitch_is_connected(&h).await;
+    // One connection for the chat and one for the streamer's own events.
+    let mock = h.mock.clone();
+    let open = || mock.lock().unwrap().twitch_connections;
+    eventually("both connections", || open() == 2).await;
+    // Settings saved several times in a row while nobody writes in the chat.
+    let (first, second) = tokio::join!(restart_bridge(&h.app), restart_bridge(&h.app));
+    first.unwrap();
+    second.unwrap();
+    restart_bridge(&h.app).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    eventually("only the newest connections", || open() == 2).await;
+
+    let kind = AccountKind::TwitchBot;
+    let linked = load_account(&h.app, kind).await.unwrap().unwrap().tokens;
+    let renewed = |access: &str| OAuthTokens {
+        access_token: access.into(),
+        refresh_token: Some(format!("refresh-{access}")),
+        ..linked.clone()
+    };
+    // A renewal of the account linked before this one comes late: it has nothing to replace here.
+    save_tokens(&h.app, kind, &renewed("before"), renewed("late"))
+        .await
+        .unwrap();
+    let kept = load_account(&h.app, kind).await.unwrap().unwrap().tokens;
+    assert_eq!(kept.access_token, linked.access_token);
+    save_tokens(&h.app, kind, &linked, renewed("next"))
+        .await
+        .unwrap();
+    let kept = load_account(&h.app, kind).await.unwrap().unwrap().tokens;
+    assert_eq!(kept.refresh_token.as_deref(), Some("refresh-next"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -19092,6 +19170,133 @@ async fn a_broken_obs_connection_goes_on_as_the_same_broadcast() {
         assert!(std::time::Instant::now() < deadline, "still open");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_game_and_a_marked_moment_become_chapters_of_the_recording() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let marker = "/api/v1/mod/marker";
+    let play = async |game: &str| {
+        let body =
+            json!({"title": "Етер", "game": game, "game_url": "", "game_description": "Гра"});
+        let (status, answer) = owner.put("/api/v1/admin/stream", body).await;
+        assert_eq!(status, 200, "{answer}");
+    };
+    let mut chat = owner.socket().await;
+    let mut say = async |text: &str| {
+        let frame = json!({"t": "send", "text": text}).to_string();
+        chat.send(Message::Text(frame.into())).await.unwrap();
+        expect(&mut chat, |frame| {
+            frame["t"] == "notice" || frame["t"] == "error"
+        })
+        .await["t"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    play("Hitman").await;
+    // Nothing is on the air: there is nothing to mark.
+    assert_eq!(owner.post(marker, json!({"name": "рано"})).await.0, 400);
+    assert_eq!(say("/marker рано").await, "error");
+
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let door = json!({"enabled": true, "port": port, "tls": false, "tls_port": port + 1});
+    let door = owner.put("/api/v1/admin/rtmp-ingest", door).await;
+    assert_eq!(door.0, 200, "{door:?}");
+    let key = owner.get("/api/v1/admin/overview").await.1["stream_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut obs = broadcaster_to(&format!("rtmp://127.0.0.1:{port}/live/{key}"), 60, false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let since = loop {
+        let status = owner.get("/api/v1/status").await.1;
+        if status["live"] == true {
+            break status["live_since_ms"].as_i64().unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline, "{status}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    // Broadcasts are not recorded: a mark would never be seen.
+    assert_eq!(say("/marker марно").await, "error");
+    let mut chosen = owner.get("/api/v1/admin/recordings").await.1["settings"].clone();
+    chosen["enabled"] = json!(true);
+    assert_eq!(owner.put("/api/v1/admin/recordings", chosen).await.0, 200);
+
+    // A recording that began ten minutes ago, so the marks fall into its middle.
+    let started = since - 600_000;
+    let folder = h
+        .app
+        .config
+        .data_dir
+        .join("recordings")
+        .join(started.to_string());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("parts.csv"), "part-00000.mp4,0,900\n").unwrap();
+    std::fs::write(folder.join("part-00000.mp4"), "x").unwrap();
+    h.app
+        .db
+        .run(move |db| {
+            db.execute(
+                "INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes, keep)
+                 VALUES (900, ?1, 'Етер', ?2, 0, 10, 1)",
+                rusqlite::params![started.to_string(), started],
+            )
+        })
+        .await
+        .unwrap();
+    let visitor = Browser::new(&h.base);
+    let chapters = async || {
+        let answer = visitor.get("/api/v1/recordings/900/parts").await.1;
+        let chapters = answer["chapters"].as_array().unwrap().clone();
+        for chapter in &chapters {
+            let at = chapter["at"].as_f64().unwrap();
+            assert!((590.0..=640.0).contains(&at), "{answer}");
+        }
+        chapters
+            .iter()
+            .map(|chapter| {
+                let name = chapter["name"].as_str().unwrap().to_owned();
+                (chapter["game"] == true, name)
+            })
+            .collect::<Vec<_>>()
+    };
+    let game = |name: &str| (true, name.to_owned());
+    let moment = |name: &str| (false, name.to_owned());
+    assert_eq!(chapters().await, [game("Hitman")]);
+    // Saving the same game again changes nothing, another one begins a chapter.
+    play("Hitman").await;
+    play("Stalker").await;
+    assert_eq!(chapters().await, [game("Hitman"), game("Stalker")]);
+
+    assert_eq!(say("/marker перша   перемога").await, "notice");
+    let (status, slip) = owner.post(marker, json!({"name": "помилка"})).await;
+    assert_eq!(status, 200, "{slip}");
+    let shown = chapters().await;
+    assert!(shown.contains(&moment("перша перемога")) && shown.contains(&moment("помилка")));
+    let own = format!("{marker}/{}", slip["at"]);
+    let delete = reqwest::Method::DELETE;
+    assert_eq!(visitor.json(delete.clone(), &own, None).await.0, 401);
+    assert_eq!(owner.json(delete.clone(), &own, None).await.0, 200);
+    assert_eq!(owner.json(delete, &own, None).await.0, 404);
+    let shown = chapters().await;
+    assert!(shown.contains(&moment("перша перемога")) && !shown.contains(&moment("помилка")));
+    assert_eq!(visitor.post(marker, json!({"name": "чуже"})).await.0, 401);
+    obs.kill().unwrap();
+    obs.wait().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

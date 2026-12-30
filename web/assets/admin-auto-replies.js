@@ -1,7 +1,7 @@
 // «Авто-відповіді»: the bot answers an ordinary message with one of the chosen phrases, in that
 // message's chat. Built from the same pieces as «Команди бота»; nothing is stored until «Зберегти».
 import { api, el } from './common.js';
-import { card, check, field, flash, input, run } from './admin-ui.js';
+import { card, check, field, flash, input, mergeList, run } from './admin-ui.js';
 import { platformChecks, variableChips, whole } from './admin-bot-ui.js';
 
 /** An auto-reply answers a person, but not to a command, so there is no count or text after it. */
@@ -37,6 +37,7 @@ export async function autoRepliesPanel() {
   const answer = await api('/api/v1/admin/auto-replies');
   const { limits } = answer;
   let list = answer.auto_replies;
+  let base = structuredClone(list);
   const root = el('div', { class: 'stack' });
 
   function draw() {
@@ -53,8 +54,8 @@ export async function autoRepliesPanel() {
       ...cards,
       el('div', { class: 'row wrap sticky-save' },
         el('button', { class: 'primary', type: 'button', text: 'Зберегти авто-відповіді', onclick: async () => {
-          const saved = await run(() => api('/api/v1/admin/auto-replies', { method: 'PUT', body: list }), 'Авто-відповіді збережено.');
-          if (saved) { list = saved.auto_replies; draw(); }
+          const saved = await run(async () => api('/api/v1/admin/auto-replies', { method: 'PUT', body: mergeList(base, list, (await api('/api/v1/admin/auto-replies')).auto_replies, (reply) => reply.name) }), 'Авто-відповіді збережено.');
+          if (saved) { list = saved.auto_replies; base = structuredClone(list); draw(); }
         } }),
         el('button', { type: 'button', text: 'Додати авто-відповідь', disabled: list.length >= limits.replies, onclick: () => { list.push(blank()); draw(); root.querySelector('.command-card:last-of-type input')?.focus(); } })));
   }

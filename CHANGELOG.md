@@ -21,9 +21,19 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.
+- **Chapters of a recording:** a new game begins one by itself, and the streamer marks a moment with a button in the
+  Studio or `/marker` in the chat.
 - **The player on other sites:** the owner names the sites, and they show the stream in a frame. A small frame takes a
   lighter quality.
 - **The next stream** goes into a viewer's calendar.
+- **The state of the server:** its processor, memory and network over the last hour, and the latest troubles, in the
+  panel.
+- **The bot on Twitch** no longer loses its place after several changes of the settings while the chat is quiet.
+- **The setup wizard** keeps a settings file with a mistake in it, says why a server stopped right after
+  the start, and refuses ports that would clash.
+- **Qualities made by the server** no longer drift from the sound when packets from OBS are lost.
+- **The panel in two windows:** commands, timers and channel friends added in another window no longer disappear.
+- **Polls with a large audience** load the server less: open pages gather the votes and ask once in a few seconds.
 - **A new version:** the panel says when one is out.
 - **Donations to a monobank jar without a token on the server:** the site reads them from a file another program writes.
 - **A viewer's choice for a jar donation:** a GIF, a sound, a vote or a video by a short code in the comment.

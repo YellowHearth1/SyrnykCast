@@ -80,6 +80,7 @@ closest one in meaning.
 - [Viewers' privacy](privacy.md): how the site does not collect IP addresses and what to set up in Caddy.
 - [Backups](backup.md): what the server copies by itself, what to keep and how to restore.
 - [Room on the disk](disk-space.md): what takes it and what the server does before it runs out.
+- [The state of the server](server-health.md): whether the computer copes, and the latest troubles without a terminal.
 - [Updating and rolling back](update.md): how to move to a new version and back.
 - [Common problems](troubleshooting.md): a forgotten password, no video, a service that refuses the keys.
 

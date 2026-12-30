@@ -21,12 +21,15 @@ let dragging = false;
 let currentRecording = 0;
 /** The chat of the broadcast beside its recording; its code loads only where the owner shows it. */
 let chat = null;
+/** Marks the chapter on the screen; does nothing in a recording without chapters. */
+let markChapter = () => {};
 
 const player = new PartPlayer(video, () => {
   if (!dragging) seek.value = String(Math.floor(player.time));
   time.textContent = `${clock(player.time)} / ${clock(player.duration)}`;
   play.textContent = player.playing ? tr('pause') : tr('play');
   chat?.show(player.time);
+  markChapter(player.time);
 });
 
 function texts() {
@@ -90,10 +93,12 @@ function recordingLink() {
 async function watch(recording, at = 0) {
   const error = $('#watch-error');
   error.hidden = true;
-  const { parts, duration, chat: withChat } = await api(`/api/v1/recordings/${recording.id}/parts`);
+  const { parts, duration, chat: withChat, chapters } = await api(`/api/v1/recordings/${recording.id}/parts`);
   $('#watch').hidden = false;
   $('#watch-title').textContent = recording.title || tr('untitled');
   currentRecording = recording.id;
+  $('#chapters').hidden = true;
+  markChapter = () => {};
   setupUpscale().catch(() => {});
   if (!parts.length) {
     error.textContent = tr('noParts');
@@ -103,6 +108,11 @@ async function watch(recording, at = 0) {
   seek.max = String(Math.ceil(duration));
   history.replaceState(null, '', `?id=${recording.id}`);
   openChat(recording.id, withChat).catch(() => { $('#chat').hidden = true; });
+  if (chapters.length) {
+    import('./recording-chapters.js').then(({ showChapters }) => {
+      if (currentRecording === recording.id) markChapter = showChapters($('#chapters'), chapters, (to) => player.seek(to));
+    }).catch(() => {});
+  }
   await player.open(recording.id, parts);
   if (at > 0 && at < duration) await player.seek(at);
   $('#watch').scrollIntoView({ block: 'start' });

@@ -16,7 +16,7 @@ use crate::app::{App, AppError};
 use crate::crypto::{secrets_equal, sha256_hex};
 use crate::server::STREAM_KEY;
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -329,6 +329,23 @@ enum Door {
 /// The pause after a connection that could not be taken.
 const ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// The next connection that `accept` gives. Out of file descriptors, `accept` fails at once and
+/// again: without a pause the loop would take a whole processor core.
+async fn next_connection<T, F>(mut accept: impl FnMut() -> F) -> T
+where
+    F: Future<Output = std::io::Result<T>>,
+{
+    loop {
+        match accept().await {
+            Ok(accepted) => return accepted,
+            Err(error) => {
+                tracing::warn!(%error, "a broadcaster's connection could not be taken");
+                tokio::time::sleep(ACCEPT_PAUSE).await;
+            }
+        }
+    }
+}
+
 /// Takes the broadcaster. Connections that have not shown the key yet get a few places and a
 /// short time, so nobody without the key can hold the door shut; a connection with the right key
 /// replaces the broadcast that runs, as WHIP does, so OBS reconnecting after a dropped network
@@ -344,16 +361,7 @@ async fn listen(
     let mut running = tokio::task::JoinSet::new();
     loop {
         while running.try_join_next().is_some() {}
-        let (socket, peer) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(error) => {
-                // Out of file descriptors, `accept` fails at once and again: without a pause the
-                // loop would take a whole processor core.
-                tracing::warn!(%error, "a broadcaster's connection could not be taken");
-                tokio::time::sleep(ACCEPT_PAUSE).await;
-                continue;
-            }
-        };
+        let (socket, peer) = next_connection(|| listener.accept()).await;
         let Ok(place) = Arc::clone(&waiting).try_acquire_owned() else {
             drop(socket);
             continue;
@@ -368,7 +376,7 @@ async fn listen(
             }
             let _ = socket.set_nodelay(true);
             match door {
-                Door::Plain => receive(&app, socket, ip, place, &latest, door).await,
+                Door::Plain => receive(&app, socket, place, &latest, door).await,
                 Door::Tls => {
                     let acceptor = match certificate(&app) {
                         Ok(acceptor) => acceptor,
@@ -378,11 +386,11 @@ async fn listen(
                         }
                     };
                     match tokio::time::timeout(HANDSHAKE_TIME, acceptor.accept(socket)).await {
-                        Ok(Ok(stream)) => receive(&app, stream, ip, place, &latest, door).await,
+                        Ok(Ok(stream)) => receive(&app, stream, place, &latest, door).await,
                         Ok(Err(error)) => {
-                            tracing::info!(%error, %ip, "an RTMPS connection failed its TLS handshake");
+                            tracing::info!(%error, "an RTMPS connection failed its TLS handshake");
                         }
-                        Err(_) => tracing::info!(%ip, "an RTMPS connection did not finish TLS in time"),
+                        Err(_) => tracing::info!("an RTMPS connection did not finish TLS in time"),
                     }
                 }
             }
@@ -393,7 +401,6 @@ async fn listen(
 async fn receive<S>(
     app: &Arc<App>,
     socket: S,
-    ip: IpAddr,
     place: tokio::sync::OwnedSemaphorePermit,
     latest: &tokio::sync::watch::Sender<u64>,
     door: Door,
@@ -419,11 +426,11 @@ async fn receive<S>(
     let session = match accepted {
         Ok(Ok(session)) => session,
         Ok(Err(error)) => {
-            tracing::info!(%error, %ip, "an RTMP connection was refused");
+            tracing::info!(%error, "an RTMP connection was refused");
             return;
         }
         Err(_) => {
-            tracing::info!(%ip, "an RTMP connection did not show the key in time");
+            tracing::info!("an RTMP connection did not show the key in time");
             return;
         }
     };
@@ -447,7 +454,7 @@ async fn receive<S>(
             other.since_ms = now_ms();
         }
     }
-    tracing::info!(%ip, tls = door == Door::Tls, "a broadcast arrived over RTMP");
+    tracing::info!(tls = door == Door::Tls, "a broadcast arrived over RTMP");
     let sound = Sound {
         ffmpeg: app.config.media.ffmpeg.clone(),
         kbps: SOUND_KBPS,
@@ -458,7 +465,7 @@ async fn receive<S>(
     let ended = tokio::select! {
         ended = bridge::forward(session, &app.media, Some(&sound), Some(b_frames)) => ended,
         _ = replaced.wait_for(|latest| *latest != turn) => {
-            tracing::info!(%ip, "a new RTMP connection with the key took over the broadcast");
+            tracing::info!("a new RTMP connection with the key took over the broadcast");
             return;
         }
     };
@@ -469,7 +476,7 @@ async fn receive<S>(
         Ok(_) => String::new(),
         Err(error) => error.to_string(),
     };
-    tracing::info!(%ip, ?ended, "the RTMP broadcast ended");
+    tracing::info!(?ended, "the RTMP broadcast ended");
     if *latest.borrow() == turn {
         set(status, Phase::Listening, &detail);
     }
@@ -486,5 +493,25 @@ mod tests {
         assert_eq!(settings.port, 1935);
         let read: IngestSettings = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
         assert_eq!(read.port, 1935);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_door_that_cannot_open_waits_instead_of_spinning() {
+        let tries = std::cell::Cell::new(0_u32);
+        let started = tokio::time::Instant::now();
+        let taken = next_connection(|| {
+            tries.set(tries.get() + 1);
+            let open = tries.get() > 50;
+            async move {
+                if open {
+                    Ok("OBS")
+                } else {
+                    Err(std::io::Error::other("too many open files"))
+                }
+            }
+        })
+        .await;
+        assert_eq!(taken, "OBS");
+        assert_eq!(started.elapsed(), ACCEPT_PAUSE * 50);
     }
 }

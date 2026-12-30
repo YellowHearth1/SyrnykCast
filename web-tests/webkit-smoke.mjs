@@ -56,6 +56,11 @@ const WATCH = `
   }`;
 
 /** Opens `path`, waits for `selector` and returns the script errors seen after the page settled. */
+/** What a missing value turns into when it reaches the page as text. */
+const STRAY_WORDS = `const found = []; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) { const text = walk.currentNode.nodeValue.trim(); if (/^(null|undefined|NaN|\\[object \\w+\\])$/.test(text) && !walk.currentNode.parentElement.closest('script, style')) found.push(text + ' in ' + walk.currentNode.parentElement.textContent.slice(0, 60)); }
+  return found;`;
+
 async function visit(session, path, selector, label) {
   await wd('POST', `/session/${session}/url`, { url: path.startsWith('http') ? path : `${base}${path}` });
   await wd('POST', `/session/${session}/execute/sync`, { script: WATCH, args: [] });
@@ -69,6 +74,7 @@ async function visit(session, path, selector, label) {
   const unnamed = await wd('POST', `/session/${session}/execute/sync`, { script: UNNAMED, args: [] });
   for (const item of unnamed) errors.push(`a control without a name: ${item}`);
   for (const item of await wd('POST', `/session/${session}/execute/sync`, { script: LOW_CONTRAST, args: [] })) errors.push(`text hard to read: ${item}`);
+  for (const item of await wd('POST', `/session/${session}/execute/sync`, { script: STRAY_WORDS, args: [] })) errors.push(`a stray word on the page: ${item}`);
   const shot = await wd('GET', `/session/${session}/screenshot`);
   writeFileSync(join(results, `webkit-${label}.png`), Buffer.from(shot, 'base64'));
   return errors;
@@ -374,7 +380,7 @@ async function namedButtons(session) {
   const nameless = 'return [...document.querySelectorAll("button")].filter((button) => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden" && !button.textContent.trim() && !button.getAttribute("aria-label") && !button.title && !button.getAttribute("aria-labelledby")).map((button) => button.id || button.className || button.outerHTML.slice(0, 80));';
   // A field's name comes from its <label>, aria-label or title; a placeholder vanishes as one types.
   const unlabelled = 'return [...document.querySelectorAll("input:not([type=hidden]), select, textarea")].filter((field) => field.getClientRects().length && !field.labels?.length && !field.getAttribute("aria-label") && !field.title && !field.getAttribute("aria-labelledby")).map((field) => field.id || field.name || field.className || field.outerHTML.slice(0, 80));';
-  const sections = ['home', 'stats', 'alerts', 'chat_overlay', 'commands', 'friends', 'timers', 'auto_replies', 'quotes', 'start', 'security', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'requests', 'cinema', 'votes', 'space', 'backups', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
+  const sections = ['home', 'stats', 'alerts', 'chat_overlay', 'commands', 'friends', 'timers', 'auto_replies', 'quotes', 'start', 'security', 'health', 'channel', 'stream', 'login', 'accounts', 'donations', 'donatello', 'monobank', 'fluxer', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'requests', 'cinema', 'votes', 'space', 'backups', 'moving', 'subscriptions', 'emotes', 'look', 'site', 'words', 'caught', 'admission', 'people', 'rewards', 'achievements', 'webhooks', 'messaging', 'network'];
   const problems = [];
   for (const [path, selector] of [['/', '#share'], ...sections.map((name) => [`/admin#${name}`, '.card']), ['/studio', '.studio-main'], ['/help', 'h1']]) {
     const errors = await visit(session, path, selector, `named-${path.slice(1) || 'home'}`);
@@ -720,6 +726,19 @@ async function liveStream(session) {
   await js('document.getElementById("health").scrollIntoView();');
   await new Promise((resolve) => setTimeout(resolve, 400));
   writeFileSync(join(results, 'webkit-studio-health.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // Marking a moment: with recordings off the studio says why it cannot; the marks themselves are
+  // in the server's tests, here only what the button says and that the mark can be taken back.
+  const form = `const form = document.getElementById('moment-form'); const [mark, undo] = form.querySelectorAll('button'); const said = form.querySelector('[role=status]').textContent;`;
+  await js(`${form} mark.click();`);
+  await until('why the moment is not marked', async () => js(`${form} return /Записи етерів вимкнено/.test(said) && undo.hidden && !mark.disabled;`));
+  await js(`const real = window.fetch; window.fetch = (url, options) => (String(url).includes('/mod/marker') ? Promise.resolve(new Response(JSON.stringify({ at: 1700000000000, ok: true }), { headers: { 'Content-Type': 'application/json' } })) : real(url, options));
+    ${form} form.querySelector('input').value = 'перша перемога'; mark.click();`);
+  await until('the marked moment', async () => js(`${form} return /: .*перша перемога\\.$/.test(said) && !undo.hidden && !undo.disabled;`));
+  await js(`${form} form.scrollIntoView();`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  writeFileSync(join(results, 'webkit-studio-moment.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js(`${form} undo.click();`);
+  await until('the mark taken back', async () => js(`${form} return !said.includes('перша перемога') && undo.hidden;`));
   await new Promise((resolve) => setTimeout(resolve, 1200));
   const thrown = await inPage(session, 'fetch("/api/v1/tomatoes", { method: "POST", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ x: 500, y: 500 })]);
   check(thrown === 200, `a throw seen by the studio: ${thrown}`);
@@ -1114,6 +1133,7 @@ async function sharedLinks(session) {
   db.exec("INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes, keep) VALUES (900, '1700000000000', 'Перший бос', 1700000000000, 4000, 10, 1)");
   db.exec("INSERT INTO messages (id, platform, author_id, author_name, text, sent_at) VALUES ('rc-1', 'syrnykcast', 'taras', 'Тарас', 'початок', 1700000001000), ('rc-2', 'syrnykcast', 'taras', 'Тарас', 'кінець', 1700000003500)");
   db.exec("INSERT INTO kept_clips (id, person_id, title, duration_ms, bytes, created_at) SELECT id + 900, (SELECT id FROM people LIMIT 1), title, 4000, 10, 1700000000000 FROM (SELECT 1 AS id, 'Стрибок' AS title UNION SELECT 2, 'Падіння')");
+  db.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('recording_marks', '[{\"at\":1699999999000,\"game\":true,\"name\":\"Hitman\"},{\"at\":1700000001000,\"name\":\"перша перемога\"},{\"at\":1700000002500,\"name\":\"\"}]')");
   db.close();
   const shown = await inPage(session, `(async () => {
     const { settings } = await (await fetch('/api/v1/admin/recordings')).json();
@@ -1134,6 +1154,20 @@ async function sharedLinks(session) {
     return [document.getElementById('chat').hidden, await words(2), await words(3.9), await words(1.5), await words(0.5)];
   })().then(arguments[0]);`, []);
   check(JSON.stringify(lines) === JSON.stringify([false, ['Тарас: початок'], ['Тарас: початок', 'Тарас: кінець'], ['Тарас: початок'], []]), `the chat beside the recording: ${JSON.stringify(lines)}`);
+  // The chapters: a press goes to the moment, the one on the screen is marked.
+  const chapters = await until('the chapters', async () => js('const nodes = [...document.querySelectorAll("#chapters li button")].map((node) => [...node.children].map((child) => child.textContent).join(" ")); return nodes.length ? nodes : null;'));
+  check(/^0:00 Hitman\|0:01 перша перемога\|0:02 (Позначений момент|Marked moment)$/.test(chapters.join('|')), `the chapters: ${JSON.stringify(chapters)}`);
+  const marked = await inPage(session, `(async () => {
+    const { showChapters } = await import('/assets/recording-chapters.js');
+    const box = document.createElement('nav');
+    let asked = 0;
+    const mark = showChapters(box, [{ at: 0, game: true, name: 'a' }, { at: 60, game: false, name: '' }], (to) => { asked = to; });
+    const current = (time) => { mark(time); return [...box.querySelectorAll('li button')].findIndex((button) => button.hasAttribute('aria-current')); };
+    const seen = [current(10), current(61), current(5)];
+    box.querySelectorAll('li button')[1].click();
+    return [...seen, asked];
+  })().then(arguments[0]);`, []);
+  check(JSON.stringify(marked) === '[0,1,0,60]', `the chapter on the screen: ${JSON.stringify(marked)}`);
   writeFileSync(join(results, 'webkit-recording-link.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   errors = errors.concat(await visit(session, '/clips?id=901', '.clip-tile', 'clip-link'));
   const tiles = await until('both clips', async () => js('const names = [...document.querySelectorAll(".clip-tile h2")].map((node) => node.textContent); return names.length === 2 ? names : null;'));
@@ -1478,6 +1512,75 @@ async function obsScene(session) {
 }
 
 /**
+ * The panel in two windows and under quick fingers: a command saved in another window stays when
+ * this one saves its list, a double click adds one reward, and a slow section does not come up over
+ * the one opened after it.
+ */
+async function panelTwice(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  let errors = await visit(session, '/admin#commands', '.command-card', 'admin-commands-twice');
+  const list = async () => (await inPage(session, 'fetch("/api/v1/admin/commands").then((r) => r.json()).then((body) => arguments[0](body.commands));', []));
+  const before = await list();
+  const other = [...before, { ...before[0], name: 'деінде', aliases: [], response: 'Додано в іншому вікні.' }];
+  const saved = await inPage(session, 'fetch("/api/v1/admin/commands", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify(other)]);
+  check(saved === 200, `a command from another window: ${saved}`);
+  await js('document.querySelector(".sticky-save .primary").click();');
+  await until('the commands of both windows', async () => js('return [...document.querySelectorAll(".command-card input")].some((node) => node.value === "деінде");'));
+  check((await list()).length === before.length + 1, 'the command from another window is lost');
+  errors = errors.concat(await visit(session, '/admin#rewards', '.card', 'admin-rewards-twice'));
+  await until('the reward form', async () => js('return [...document.querySelectorAll(".card h2")].some((node) => node.textContent === "Нова нагорода");'));
+  await js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Нова нагорода');
+    const title = card.querySelector('input'); title.value = 'Подвійний клік'; title.dispatchEvent(new Event('input', { bubbles: true }));
+    const add = card.querySelector('button.primary'); add.click(); add.click();`);
+  await until('the new reward', async () => js('return document.getElementById("panel").textContent.includes("Подвійний клік — 100");'));
+  const rewards = await inPage(session, 'fetch("/api/v1/admin/rewards").then((r) => r.json()).then((body) => arguments[0](body.filter((reward) => reward.title === "Подвійний клік").length));', []);
+  check(rewards === 1, `a double click added ${rewards} rewards`);
+  await js(`const real = window.fetch; window.fetch = (url, options) => (String(url).endsWith('/admin/rules') ? new Promise((next) => setTimeout(next, 900)).then(() => real(url, options)) : real(url, options));
+    for (const name of ['words', 'quotes']) document.querySelector('#tabs button[data-panel="' + name + '"]').click();`);
+  await new Promise((resolve) => setTimeout(resolve, 1800));
+  const shown = await js('return [document.getElementById("panel-title")?.textContent, document.getElementById("panel").textContent.includes("Додати правило")];');
+  check(shown[0] === 'Цитати' && !shown[1], `the section opened last: ${JSON.stringify(shown)}`);
+  // The Studio: games found for words already erased do not come up.
+  errors = errors.concat(await visit(session, '/studio', '.studio-main', 'studio-late-answers'));
+  await js(`const real = window.fetch; const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = (url, options) => (String(url).includes('/games/search?q=hit') ? new Promise((next) => setTimeout(next, 700)).then(() => answer({ available: true, results: [{ id: 'x', title: 'Hitman', status: '', tone: '' }] }))
+      : real(url, options));
+    const field = document.getElementById('game'); field.focus();
+    const type = (text) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); };
+    type('hitman'); setTimeout(() => type(''), 600);`);
+  await new Promise((resolve) => setTimeout(resolve, 1900));
+  check(await js('return document.getElementById("game-results").hidden;'), 'games found for erased words came up');
+  await js(`const field = document.getElementById('game'); field.value = 'hitman'; field.dispatchEvent(new Event('input', { bubbles: true }));`);
+  await until('the games found', async () => js('return document.querySelector("#game-results button")?.textContent === "Hitman";'));
+  if (errors.length) throw new Error(`the panel in two windows: ${errors.join('; ')}`);
+}
+
+/** «Стан сервера»: the numbers of this very computer, a chart for each of them, and the log. */
+async function serverHealth(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const errors = await visit(session, '/admin#health', '.card', 'admin-health');
+  // The first look comes ten seconds after the start, the second one makes a line.
+  await until('the numbers and the lines', async () => js('const values = [...document.querySelectorAll(".stat-tile-value")].map((node) => node.textContent); return values.length === 4 && /^\\d+ %$/.test(values[0]) && /^\\d+ %$/.test(values[1]) && document.querySelectorAll(".health-line").length >= 3;'), 40000);
+  const seen = await js(`const plot = document.querySelector('.health-plot'); const box = plot.getBoundingClientRect();
+    plot.dispatchEvent(new PointerEvent('pointermove', { clientX: box.right - 2, clientY: box.top + 5, bubbles: true }));
+    const moment = document.querySelector('.health-note').textContent;
+    plot.dispatchEvent(new PointerEvent('pointerleave'));
+    return { moment, rest: document.querySelector('.health-note').textContent, log: [...document.querySelectorAll('.card h2')].map((node) => node.textContent) };`);
+  check(/^О \d\d:\d\d: \d+ %$/.test(seen.moment) && /^Найбільше за годину: \d+ %/.test(seen.rest) && seen.log.includes('Останні збої'), `the server's health: ${JSON.stringify(seen)}`);
+  // A whole hour with a broadcast, a restart in the middle and a computer that does not cope: the
+  // panel reads the numbers again within ten seconds.
+  await js(`const real = window.fetch; const now = Date.now();
+    const looks = Array.from({ length: 360 }, (_, i) => ({ at: now - (359 - i) * 10000, cpu: i > 330 ? 97 : 30 + 20 * Math.sin(i / 9), memory: 6e9 + i * 5e6, received: 8e5, sent: i > 120 ? 2.4e6 + 3e5 * Math.sin(i / 5) : 2e4, late_ms: 0 })).filter((_, i) => i < 60 || i > 90);
+    window.fetch = (url, options) => (String(url).endsWith('/admin/health') ? Promise.resolve(new Response(JSON.stringify({ looks, every_s: 10, cores: 8, memory_total: 16e9, own_memory: 2.1e8, started_at: now - 2.7e6, viewers: 41, chats: 38, troubles: ['processor'],
+      journal: [{ at: now - 60000, error: true, text: 'a clip could not be kept error=No space left on device', times: 1 }, { at: now - 900000, error: false, text: 'the relay did not answer relay=wss://relay.example.ua', times: 12 }] }), { headers: { 'Content-Type': 'application/json' } })) : real(url, options));`);
+  await until('the trouble in words', async () => js('return /Процесор зайнятий повністю/.test(document.getElementById("panel").textContent) && document.querySelectorAll(".health-line").length === 6 && document.querySelectorAll(".health-log li").length === 2;'));
+  const contrast = await js(LOW_CONTRAST);
+  check(contrast.length === 0, `text hard to read in the server's health: ${contrast.join('; ')}`);
+  writeFileSync(join(results, 'webkit-admin-health.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  if (errors.length) throw new Error(`the server's health: ${errors.join('; ')}`);
+}
+
+/**
  * The player on other sites (/embed): the owner names a site in the panel, the page of the player
  * opens, and a frame on a site that was not named stays empty.
  */
@@ -1569,7 +1672,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, serverHealth]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);
