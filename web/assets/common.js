@@ -53,6 +53,11 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
+/** Puts the children into `box` in place of the old ones. An empty slot is left out: `replaceChildren` itself would write the word «null». */
+export function fillBox(box, ...children) {
+  box.replaceChildren(...children.filter((child) => child !== null && child !== undefined));
+}
+
 export const $ = (selector, root = document) => root.querySelector(selector);
 
 /** A date and time in the page's language: i18n.js sets it to the viewer's, the panel stays Ukrainian. */

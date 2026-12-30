@@ -15,8 +15,18 @@ export function flash(message, failed = false, undo = null) {
   if (undo && message) line.append(' ', el('button', { type: 'button', class: 'link-button', text: 'Скасувати', onclick: () => { undo(); flash(''); } }));
 }
 
-/** Runs an action and reports its outcome. Returns its result, or null when it failed. */
+/** Buttons whose action has not ended yet. */
+const busy = new WeakSet();
+
+/**
+ * Runs an action and reports its outcome. Returns its result, or null when it failed. A second
+ * press of the same button before the first one ends does nothing: a double click adds one reward.
+ */
 export async function run(action, success = 'Збережено.') {
+  const event = window.event;
+  const button = event?.type === 'click' ? event.target.closest?.('button') : null;
+  if (button && busy.has(button)) return null;
+  if (button) busy.add(button);
   flash('');
   try {
     const result = await action();
@@ -25,7 +35,26 @@ export async function run(action, success = 'Збережено.') {
   } catch (error) {
     flash(error.message, true);
     return null;
+  } finally {
+    if (button) busy.delete(button);
   }
+}
+
+/**
+ * Lists such as the bot's commands are saved whole. What this page changed goes into what the
+ * server has now, so a tab left open does not undo what another tab, a helper or the chat («До
+ * друзів») saved since. `base` is what this page read, `key` tells the entries apart; an entry
+ * changed in both places stays as it is here.
+ */
+export function mergeList(base, mine, now, key = (item) => item) {
+  const before = new Map(base.map((item) => [key(item), JSON.stringify(item)]));
+  const current = new Map(now.map((item) => [key(item), item]));
+  const here = new Set(mine.map(key));
+  const kept = mine.flatMap((item) => {
+    if (before.get(key(item)) !== JSON.stringify(item)) return [item];
+    return current.has(key(item)) ? [current.get(key(item))] : [];
+  });
+  return [...kept, ...now.filter((item) => !here.has(key(item)) && !before.has(key(item)))];
 }
 
 /**

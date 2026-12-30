@@ -1,7 +1,7 @@
 // Owner settings. Secrets are never displayed back except the stream key and webhook secret.
-import { api, el, $, formatTime } from './common.js';
+import { api, el, $, fillBox, formatTime } from './common.js';
 import { insertText, wrapSelection } from './panel-text.js';
-import { card, check, commandRow, copyRow, field, flash, input, outsideLink, run } from './admin-ui.js';
+import { card, check, commandRow, copyRow, field, flash, input, mergeList, outsideLink, run } from './admin-ui.js';
 import { startPanel } from './admin-start.js';
 import { filterQueueView } from './filter-queue.js';
 import { homePanel } from './admin-home.js';
@@ -488,7 +488,7 @@ function processingCard() {
     };
     for (const row of rows) row.tick.box.addEventListener('change', keepLimit);
     keepLimit();
-    box.replaceChildren(
+    fillBox(box,
       el('p', { class: 'note', text: 'Глядач вибирає якість: 1080p, 720p, 480p… або лише звук. Кожну якість, крім оригіналу, кодує або комп\'ютер з OBS, або сервер.' }),
       el('ul', {},
         el('li', { text: 'Комп\'ютер з OBS: OBS надсилає до трьох якостей одразу (симулкаст), сервер їх лише роздає й нічого не кодує. Підходить для сервера без відеокарти й зі слабким процесором (наприклад, недорогого VPS).' }),
@@ -1202,7 +1202,7 @@ function categoriesCard(categories) {
     el('p', { class: 'note', text: 'У такому порядку категорії йдуть у меню емоджі в чаті. Емоджі прибраної категорії переходять до «Інших».' }), list,
     el('div', { class: 'row' }, el('div', { class: 'grow' }, added),
       el('button', { type: 'button', text: 'Додати', onclick: () => { const name = added.value.trim(); if (name && !names.includes(name)) { names.push(name); added.value = ''; draw(); } } })),
-    el('button', { class: 'primary', type: 'button', text: 'Зберегти категорії', onclick: async () => { if (await run(() => api('/api/v1/admin/emote-categories', { method: 'PUT', body: { categories: names } }))) show('emotes'); } }));
+    el('button', { class: 'primary', type: 'button', text: 'Зберегти категорії', onclick: async () => { if (await run(async () => api('/api/v1/admin/emote-categories', { method: 'PUT', body: { categories: mergeList(categories, names, (await api('/api/v1/emotes')).categories || []) } }))) show('emotes'); } }));
 }
 
 /** Subscribers' own packs: switch, review, the streamer's limits, waiting pictures. */
@@ -1423,7 +1423,7 @@ function stickersCard() {
       el('img', { class: 'sticker-preview', src: `/avatars/${sticker.hash}`, alt: '', loading: 'lazy' }),
       el('code', { class: 'grow', text: sticker.name }),
       el('span', { class: 'note', text: `${kib(sticker.bytes)} КіБ${sticker.animated ? ', анімація' : ''}` }),
-      el('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { if (await run(() => api(`/api/v1/admin/stickers/${encodeURIComponent(sticker.name)}`, { method: 'DELETE' }))) show('emotes'); } })));
+      el('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { if (confirm(`Видалити наліпку «${sticker.name}»?`) && await run(() => api(`/api/v1/admin/stickers/${encodeURIComponent(sticker.name)}`, { method: 'DELETE' }))) show('emotes'); } })));
     box.replaceChildren(
       el('p', { class: 'note', text: 'Великі картинки з вашого набору, нерухомі чи анімовані (GIF теж). Глядач надсилає наліпку кнопкою біля емоджі й платить ціну у валюті каналу. Рівні підписки з позначкою «Наліпки й GIF» надсилають їх безплатно, а ціна 0 робить їх безплатними для всіх.' }),
       ...(isOwner ? [enabled, field('Ціна однієї наліпки у валюті каналу', price, '0 — безплатно для всіх'),
@@ -1473,7 +1473,7 @@ async function emotesPanel() {
     select.style.width = 'auto';
     const row = el('div', { class: 'list-row' }, el('img', { class: 'emote-preview', src: `/avatars/${emote.hash}`, alt: '', loading: 'lazy' }),
       el('code', { class: 'grow', text: `:${emote.name}:` }), el('span', { class: 'note', text: `${kib(emote.bytes)} КіБ${emote.animated ? ', анімація' : ''}` }), select,
-      el('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { if (await run(() => api(`/api/v1/admin/emotes/${encodeURIComponent(emote.name)}`, { method: 'DELETE' }))) show('emotes'); } }));
+      el('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { if (confirm(`Видалити емоджі :${emote.name}:?`) && await run(() => api(`/api/v1/admin/emotes/${encodeURIComponent(emote.name)}`, { method: 'DELETE' }))) show('emotes'); } }));
     row.dataset.name = emote.name.toLowerCase();
     return row;
   });
@@ -1809,7 +1809,7 @@ function accountsPanel() {
       el('span', { class: `pill ${account.login ? 'ok' : ''}`, text: login }),
       el('a', { href: `/auth/link/${account.kind}`, text: account.login ? 'Замінити' : 'Підключити' }),
       withCode ? el('button', { type: 'button', text: 'Кодом', title: 'Без власних ключів Twitch: код на twitch.tv/activate', onclick: codeLink(account.kind, codeBox) }) : null,
-      account.login ? el('button', { class: 'danger', type: 'button', text: 'Відключити', onclick: async () => { if (await run(() => api(`/api/v1/admin/accounts/${account.kind}`, { method: 'DELETE' }))) refresh(); } }) : null),
+      account.login ? el('button', { class: 'danger', type: 'button', text: 'Відключити', onclick: async () => { if (confirm(`Відключити акаунт ${account.login}? Щоб повернути його, доведеться ввійти на платформі ще раз.`) && await run(() => api(`/api/v1/admin/accounts/${account.kind}`, { method: 'DELETE' }))) refresh(); } }) : null),
       codeBox);
   });
   const status = [...state.values()].map((item) => el('div', { class: 'list-row' }, el('b', { class: 'grow', text: item.platform }), el('span', { class: `pill ${item.connected ? 'ok' : 'bad'}`, text: item.detail })));
@@ -1857,7 +1857,7 @@ async function cinemaPanel() {
   async function load() {
     const board = await api('/api/v1/cinema');
     const orders = [board.now, ...board.planned].filter(Boolean);
-    list.replaceChildren(...(orders.length ? orders.map(row) : [el('p', { class: 'note', text: 'Замовлень поки немає.' })]),
+    fillBox(list, ...(orders.length ? orders.map(row) : [el('p', { class: 'note', text: 'Замовлень поки немає.' })]),
       board.watched.length ? el('p', { class: 'note', text: `Нещодавно переглянуто: ${board.watched.map((order) => order.title).join(', ')}.` }) : null);
   }
   load();
@@ -2341,9 +2341,15 @@ async function wordsPanel() {
   const add = (rule) => { const node = ruleCard(rule, () => { cards = cards.filter((item) => item !== node); draw(); }); cards.push(node); };
   (await api('/api/v1/admin/rules')).forEach(add);
   draw();
+  const read = () => cards.map((node) => node.read()).filter((rule) => rule.patterns.length);
+  const base = read();
+  const save = async () => {
+    const merged = async () => mergeList(base, read(), await api('/api/v1/admin/rules'), (rule) => rule.id);
+    if (await run(async () => api('/api/v1/admin/rules', { method: 'PUT', body: await merged() }))) show('words');
+  };
   return [isOwner ? languageCard() : null, el('p', { class: 'note', text: 'Користувачам можна дозволити обхід фільтра в розділі «Люди й ролі».' }), box,
     el('div', { class: 'row' }, el('button', { type: 'button', text: 'Додати правило', onclick: () => { add({ id: `rule-${Date.now()}`, patterns: [], exceptions: [] }); draw(); } }),
-      el('button', { class: 'primary', type: 'button', text: 'Зберегти всі', onclick: () => run(() => api('/api/v1/admin/rules', { method: 'PUT', body: cards.map((node) => node.read()).filter((rule) => rule.patterns.length) })) }))];
+      el('button', { class: 'primary', type: 'button', text: 'Зберегти всі', onclick: save }))];
 }
 
 /** Messages the filters removed, with ban, timeout, immunity and dismiss for each. */
@@ -2416,7 +2422,9 @@ function holdersBox(item) {
     clearTimeout(search.timer);
     search.timer = setTimeout(async () => {
       if (!search.value.trim()) { found.replaceChildren(); return; }
-      const people = await api(`/api/v1/admin/people?q=${encodeURIComponent(search.value)}`);
+      const asked = search.value;
+      const people = await api(`/api/v1/admin/people?q=${encodeURIComponent(asked)}`);
+      if (asked !== search.value) return;
       found.replaceChildren(...people.slice(0, 8).map((person) => el('div', { class: 'list-row' }, el('span', { class: 'grow', text: person.display_name }),
         el('button', { class: 'primary', type: 'button', text: 'Дати', onclick: async () => { await run(() => api(`/api/v1/admin/achievements/${encodeURIComponent(item.id)}/grant`, { method: 'POST', body: { person_id: person.id } }), `Досягнення «${item.title}» видано: ${person.display_name}.`); load(); } }))));
     }, 250);
@@ -2453,7 +2461,10 @@ async function peoplePanel() {
   const results = el('div', {});
   const search = input('', { type: 'search', placeholder: 'Ім\'я', 'aria-label': 'Пошук людини' });
   const load = async () => {
-    const people = await api(`/api/v1/admin/people?q=${encodeURIComponent(search.value)}`);
+    const asked = search.value;
+    const people = await api(`/api/v1/admin/people?q=${encodeURIComponent(asked)}`);
+    // An answer to a shorter name may come after the answer to the whole one.
+    if (asked !== search.value) return;
     results.replaceChildren(...people.map((person) => {
       if (!isOwner && person.roles.includes('owner')) return card(person.display_name, el('p', { class: 'note', text: `${roleTitles.get('owner')}. Змінити може лише власник.` }));
       const boxes = roles.filter((role) => isOwner || role.id !== 'owner').map((role) => { const node = check(role.title, person.roles.includes(role.id)); node.roleId = role.id; return node; });
@@ -2492,7 +2503,7 @@ async function webhooksPanel() {
           const items = await api(`/api/v1/admin/webhooks/${hook.id}/deliveries`);
           log.replaceChildren(...(items.length ? items : []).map((item) => el('div', { class: 'list-row' }, el('span', { class: `pill ${item.ok ? 'ok' : 'bad'}`, text: item.status ?? 'немає' }), el('span', { class: 'grow', text: `${titles[item.event] || item.event}, спроба ${item.attempt}: ${item.detail}` }), el('span', { class: 'note', text: formatTime(item.at) }))));
         } }),
-        el('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { if (await run(() => api(`/api/v1/admin/webhooks/${hook.id}`, { method: 'DELETE' }))) refresh(); } })), log);
+        el('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { if (confirm(`Видалити вебхук «${hook.name}»?`) && await run(() => api(`/api/v1/admin/webhooks/${hook.id}`, { method: 'DELETE' }))) refresh(); } })), log);
   });
   return [...rows, card('Новий вебхук', field('Назва', name), field('Адреса', url, 'Адреса зберігається зашифрованою, бо містить секрет.'), field('Формат', format), el('div', { class: 'row' }, ...boxes), local,
     el('button', { class: 'primary', type: 'button', text: 'Додати', onclick: async () => {
@@ -2583,7 +2594,7 @@ function pointsCard(points) {
     const now = current();
     const hour = pointsPerHour(now, false);
     const chat = pointsPerHour(now, true);
-    hints.replaceChildren(el('p', { text: hour ? `За годину етеру глядач заробляє ≈ ${hour} ${names[2].value}, а якщо пише в чаті — ≈ ${chat}.` : 'Бали вимкнено або нараховується нуль.' }),
+    fillBox(hints, el('p', { text: hour ? `За годину етеру глядач заробляє ≈ ${hour} ${names[2].value}, а якщо пише в чаті — ≈ ${chat}.` : 'Бали вимкнено або нараховується нуль.' }),
       hour ? el('ul', {}, ...[['Дрібниця: привітати, вибрати емоджі', 0.25], ['Помітна дія: пісня, питання стримерові', 1], ['Подія на етері: челендж, гра з глядачем', 4], ['Велика рідкісна нагорода', 12]]
         .map(([label, hours]) => el('li', { text: `${label} — ≈ ${Math.max(1, Math.round(hour * hours / 10) * 10)}` }))) : null);
   };
@@ -2757,15 +2768,20 @@ async function refresh() {
   await show(location.hash.slice(1));
 }
 
+/** Counts the sections asked for: a slow one must not come up over the one opened after it. */
+let opened = 0;
+
 async function show(name) {
+  opened += 1;
+  const turn = opened;
   const key = security.must_enroll ? 'security' : PANELS[name] ? name : firstPanel;
   for (const button of $('#tabs').querySelectorAll('button[data-panel]')) button.setAttribute('aria-selected', String(button.dataset.panel === key));
   const title = $('#panel-title');
   if (title) title.textContent = PANELS[key][0];
   try {
     const nodes = await PANELS[key][1]();
-    $('#panel').replaceChildren(...nodes.filter(Boolean));
-  } catch (error) { flash(error.message, true); }
+    if (turn === opened) $('#panel').replaceChildren(...nodes.filter(Boolean));
+  } catch (error) { if (turn === opened) flash(error.message, true); }
 }
 
 async function main() {

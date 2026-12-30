@@ -1,7 +1,7 @@
 // «Таймери бота»: a line the bot writes in the chats every so many minutes while the stream is
 // live. Built from the same pieces as «Команди бота»; nothing is stored until «Зберегти».
 import { api, el } from './common.js';
-import { card, check, field, flash, input, run } from './admin-ui.js';
+import { card, check, field, flash, input, mergeList, run } from './admin-ui.js';
 import { platformChecks, platformName, variableChips, whole } from './admin-bot-ui.js';
 
 /** A timer answers nobody, so there is no name, count or text after a command. */
@@ -66,7 +66,7 @@ export async function timersPanel() {
       ...cards,
       el('div', { class: 'row wrap sticky-save' },
         el('button', { class: 'primary', type: 'button', text: 'Зберегти таймери', onclick: async () => {
-          const result = await run(() => api('/api/v1/admin/timers', { method: 'PUT', body: list }), 'Таймери збережено.');
+          const result = await run(async () => api('/api/v1/admin/timers', { method: 'PUT', body: mergeList(saved, list, (await api('/api/v1/admin/timers')).timers, (timer) => timer.name) }), 'Таймери збережено.');
           if (result) { list = result.timers; saved = structuredClone(list); draw(); }
         } }),
         el('button', { type: 'button', text: 'Додати таймер', disabled: list.length >= limits.timers, onclick: () => { list.push(blank()); draw(); root.querySelector('.command-card:last-of-type input')?.focus(); } })));

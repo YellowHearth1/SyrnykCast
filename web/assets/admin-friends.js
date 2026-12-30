@@ -3,7 +3,7 @@
 // account the platform gave, so nobody can get the card by taking the same name. Nothing changes
 // until «Зберегти».
 import { api, el } from './common.js';
-import { card, check, field, flash, input, run } from './admin-ui.js';
+import { card, check, field, flash, input, mergeList, run } from './admin-ui.js';
 
 const PLATFORMS = { syrnykcast: 'цей сайт', twitch: 'Twitch', youtube: 'YouTube' };
 
@@ -34,6 +34,7 @@ export async function friendsPanel() {
   const answer = await api('/api/v1/admin/channel-friends');
   const { limits } = answer;
   let list = answer.friends;
+  let base = structuredClone(list);
   const root = el('div', { class: 'stack' });
 
   function draw() {
@@ -50,8 +51,8 @@ export async function friendsPanel() {
       ...cards,
       list.length ? el('div', { class: 'row wrap sticky-save' },
         el('button', { class: 'primary', type: 'button', text: 'Зберегти друзів', onclick: async () => {
-          const saved = await run(() => api('/api/v1/admin/channel-friends', { method: 'PUT', body: list }), 'Друзів каналу збережено.');
-          if (saved) { list = saved.friends; draw(); }
+          const saved = await run(async () => api('/api/v1/admin/channel-friends', { method: 'PUT', body: mergeList(base, list, (await api('/api/v1/admin/channel-friends')).friends, (friend) => `${friend.platform} ${friend.platform_user_id}`) }), 'Друзів каналу збережено.');
+          if (saved) { list = saved.friends; base = structuredClone(list); draw(); }
         } })) : el('p', { class: 'note', text: 'Поки нікого немає.' }));
   }
   draw();

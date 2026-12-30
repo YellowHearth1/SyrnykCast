@@ -25,5 +25,8 @@ export default [{
     'no-compare-neg-zero': 'error',
     'use-isnan': 'error',
     'valid-typeof': 'error',
+    // `replaceChildren(null)` writes the word «null» on the page; `el` and `fillBox` skip it.
+    'no-restricted-syntax': ['error', ...["ConditionalExpression.arguments[alternate.raw='null']", "ConditionalExpression.arguments[consequent.raw='null']", "LogicalExpression.arguments[operator='&&']"]
+      .map((slot) => ({ selector: `CallExpression[callee.property.name=/^(replaceChildren|append|prepend|after|before|replaceWith)$/] > ${slot}`, message: 'An empty slot shows as «null»: use fillBox.' }))],
   },
 }];

@@ -56,6 +56,11 @@ const WATCH = `
   }`;
 
 /** Opens `path`, waits for `selector` and returns the script errors seen after the page settled. */
+/** What a missing value turns into when it reaches the page as text. */
+const STRAY_WORDS = `const found = []; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) { const text = walk.currentNode.nodeValue.trim(); if (/^(null|undefined|NaN|\\[object \\w+\\])$/.test(text) && !walk.currentNode.parentElement.closest('script, style')) found.push(text + ' in ' + walk.currentNode.parentElement.textContent.slice(0, 60)); }
+  return found;`;
+
 async function visit(session, path, selector, label) {
   await wd('POST', `/session/${session}/url`, { url: `${base}${path}` });
   await wd('POST', `/session/${session}/execute/sync`, { script: WATCH, args: [] });
@@ -69,6 +74,7 @@ async function visit(session, path, selector, label) {
   const unnamed = await wd('POST', `/session/${session}/execute/sync`, { script: UNNAMED, args: [] });
   for (const item of unnamed) errors.push(`a control without a name: ${item}`);
   for (const item of await wd('POST', `/session/${session}/execute/sync`, { script: LOW_CONTRAST, args: [] })) errors.push(`text hard to read: ${item}`);
+  for (const item of await wd('POST', `/session/${session}/execute/sync`, { script: STRAY_WORDS, args: [] })) errors.push(`a stray word on the page: ${item}`);
   const shot = await wd('GET', `/session/${session}/screenshot`);
   writeFileSync(join(results, `webkit-${label}.png`), Buffer.from(shot, 'base64'));
   return errors;
@@ -945,6 +951,38 @@ async function sharedLinks(session) {
   if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
 }
 
+/**
+ * The panel in two windows and under quick fingers: a command saved in another window stays when
+ * this one saves its list, a double click adds one reward, and a slow section does not come up over
+ * the one opened after it.
+ */
+async function panelTwice(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  let errors = await visit(session, '/admin#commands', '.command-card', 'admin-commands-twice');
+  const list = async () => (await inPage(session, 'fetch("/api/v1/admin/commands").then((r) => r.json()).then((body) => arguments[0](body.commands));', []));
+  const before = await list();
+  const other = [...before, { ...before[0], name: 'деінде', aliases: [], response: 'Додано в іншому вікні.' }];
+  const saved = await inPage(session, 'fetch("/api/v1/admin/commands", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify(other)]);
+  check(saved === 200, `a command from another window: ${saved}`);
+  await js('document.querySelector(".sticky-save .primary").click();');
+  await until('the commands of both windows', async () => js('return [...document.querySelectorAll(".command-card input")].some((node) => node.value === "деінде");'));
+  check((await list()).length === before.length + 1, 'the command from another window is lost');
+  errors = errors.concat(await visit(session, '/admin#rewards', '.card', 'admin-rewards-twice'));
+  await until('the reward form', async () => js('return [...document.querySelectorAll(".card h2")].some((node) => node.textContent === "Нова нагорода");'));
+  await js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Нова нагорода');
+    const title = card.querySelector('input'); title.value = 'Подвійний клік'; title.dispatchEvent(new Event('input', { bubbles: true }));
+    const add = card.querySelector('button.primary'); add.click(); add.click();`);
+  await until('the new reward', async () => js('return document.getElementById("panel").textContent.includes("Подвійний клік — 100");'));
+  const rewards = await inPage(session, 'fetch("/api/v1/admin/rewards").then((r) => r.json()).then((body) => arguments[0](body.filter((reward) => reward.title === "Подвійний клік").length));', []);
+  check(rewards === 1, `a double click added ${rewards} rewards`);
+  await js(`const real = window.fetch; window.fetch = (url, options) => (String(url).endsWith('/admin/rules') ? new Promise((next) => setTimeout(next, 900)).then(() => real(url, options)) : real(url, options));
+    for (const name of ['words', 'quotes']) document.querySelector('#tabs button[data-panel="' + name + '"]').click();`);
+  await new Promise((resolve) => setTimeout(resolve, 1800));
+  const shown = await js('return [document.getElementById("panel-title")?.textContent, document.getElementById("panel").textContent.includes("Додати правило")];');
+  check(shown[0] === 'Цитати' && !shown[1], `the section opened last: ${JSON.stringify(shown)}`);
+  if (errors.length) throw new Error(`the panel in two windows: ${errors.join('; ')}`);
+}
+
 /** «Стан сервера»: the numbers of this very computer, a chart for each of them, and the log. */
 async function serverHealth(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
@@ -1062,7 +1100,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, playerElsewhere, serverHealth, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, playerElsewhere, panelTwice, serverHealth, namedButtons]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

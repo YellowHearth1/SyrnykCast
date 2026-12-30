@@ -1,7 +1,7 @@
 // «Озвучення чату» (В-640): which chat messages the streamer's own page reads aloud, and whether
 // viewers' pages read them too. The page is /tts-overlay, opened in the streamer's browser or in
 // OBS set to monitor only.
-import { api, el } from './common.js';
+import { api, el, fillBox } from './common.js';
 import { card, check, copyRow, field, input, run } from './admin-ui.js';
 
 export function ttsCard() {
@@ -24,7 +24,7 @@ export function ttsCard() {
     // goes to each listening viewer as a sound file (about 350 kbit/s while it plays).
     const viewerVoice = el('select', {}, el('option', { value: '', text: 'Голос пристрою кожного глядача', selected: !settings.viewer_voice }),
       ...server.voices.map((voice) => el('option', { value: voice.id, text: `${voice.name} (${voice.language}, голос сервера)`, selected: voice.id === settings.viewer_voice })));
-    box.replaceChildren(
+    fillBox(box,
       el('p', { class: 'note', text: 'Сторінка нижче читає вибрані повідомлення голосом вашого комп\'ютера. Її чуєте лише ви: відкрийте її в браузері або додайте в OBS як «Браузер» і в «Розширених властивостях звуку» поставте «Лише моніторинг». Звук, що потрапив в етер, глядач уже не вимкне.' }),
       copyRow('Адреса сторінки озвучення', `${location.origin}/tts-overlay`).node,
       enabled,
