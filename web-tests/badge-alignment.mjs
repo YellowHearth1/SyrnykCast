@@ -536,6 +536,8 @@ try {
         if (miss > FILL_SLACK) problems.push(`${picture.name}: the ink misses its box by ${(miss * 100).toFixed(1)} % of its height`);
         table.push({ where: `picture ${picture.name}`, fill: miss });
       }
+      // Firefox calls a module cut off by leaving the page an error of the page.
+      await page.waitForLoadState('networkidle');
     }
 
     // 2. The site chat: every font of the site, several chat scales.

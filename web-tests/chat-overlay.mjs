@@ -243,7 +243,8 @@ async function main() {
   await owner.press('.composer input', 'Enter');
   await live.waitForSelector('.co-msg >> text=Справжнє повідомлення: Ґанок і Їжак');
   check(await live.isVisible('.co-msg[data-platform="syrnykcast"] .co-logo'), 'the message has no platform logo');
-  check(await live.isVisible('.co-msg[data-platform="syrnykcast"] .co-badge'), 'the owner has no badge');
+  // Its picture may come a moment after the words.
+  await live.waitForSelector('.co-msg[data-platform="syrnykcast"] .co-badge');
   const id = await live.$eval('.co-msg', (node) => node.id.slice(3));
   await owner.evaluate((message) => fetch(`/api/v1/mod/messages/${encodeURIComponent(message)}`, { method: 'DELETE' }), id);
   await live.waitForSelector(`#co-${id}`, { state: 'detached' });
