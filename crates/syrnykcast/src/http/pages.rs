@@ -309,7 +309,14 @@ fn part_of_program(
     let Ok(etag_value) = HeaderValue::from_str(etag) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let revalidate = HeaderValue::from_static("no-cache");
+    // Browsers ask again about a file with symbols for every new element that shows one of them: a
+    // platform's logo in each chat message was a request to the server from every viewer. So these
+    // files stay fresh for a minute; everything else is asked about, so no page mixes two versions.
+    let revalidate = HeaderValue::from_static(if *mime == mime_guess::mime::IMAGE_SVG {
+        "max-age=60"
+    } else {
+        "no-cache"
+    });
     if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
@@ -1048,6 +1055,10 @@ mod tests {
         // The icons are text too, though their type begins with «image».
         let (headers, _) = fetched("icons.svg", Some("gzip")).await;
         assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        // A chat message with a logo asks for nothing within a minute; code is asked about each time.
+        assert_eq!(headers[header::CACHE_CONTROL], "max-age=60");
+        let (headers, _) = fetched("viewer.js", None).await;
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
         let (headers, _) = fetched("fonts/FixelText-Regular.woff2", Some("gzip")).await;
         assert!(!headers.contains_key(header::CONTENT_ENCODING));
         assert!(accepts_gzip("br;q=1.0, gzip;q=0.8, *;q=0.1"));

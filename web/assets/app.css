@@ -247,6 +247,7 @@ code { font-family: ui-monospace, monospace; }
 .chat::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--chat-bg, none); opacity: var(--chat-bg-opacity, 1); }
 .messages { font-family: var(--chat-font, var(--font)); flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0; contain: content; font-size: calc(1rem * var(--chat-scale)); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .msg { margin: 0 6px; padding: calc(var(--msg-pad) + 2px) 8px; border-radius: 4px; font-size: .965em; line-height: var(--msg-line); overflow-wrap: anywhere; content-visibility: auto; contain-intrinsic-size: auto 24px; }
+.msg.fresh { content-visibility: visible; }
 .msg:hover { background: var(--hover); }
 .msg.hidden-msg { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .msg.mention { box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }

@@ -49,10 +49,27 @@ function remove(node) {
   setTimeout(() => node.remove(), LEAVE_MS);
 }
 
+/** When the last messages came, the newest last. */
+const arrivals = [];
+/**
+ * So many messages within a second come in without their entrance: it could not be followed anyway,
+ * and entrances one over another redraw the page in every frame, which OBS needs for the stream.
+ */
+const QUICK = 5;
+
+function inHurry() {
+  const now = performance.now();
+  arrivals.push(now);
+  if (arrivals.length > QUICK) arrivals.shift();
+  return arrivals.length === QUICK && now - arrivals[0] < 1000;
+}
+
 /** Puts a message in the column, drops the oldest beyond the limit and sets its fading. */
 function place(node) {
-  node.classList.add('co-new');
-  node.addEventListener('animationend', () => node.classList.remove('co-new'), { once: true });
+  if (!inHurry()) {
+    node.classList.add('co-new');
+    node.addEventListener('animationend', () => node.classList.remove('co-new'), { once: true });
+  }
   if (settings.newest === 'top') root.prepend(node); else root.append(node);
   // Each platform may have its own font, so each message is measured (cached per font).
   fitCapHeight(node);
