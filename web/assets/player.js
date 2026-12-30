@@ -1,9 +1,11 @@
 // WHEP player. The server sends the broadcaster's packets without transcoding.
-import { api } from './common.js';
+import { api, siteAnswers } from './common.js';
 import { t } from './i18n.js';
 import { BLIND_LOOKS, blindLooks, nextStep, STABLE_CHECKS_TO_STEP_UP } from './quality-steps.js';
 
 const RETRY_MS = 3000;
+/** How long the server has to answer an offer. */
+const ANSWER_MS = 20_000;
 // After this many failed tries in a row the picture comes the backup way through the site.
 const FAILURES_TO_FALL_BACK = 3;
 const STATS_MS = 2000;
@@ -27,6 +29,8 @@ export class Player {
     // What the player found out by itself and says until it passes; the page's own note is `notice`.
     this.trouble = '';
     this.pc = null;
+    // The try to connect that is on its way; another one, or a stop, ends it.
+    this.attempt = null;
     this.resource = null;
     this.mode = 'auto';
     // Picture heights of the broadcast's qualities, strongest first; empty while unknown.
@@ -35,16 +39,12 @@ export class Player {
     this.step = 0;
     // The strongest step this screen needs: a bigger picture would only load the device.
     this.cap = 0;
-    this.stableChecks = 0;
-    // The strongest step this device's decoder kept up with, and looks left before it is tried again.
-    this.decoderLimit = -1;
-    this.decoderRest = 0;
-    this.lastLost = 0;
-    this.lastReceived = 0;
-    this.lastDecoded = 0;
-    this.lastDropped = 0;
-    this.lastBufferDelay = 0;
-    this.lastEmitted = 0;
+    // What the automatic choice remembers besides the step (`nextStep` in `quality-steps.js`).
+    this.past = {};
+    // The rates of the broadcast's qualities, in the order of `heights`.
+    this.rates = [];
+    // What the browser counted by the last look at this connection.
+    this.counted = {};
     this.wanted = false;
     this.notice = '';
     // The quality the server last heard of for this connection, as JSON.
@@ -100,9 +100,10 @@ export class Player {
 
   stop() {
     clearInterval(this.statsTimer);
-    if (this.resource) fetch(this.resource, { method: 'DELETE' }).catch(() => {});
+    if (this.resource) fetch(this.resource, { method: 'DELETE', signal: AbortSignal.timeout?.(ANSWER_MS) }).catch(() => {});
     this.resource = null;
     this.sentQuality = '';
+    this.attempt = null;
     this.pc?.close();
     this.pc = null;
   }
@@ -115,7 +116,7 @@ export class Player {
     this.show(t('connecting'));
     // When the broadcast drops, every player retries together; a spread keeps hundreds of offers
     // from reaching the server in the same moment.
-    setTimeout(() => this.wanted && !this.pc && !this.fellBack && this.connect(), RETRY_MS * (0.75 + Math.random() * 0.75));
+    setTimeout(() => this.wanted && !this.attempt && !this.fellBack && this.connect(), RETRY_MS * (0.75 + Math.random() * 0.75));
   }
 
   /**
@@ -151,16 +152,21 @@ export class Player {
     // says so once instead of trying again forever. Recordings still play: they need no WebRTC.
     if (typeof RTCPeerConnection === 'undefined') { if (!this.fallBack()) this.show(t('noWebrtc')); return; }
     this.show(t('connecting'));
+    const attempt = {};
+    this.attempt = attempt;
+    // A viewer whose network is gone waits here. That is no reason for the backup way: it needs the
+    // network just as much, and shows the stream later than the direct one.
+    while (this.failures && !(await siteAnswers()) && attempt === this.attempt) await new Promise((resolve) => { setTimeout(resolve, RETRY_MS); });
+    if (attempt !== this.attempt) return;
     const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
     this.pc = pc;
+    this.counted = {};
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
     const stream = new MediaStream();
     pc.ontrack = (event) => {
       stream.addTrack(event.track);
-      // Ask the browser to keep its jitter buffer as small as the network allows.
-      if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0;
-      else if ('playoutDelayHint' in event.receiver) event.receiver.playoutDelayHint = 0;
+      this.holdBack(event.receiver);
       this.video.srcObject = stream;
       if (!this.away) this.video.play().catch(() => {});
     };
@@ -175,7 +181,7 @@ export class Player {
       this.fitScreen();
       const quality = this.chosenQuality();
       const start = typeof quality === 'string' ? quality : String(quality.height);
-      const response = await fetch(`/whep?quality=${encodeURIComponent(start)}`, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
+      const response = await fetch(`/whep?quality=${encodeURIComponent(start)}`, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp, signal: AbortSignal.timeout?.(ANSWER_MS) });
       // The streamer shows this stream to signed-in people only: say so instead of trying again.
       if (response.status === 401) { this.stop(); this.locked = true; this.show(t('signInToWatch')); return; }
       if (!response.ok) throw new Error('whep');
@@ -214,9 +220,10 @@ export class Player {
     return this.heights.length ? this.heights.map((height) => ({ height })) : STEPS;
   }
 
-  /** The broadcast's picture heights, strongest first, from the site's status. */
-  setLayers(heights) {
+  /** The broadcast's picture heights, strongest first, and their rates, from the site's status. */
+  setLayers(heights, rates = []) {
     const known = heights.length > 0 && heights.every((height) => height > 0) ? heights : [];
+    this.rates = known.length ? rates : [];
     if (known.join() === this.heights.join()) return;
     const before = JSON.stringify(this.chosenQuality());
     this.heights = known;
@@ -249,7 +256,7 @@ export class Player {
     else if (changed || this.step < cap) this.step = Math.max(this.step, cap);
     this.step = Math.min(this.step, last);
     // A bigger player (full screen) steps up soon, if the network keeps up.
-    if (grew) this.stableChecks = STABLE_CHECKS_TO_STEP_UP - 2;
+    if (grew) this.past.stable = STABLE_CHECKS_TO_STEP_UP - 2;
     // Resizing happens often; the server hears only of a real change.
     if (this.mode === 'auto' && JSON.stringify(this.chosenQuality()) !== before) this.sendQuality();
   }
@@ -285,6 +292,16 @@ export class Player {
     this.qualitySelect?.dispatchEvent(new CustomEvent('auto-changed'));
   }
 
+  /**
+   * Asks the browser to show what comes at once, or on a network that loses packets to wait a little for
+   * those sent again.
+   */
+  holdBack(receiver) {
+    const ms = this.past.held || 0;
+    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = ms;
+    else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = ms / 1000;
+  }
+
   startStats() {
     clearInterval(this.statsTimer);
     this.blind = 0;
@@ -298,24 +315,26 @@ export class Player {
     const report = await this.pc.getStats();
     for (const entry of report.values()) {
       if (entry.type !== 'inbound-rtp' || entry.kind !== 'video') continue;
-      const lost = entry.packetsLost - this.lastLost;
-      const received = entry.packetsReceived - this.lastReceived;
-      this.lastLost = entry.packetsLost;
-      this.lastReceived = entry.packetsReceived;
+      // How much each number grew since the last look.
+      const grew = (name) => { const now = entry[name] || 0, more = now - (this.counted[name] || 0); this.counted[name] = now; return more; };
+      const lost = Math.max(grew('packetsLost'), 0);
+      const received = grew('packetsReceived');
+      const kbps = grew('bytesReceived') * 8 / STATS_MS;
       if (this.cannotShow(received, entry.framesDecoded)) return;
-      // Frames the device dropped and how long frames waited in the jitter buffer, since the last look.
-      const decoded = (entry.framesDecoded || 0) - this.lastDecoded;
-      const dropped = (entry.framesDropped || 0) - this.lastDropped;
-      const delay = (entry.jitterBufferDelay || 0) - this.lastBufferDelay;
-      const emitted = (entry.jitterBufferEmittedCount || 0) - this.lastEmitted;
-      this.lastDecoded = entry.framesDecoded || 0;
-      this.lastDropped = entry.framesDropped || 0;
-      this.lastBufferDelay = entry.jitterBufferDelay || 0;
-      this.lastEmitted = entry.jitterBufferEmittedCount || 0;
+      // Frames the device dropped, how long frames waited in the jitter buffer, and stutters.
+      const decoded = grew('framesDecoded');
+      const dropped = grew('framesDropped');
+      const delay = grew('jitterBufferDelay');
+      const emitted = grew('jitterBufferEmittedCount');
+      const freezes = grew('freezeCount');
       this.adapt({
         lossRatio: received > 0 ? lost / (lost + received) : 0,
         droppedRatio: decoded + dropped > 0 ? dropped / (decoded + dropped) : 0,
         bufferMs: emitted > 0 ? (delay / emitted) * 1000 : 0,
+        // A browser counts a stutter when it is over; while it lasts nothing is decoded.
+        hurt: entry.freezeCount === undefined ? undefined : freezes > 0 || decoded === 0,
+        kbps,
+        silent: received === 0,
       });
       if (entry.jitterBufferEmittedCount > 0) {
         const buffer = (entry.jitterBufferDelay / entry.jitterBufferEmittedCount) * 1000;
@@ -351,15 +370,24 @@ export class Player {
   }
 
   /**
-   * Steps down when the network loses packets or falls behind, or when the device drops frames,
-   * and back up after a calm half minute, never above what the screen needs (`quality-steps.js`).
+   * Steps down when the picture stutters because the network loses packets or falls behind, or when the
+   * device drops frames, and back up after a calm half minute (longer after a try that failed), never
+   * above what the screen needs (`quality-steps.js`).
    */
   adapt(seen) {
     // Without the picture nothing is lost or gained: the losses say nothing about the video.
-    if (this.mode !== 'auto' || this.unseen || this.away) return;
-    const { state, reason } = nextStep({ step: this.step, stable: this.stableChecks, limit: this.decoderLimit, rest: this.decoderRest },
-      { cap: this.cap, last: this.steps().length - 1 }, seen);
-    ({ step: this.step, stable: this.stableChecks, limit: this.decoderLimit, rest: this.decoderRest } = state);
+    if (this.chosenQuality() === AUDIO) return;
+    const receivers = this.pc?.getReceivers?.() || [];
+    const cushions = receivers.some((receiver) => 'jitterBufferTarget' in receiver || 'playoutDelayHint' in receiver);
+    // A quality the viewer chose is never changed, but the picture may wait for lost packets as well.
+    const chosen = this.mode === 'auto' ? -1 : Math.max(this.heights.indexOf(this.chosenQuality().height), 0);
+    const bounds = chosen < 0 ? { cap: this.cap, last: this.steps().length - 1 } : { cap: chosen, last: chosen };
+    const { state: { step, ...past }, reason } = nextStep({ ...this.past, step: chosen < 0 ? this.step : chosen },
+      { ...bounds, kbps: this.rates, cushions }, seen);
+    const changed = past.held !== (this.past.held || 0);
+    if (chosen < 0) this.step = step;
+    this.past = past;
+    if (changed) receivers.forEach((receiver) => this.holdBack(receiver));
     if (reason) this.sendQuality();
   }
 }

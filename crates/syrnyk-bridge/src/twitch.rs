@@ -43,6 +43,8 @@ pub const STREAM_KEY_SCOPE: &str = "channel:read:stream_key";
 
 /// Used when Twitch does not announce a keepalive interval.
 const DEFAULT_KEEPALIVE_SECONDS: u64 = 10;
+/// How long Twitch has to take a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Extra time allowed on top of the announced keepalive.
 const KEEPALIVE_GRACE_SECONDS: u64 = 5;
 /// Number of EventSub message ids remembered for deduplication.
@@ -1189,11 +1191,10 @@ impl TwitchClient {
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
             .max_message_size(Some(EVENTSUB_FRAME_BYTES))
             .max_frame_size(Some(EVENTSUB_FRAME_BYTES));
-        let (mut socket, _) =
-            match tokio_tungstenite::connect_async_with_config(url, Some(config), false).await {
-                Ok(connection) => connection,
-                Err(_) => return SessionEnd::Lost("не вдалося з'єднатися з EventSub".into()),
-            };
+        let connecting = tokio_tungstenite::connect_async_with_config(url, Some(config), false);
+        let Ok(Ok((mut socket, _))) = timeout(CONNECT_TIMEOUT, connecting).await else {
+            return SessionEnd::Lost("не вдалося з'єднатися з EventSub".into());
+        };
         let mut keepalive =
             Duration::from_secs(DEFAULT_KEEPALIVE_SECONDS + KEEPALIVE_GRACE_SECONDS);
         loop {

@@ -89,16 +89,30 @@ Open `/check` from a phone without Wi-Fi.
   them is noticed and gets them one by one, but if the picture still does not come, start the server with the
   environment variable `SYRNYK_MEDIA_NO_GSO=1` (for systemd: `Environment=SYRNYK_MEDIA_NO_GSO=1` in the service, then
   restart it), and tell us which network card the computer has.
+- **The picture falls apart for a moment or the sound crackles for all viewers at once:** data is lost between OBS and
+  the server. The server asks OBS for what was lost, but when a lot is lost that is not enough: connect the computer with
+  OBS by cable instead of Wi-Fi and lower the bitrate in OBS (the bottom of the OBS window shows how many frames were
+  dropped because of the network).
 
 If the address on the router's page differs from the one an outside service shows, the provider probably uses CGNAT. Ask
 for a separate public address or rent a VPS.
 
 ## A viewer has slow internet
 
+At first nothing needs doing: the «Auto» quality adapts by itself to a narrow connection and to a network that loses
+data ([how](obs.md#several-qualities-who-makes-them)). If the picture still stops often:
+
 The viewer opens Look (the palette icon at the top of the page) → Page → Economy mode. The automatic quality then stays
 at the lightest (a higher one can still be picked in the quality menu), and chat avatars, link pictures and animations
 are not loaded. When the browser or the phone saves data, economy mode turns on by itself until the viewer chooses
 otherwise.
+
+## A viewer's internet was gone
+
+Nothing needs doing. The page notices by itself that the connection has died, even when nobody said so: the router
+reconnected, the phone slept, the network changed from Wi-Fi to mobile. The video returns a few seconds after the network
+does, also when the viewer has another address now. The chat comes back and reads what it missed. A message that did not
+get through stays in the box with an explanation, so it can be sent again.
 
 ## A service does not accept the keys
 

@@ -29,5 +29,17 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Cards under the stream** go anywhere: a constructor gives every card and panel a width, a column and room above.
 - **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
 - **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
+- **A viewer's bad network:** when it loses data, the quality no longer falls for nothing, the picture hardly stops and
+  lost sound comes a second time. On a narrow connection the stops every half a minute are gone.
+- **A bad network between OBS and the server:** the server asks OBS for what was lost. Before, every loss spoilt the
+  picture for all viewers until the next keyframe.
+- **A connection that dies without a word** (the router reconnected, the phone slept) no longer leaves the chat standing: it
+  comes back by itself, and what was written and did not get through stays in the box. The chat and the alerts in OBS
+  show what they missed in the last 10 minutes. The server's connection to the YouTube chat comes back the same way:
+  before, it stayed silent after such a break until a restart.
+- **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
+  seconds. Before, the page could wait for an answer on a dead connection until somebody reloaded it.
+- **A phone whose storage is full** no longer leaves the site without styles and code: files reach the page even when there
+  is no room to keep them.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.

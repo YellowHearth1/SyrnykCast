@@ -1,33 +1,70 @@
-// The socket of the pages for OBS: one for everything on the page, however many parts of the scene
-// listen to it (В-706). It comes back by itself after the server or the network was away, waiting
-// longer after each failure, and each part reads again what it may have missed.
-const MAX_RECONNECT_MS = 15000;
-const FIRST_RECONNECT_MS = 1000;
-const parts = new Set();
-let socket = null;
+// The connection of the pages for OBS: one for everything on the page, however many parts of the scene
+// listen to it (В-706). After the server or the network was away, each part reads again what it may
+// have missed.
+import { api } from './common.js';
+import { steadySocket } from './steady-socket.js';
 
-function connect(delay = FIRST_RECONNECT_MS) {
-  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/ws`);
-  let opened = false;
-  socket.onopen = () => {
-    opened = true;
-    for (const part of parts) part.opened?.();
-  };
-  socket.onmessage = (frame) => {
-    let event;
-    try { event = JSON.parse(frame.data); } catch { return; }
-    // A part that fails on an event leaves the others working.
-    for (const part of parts) try { part.handle(event); } catch (error) { console.error(error); }
-  };
-  socket.onclose = () => setTimeout(() => connect(opened ? FIRST_RECONNECT_MS : Math.min(delay * 2, MAX_RECONNECT_MS)), opened ? FIRST_RECONNECT_MS : delay);
+/** Messages missed longer ago than this are not shown any more: an alert an hour late only confuses. */
+const TOO_LATE_MS = 10 * 60_000;
+/** A message of another platform may come a little later than its own time says. */
+const COMES_LATE_MS = 30_000;
+/** So many messages are remembered, more than the history holds. */
+const REMEMBERED = 200;
+
+const parts = new Set();
+let connection = null;
+/** Ids of the messages heard lately, so that none is shown twice. */
+const known = new Set();
+/** Those of them that `missed` handed over: the same message may still come the usual way. */
+const caught = new Set();
+/** The server's time at the first beat of this page and at the last one, and whether the connection is new since then. */
+let began = 0;
+let lastBeat = 0;
+let anew = false;
+
+function remember({ id }) {
+  known.add(id);
+  if (known.size > REMEMBERED) known.delete(known.values().next().value);
+}
+
+/** Hands the parts that ask for it the chat's history and what of it came while nobody listened. */
+async function catchUp(from, now) {
+  const asking = [...parts].filter((part) => part.missed);
+  if (!asking.length) return;
+  const history = await api('/api/v1/chat/history?limit=100').catch(() => null);
+  if (!history) return;
+  const since = Math.max(began, from - COMES_LATE_MS, now - TOO_LATE_MS);
+  const missed = history.filter((message) => message.sent_at_ms > since && !known.has(message.id));
+  caught.clear();
+  for (const message of missed) { remember(message); caught.add(message.id); }
+  for (const part of asking) part.missed(missed, history);
 }
 
 /**
  * Hands every event of the server to `handle(event)`. `opened()` runs each time the connection is
- * there, the first time included, to read what may have changed meanwhile.
+ * there, the first time included, to read what may have changed meanwhile. `missed(messages, history)`
+ * runs after a break, with the chat messages that came in it and the whole history.
  */
-export function listen(handle, opened) {
-  parts.add({ handle, opened });
-  if (!socket) connect();
-  else if (socket.readyState === WebSocket.OPEN) opened?.();
+export function listen(handle, opened, missed) {
+  parts.add({ handle, opened, missed });
+  if (connection?.isOpen()) opened?.();
+  connection ??= steadySocket({
+    opened: () => { anew = true; for (const part of parts) part.opened?.(); },
+    beat: (at) => {
+      const from = lastBeat;
+      lastBeat = at;
+      began ||= at;
+      if (anew && from) catchUp(from, at);
+      anew = false;
+    },
+    heard: (event) => {
+      const twice = event.t === 'message' && caught.delete(event.message.id);
+      if (event.t === 'message') remember(event.message);
+      for (const part of parts) {
+        if (twice && part.missed) continue;
+        // A part that fails on an event leaves the others working.
+        try { part.handle(event); } catch (error) { console.error(error); }
+      }
+    },
+  });
 }

@@ -8,11 +8,12 @@
 //
 //   /requests/player?key=…&caption=0   no caption under the video
 
+import { steadySocket } from './steady-socket.js';
+
 const PLAYER_ORIGIN = 'https://www.youtube-nocookie.com';
 const IDLE_CHECK_MS = 5000;
 /** A request with no word from the player for this long after its end is counted as played. */
 const SILENCE_MS = 15000;
-const MAX_RECONNECT_MS = 30000;
 // YouTube player states.
 const ENDED = 0;
 
@@ -129,18 +130,5 @@ setInterval(() => {
   }
 }, IDLE_CHECK_MS);
 
-let delay = 1000;
-function connect() {
-  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/ws`);
-  socket.onopen = () => { delay = 1000; refresh(); };
-  socket.onmessage = (frame) => {
-    try { if (JSON.parse(frame.data).t === 'requests_changed') refresh(); } catch { /* ignore a broken frame */ }
-  };
-  socket.onclose = () => {
-    setTimeout(connect, delay);
-    delay = Math.min(delay * 2, MAX_RECONNECT_MS);
-  };
-}
-
 if (!key) showNote('Додайте в OBS адресу програвача з панелі автора («Замовлення відео»): у ній є ключ.');
-else connect();
+else steadySocket({ opened: refresh, heard: (event) => { if (event.t === 'requests_changed') refresh(); } });

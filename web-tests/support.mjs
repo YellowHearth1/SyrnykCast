@@ -61,13 +61,14 @@ const ffmpegKnowsWhip = () => /authorization/.test(spawnSync('ffmpeg', ['-hide_b
  * Publishes a test picture over WHIP. A square turns white at every fourth wall-clock second. With an
  * older FFmpeg the same picture goes through the project's own test broadcaster
  * (`cargo build -p syrnyk-media --example test_broadcaster`), which stands next to the server.
+ * `likeObs` always takes that one: it sends lost packets again the way OBS does.
  */
-export function publishTestVideo(startChild, base, key, encoder = 'libx264') {
-  if (encoder === 'libx264' && !ffmpegKnowsWhip()) {
+export function publishTestVideo(startChild, base, key, encoder = 'libx264', likeObs = false) {
+  if (likeObs || (encoder === 'libx264' && !ffmpegKnowsWhip())) {
     const server = process.env.SYRNYKCAST_BIN || join(fileURLToPath(new URL('..', import.meta.url)), 'target/debug/syrnykcast');
     const caster = process.env.BROADCASTER_BIN || join(dirname(server), 'examples/test_broadcaster');
-    check(existsSync(caster), `this FFmpeg has no WHIP (it needs version 8), and there is no ${caster}: cargo build -p syrnyk-media --example test_broadcaster`);
-    return startChild(caster, [base, key, '--picture']);
+    check(existsSync(caster), `${likeObs ? '' : 'this FFmpeg has no WHIP (it needs version 8), and '}there is no ${caster}: cargo build -p syrnyk-media --example test_broadcaster`);
+    return startChild(caster, [base, key, '--picture', ...(likeObs ? ['--like-obs'] : [])]);
   }
   const marker = "drawbox=x=0:y=0:w=120:h=120:color=black:t=fill,drawbox=x=0:y=0:w=120:h=120:color=white:t=fill:enable='lt(mod(time(0)\\,4)\\,2)'";
   return startChild('ffmpeg', ['-hide_banner', '-loglevel', 'warning', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30',

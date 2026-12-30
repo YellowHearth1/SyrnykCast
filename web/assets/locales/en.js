@@ -58,6 +58,8 @@ export default {
   waiting: 'Offline right now. This page connects by itself when the stream starts.',
   // Shown in: chat, player, points menu.
   connecting: 'Connecting…',
+  messageReturned: 'The connection broke and the message did not get through. It is back in the box: send it again.',
+  messageLost: 'The connection broke and this did not get through: {text}',
   signInToWatch: 'Only signed-in people can watch this stream. Sign in to see it.',
   noWebrtc: 'This browser has no WebRTC, so the live stream cannot play here. Open the page in Firefox, Chrome or Safari. Stream recordings work here too.',
   noDecoder: 'The browser receives the video but has nothing to show it with (H.264), so only the sound plays. Firefox downloads the needed part by itself a few minutes after its first start: wait and reload the page, or open it in Chrome or Safari.',

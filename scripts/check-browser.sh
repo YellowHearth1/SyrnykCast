@@ -77,6 +77,8 @@ step "Значки й логотипи заввишки як великі літ
 page -u FIREFOX node badge-alignment.mjs
 step "Довгі повідомлення й потік повідомлень: видно все, сторінка не гальмує (В-700, В-701, В-710)"
 page -u FIREFOX node long-messages.mjs
+step "З'єднання, що померло мовчки: чат, написане в ньому, чат і сповіщення для OBS"
+page -u FIREFOX node dead-connection.mjs
 step "Черга «Схоже на обхід бана», відмова за поштою й вільні ніки (В-702…В-704)"
 page -u FIREFOX node ban-evasion.mjs
 step "Записи етерів: запис, перемотування через частини, картка власника (В-708, В-711)"
@@ -84,6 +86,8 @@ page -u FIREFOX node recordings.mjs
 if [[ -n "${CHROMIUM:-}" ]]; then
   step "Перемотування етеру, кліп і чіткіше збільшення (В-733, В-734)"
   page -u FIREFOX node rewind.mjs
+  step "Мережа глядача зникла й вернулася з іншою адресою: картинка вертається сама"
+  page -u FIREFOX node lost-network.mjs
 fi
 step "Конструктор значків у Chromium"
 page -u FIREFOX node layout-editor.mjs
@@ -103,6 +107,8 @@ if [[ -n "$firefox_bin" && -x "$firefox_bin" ]]; then
   page FIREFOX="$firefox_bin" node badge-alignment.mjs
   step "Довгі повідомлення й потік повідомлень у Firefox"
   page FIREFOX="$firefox_bin" node long-messages.mjs
+  step "З'єднання, що померло мовчки, у Firefox"
+  page FIREFOX="$firefox_bin" node dead-connection.mjs
   step "Черга «Схоже на обхід бана» у Firefox"
   page FIREFOX="$firefox_bin" node ban-evasion.mjs
   step "Записи етерів у Firefox"

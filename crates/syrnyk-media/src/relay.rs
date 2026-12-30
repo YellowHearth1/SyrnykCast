@@ -6,6 +6,7 @@
 //! (<https://github.com/algesten/str0m>, MIT).
 
 use crate::one_session::alone;
+use crate::repeat_sound::{LOOK_EVERY, RepeatedSound};
 use crate::restream::{RestreamFrame, RestreamLink, SourceFrame};
 use crate::tcp::TcpDoor;
 use crate::transcode::{SERVER_RIDS, TapFrame, TranscodeLink};
@@ -562,6 +563,10 @@ struct Session {
     /// What this viewer's browser agreed to play: each layer's codec (and server-made or not)
     /// with the answer, so nobody gets a layer that stays black (В-500).
     playable: Vec<(CodecSpec, bool, bool)>,
+    /// When the picture and the sound last sent came from the broadcaster (`in_order`).
+    sent_until: [Option<Instant>; 2],
+    /// Whether this viewer loses sound and so gets every piece of it twice.
+    repeated_sound: RepeatedSound,
 }
 
 impl Session {
@@ -586,6 +591,8 @@ impl Session {
             pace: MIN_REPLAY_BYTES_PER_SECOND,
             paced_at: Instant::now(),
             playable: Vec::new(),
+            sent_until: [None; 2],
+            repeated_sound: RepeatedSound::default(),
         }
     }
 
@@ -702,6 +709,8 @@ impl Session {
                 } else {
                     MediaKind::Audio
                 };
+                // Each quality of the broadcaster's own is a stream that may first appear here.
+                self.ask_for_lost_packets(data.mid, data.rid);
                 if !data.contiguous && kind == MediaKind::Video {
                     actions.push_back(Action::NeedKeyframe(data.rid));
                 }
@@ -721,7 +730,22 @@ impl Session {
             Event::KeyframeRequest(_) if self.role == Role::Viewer => {
                 actions.push_back(Action::NeedKeyframe(self.current_layer.flatten()));
             }
+            Event::MediaEgressStats(stats) if Some(stats.mid) == self.audio_mid => {
+                if let Some(twice) = self.repeated_sound.look(stats.loss) {
+                    self.rtc.direct_api().set_red_send(stats.mid, twice);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Lets the library ask the broadcaster for lost packets of this stream. By itself it keeps silent
+    /// when the offer has no RTX, a second stream for packets sent again, and OBS has none: OBS sends the
+    /// very same packet once more. Without this, one lost packet spoilt the picture for every viewer
+    /// until the next keyframe. A broadcaster that cannot send again leaves the question unanswered.
+    fn ask_for_lost_packets(&mut self, mid: Mid, rid: Option<Rid>) {
+        if let Some(stream) = self.rtc.direct_api().stream_rx_by_mid(mid, rid) {
+            stream.suppress_nack(false);
         }
     }
 
@@ -731,14 +755,32 @@ impl Session {
             Role::Viewer => direction.is_sending(),
         };
         if usable {
+            if self.role == Role::Publisher {
+                self.ask_for_lost_packets(mid, None);
+            }
             match kind {
                 MediaKind::Video => self.video_mid = Some(mid),
-                MediaKind::Audio => self.audio_mid = Some(mid),
+                MediaKind::Audio => {
+                    self.audio_mid = Some(mid);
+                    // The library would send every piece twice from the start.
+                    self.rtc.direct_api().set_red_send(mid, false);
+                }
             }
         }
     }
 
+    /// The library sends what it is handed by the time in it, not in the order it came. A picture
+    /// whose packets were lost and sent again arrived later than the one after it, and would leave
+    /// after it: then the browser shows a broken picture. So the time never goes back.
+    fn in_order(&mut self, frame: &Frame) -> Instant {
+        let until = &mut self.sent_until[usize::from(frame.kind == MediaKind::Audio)];
+        let time = until.map_or(frame.network_time, |last| last.max(frame.network_time));
+        *until = Some(time);
+        time
+    }
+
     fn write(&mut self, mid: Mid, frame: &Frame) {
+        let time = self.in_order(frame);
         let Some(writer) = self.rtc.writer(mid) else {
             return;
         };
@@ -753,7 +795,7 @@ impl Session {
             return;
         };
         if writer
-            .write(pt, frame.network_time, frame.time, Arc::clone(&frame.data))
+            .write(pt, time, frame.time, Arc::clone(&frame.data))
             .is_err()
         {
             self.rtc.disconnect();
@@ -783,6 +825,9 @@ impl Session {
                 let Some(mid) = self.video_mid else { return };
                 // Layers can only be switched on a keyframe, or the picture breaks.
                 if frame.rid == wanted_layer && frame.keyframe {
+                    if self.current_layer != Some(frame.rid) {
+                        self.repeated_sound.unsettle();
+                    }
                     self.current_layer = Some(frame.rid);
                 }
                 if self.current_layer == Some(frame.rid) {
@@ -1231,8 +1276,8 @@ impl Relay {
             .max()
             .unwrap_or(0);
         // The offer is a stranger's text, read before anything is known about them.
-        let (rtc, answer) =
-            alone(|| self.answer(offer, strongest_kbps)).unwrap_or(Err(RelayError::Negotiation))?;
+        let (rtc, answer) = alone(|| self.answer(role, offer, strongest_kbps))
+            .unwrap_or(Err(RelayError::Negotiation))?;
         if role == Role::Publisher {
             for session in self
                 .sessions
@@ -1256,7 +1301,12 @@ impl Relay {
     }
 
     /// Reads an offer and makes the connection that answers it.
-    fn answer(&self, offer: &str, strongest_kbps: u32) -> Result<(Rtc, String), RelayError> {
+    fn answer(
+        &self,
+        role: Role,
+        offer: &str,
+        strongest_kbps: u32,
+    ) -> Result<(Rtc, String), RelayError> {
         let offer = SdpOffer::from_sdp_string(offer).map_err(|_| RelayError::BadOffer)?;
         let mut rtc = Rtc::builder()
             .set_ice_lite(true)
@@ -1266,7 +1316,9 @@ impl Relay {
             .enable_vp9(true)
             .enable_vp8(true)
             .enable_av1(true)
-            .enable_opus(true, false)
+            // Sound sent twice is only agreed on here; who gets it says `RepeatedSound`.
+            .enable_opus(true, role == Role::Viewer)
+            .set_stats_interval((role == Role::Viewer).then_some(LOOK_EVERY))
             .set_send_buffer_video(send_buffer_packets(strongest_kbps))
             .build(Instant::now());
         let candidate =
@@ -2070,7 +2122,7 @@ mod tests {
                     Role::Viewer
                 };
                 // Asked directly first: the relay itself survives a mistake here and would hide it.
-                let _ = relay.answer(&offer, 0);
+                let _ = relay.answer(role, &offer, 0);
                 accepted += usize::from(
                     relay
                         .start_session(role, &offer, QualityChoice::High, None)

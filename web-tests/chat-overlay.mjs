@@ -104,7 +104,7 @@ async function testCommandsPanel(owner) {
   await owner.click('text=Зберегти команди');
   await owner.waitForSelector('#saved >> text=Команди збережено');
   await owner.goto(`${base}/studio`);
-  await owner.waitForSelector('.composer input:not([disabled])');
+  await owner.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await owner.fill('.composer input', '!привіт');
   await owner.press('.composer input', 'Enter');
   await owner.waitForSelector('.msg >> text=Вітаю, Олена');
@@ -238,7 +238,7 @@ async function main() {
   await live.goto(`${base}/chat-overlay`);
   await live.waitForSelector('#chat-overlay[data-ready]');
   await owner.goto(`${base}/studio`);
-  await owner.waitForSelector('.composer input:not([disabled])');
+  await owner.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await owner.fill('.composer input', 'Справжнє повідомлення: Ґанок і Їжак');
   await owner.press('.composer input', 'Enter');
   await live.waitForSelector('.co-msg >> text=Справжнє повідомлення: Ґанок і Їжак');

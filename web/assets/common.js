@@ -1,11 +1,12 @@
 // Helpers shared by every page. All text reaches the page through textContent.
 
-/** Calls the JSON API and throws an Error with a readable message on failure. */
+const FAILED = 'Не вдалося виконати запит.';
 /** Reads that are on their way, by address: parts of a page that ask at once share one request. */
 const inflight = new Map();
 /** The last answer of each read and when it came, for parts of the page that can take it a little old. */
 const recent = new Map();
 
+/** Calls the JSON API and throws an Error with a readable message on failure. */
 export function api(path, options = {}) {
   if ((options.method || 'GET') !== 'GET' || options.body !== undefined) return request(path, options);
   let shared = inflight.get(path);
@@ -25,17 +26,68 @@ export function apiRecent(path, maxAgeMs) {
   return kept.shared.then((data) => (data && typeof data === 'object' ? structuredClone(data) : data));
 }
 
+/** How long a read waits for its answer; over a connection that died without a word it would wait for good. */
+const READ_WAITS_MS = 60_000;
+/** So long after the page noticed that its live connection had died that way (`steady-socket.js`), reads ask first. */
+const AFTER_DEATH_MS = 30_000;
+let diedAt = -Infinity;
+globalThis.addEventListener?.('connections-died', () => { diedAt = Date.now(); inflight.clear(); });
+
+/** Questions whether the site is there: how many, how far apart, how long each waits, and the last one. */
+const [PROBES, PROBE_EVERY_MS, PROBE_WAIT_MS, PROBES_WAIT_MS] = [7, 400, 2000, 12_000];
+
+/**
+ * Whether the site answers. The connections that carried requests may have died with the network, and one
+ * sent into such a connection waits for good. A browser keeps up to six of them, so one question more goes
+ * out while the ones before it hang. Each that is given up ends its connection; the first answer ends all.
+ */
+export function siteAnswers() {
+  const asked = [];
+  let over = false;
+  return new Promise((resolve) => {
+    const decide = (there) => { over = true; clearInterval(asking); asked.forEach((one) => one.abort()); resolve(there); };
+    const ask = () => {
+      const one = new AbortController();
+      asked.push(one);
+      // The last one waits longer: a server with much to do answers late.
+      const last = asked.length === PROBES;
+      if (last) clearInterval(asking);
+      let late = false;
+      const limit = setTimeout(() => { if (last) decide(false); else { late = true; one.abort(); } }, last ? PROBES_WAIT_MS : PROBE_WAIT_MS);
+      fetch('/healthz', { cache: 'no-store', signal: one.signal })
+        .then((answer) => answer.ok, () => (late ? null : false))
+        .then((there) => { clearTimeout(limit); if (there !== null && !over) decide(there); });
+    };
+    const asking = setInterval(ask, PROBE_EVERY_MS);
+    ask();
+  });
+}
+
+/** `fetch` for a read, with the text of its answer. */
+async function read(path, init) {
+  if (Date.now() - diedAt < AFTER_DEATH_MS) await siteAnswers();
+  try {
+    const response = await fetch(path, { ...init, signal: AbortSignal.timeout?.(READ_WAITS_MS) });
+    return { response, text: await response.text() };
+  } catch (error) {
+    throw error.name === 'TimeoutError' ? new Error(FAILED) : error;
+  }
+}
+
 async function request(path, options) {
   const init = { method: options.method || 'GET', headers: {}, credentials: 'same-origin' };
   if (options.body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(options.body);
   }
-  const response = await fetch(path, init);
-  const text = await response.text();
+  let response;
+  let text;
+  // Only a read may be asked twice.
+  if (init.method === 'GET') ({ response, text } = await read(path, init));
+  else { response = await fetch(path, init); text = await response.text(); }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
-  if (!response.ok) throw Object.assign(new Error(data?.error || 'Не вдалося виконати запит.'), { data });
+  if (!response.ok) throw Object.assign(new Error(data?.error || FAILED), { data });
   return data;
 }
 

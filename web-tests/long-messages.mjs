@@ -118,7 +118,7 @@ async function testHeavyMessages(browser, cookie, label, viewport) {
   const page = await context.newPage();
   watchConsole(page, label, problems);
   await page.goto(base);
-  await page.waitForSelector('.composer input:not([disabled])');
+  await page.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await testCounter(page, label);
 
   const zalgo = [...`Zalgo ${label}`].map((c) => c + '̍̎̄̅̿̑').join('');
@@ -193,7 +193,7 @@ async function testFlood(browser, cookie, sample) {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   }
   await page.goto(base);
-  await page.waitForSelector('.composer input:not([disabled])');
+  await page.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await until('the chat socket', () => sockets.length > 0);
   await page.evaluate(() => {
     window.frameGaps = [];
@@ -246,7 +246,7 @@ async function testOverlay(browser, cookie, sample) {
   const owner = await ownerContext(browser, cookie, { viewport: { width: 1366, height: 900 } });
   const page = await owner.newPage();
   await page.goto(base);
-  await page.waitForSelector('.composer input:not([disabled])');
+  await page.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await sendThroughServer(page, [`obs ${'щ'.repeat(600)}`, 'obs коротке']);
   await obs.locator('.co-msg', { hasText: 'obs коротке' }).waitFor();
   const long = obs.locator('.co-msg', { hasText: 'obs щ' });

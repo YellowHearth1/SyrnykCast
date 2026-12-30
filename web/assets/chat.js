@@ -4,6 +4,7 @@ import { ROLE_GLYPHS, glyph, platformMark, roleBadge, roleTitle } from './badges
 import { SUB_STEP_MONTHS, stepPicture } from './sub-steps.js';
 import { count, ordinal, t } from './i18n.js';
 import { watchLength } from './message-length.js';
+import { steadySocket } from './steady-socket.js';
 import { fitCapHeight, watchCapHeights } from './cap-height.js';
 import { paintPlate } from './name-plate.js';
 import { linkNode } from './link-safety.js';
@@ -21,9 +22,10 @@ const NEAR_BOTTOM_PX = 80;
 const USER_SCROLL_MS = 600;
 /** Queued messages are drawn by this time even without a frame (В-710). */
 const FLUSH_FALLBACK_MS = 250;
-const MAX_RECONNECT_MS = 15000;
 /** Frames that draw or change messages: while the history loads they wait and apply on top. */
 const ABOUT_MESSAGES = new Set(['message', 'deleted', 'user_cleared', 'platform_cleared', 'link_preview', 'redemption', 'stickers_banned']);
+/** Each answers one message or command this page sent. */
+const ANSWERS = new Set(['sent', 'error', 'notice', 'clip_started']);
 const TIMEOUT_SECONDS = 600;
 /** How often the balance on the points button is refreshed: points come once per interval. */
 const POINTS_REFRESH_MS = 2 * 60 * 1000;
@@ -418,7 +420,12 @@ export class Chat {
     this.replyBox = $('.replying', root);
     this.replyTo = null;
     this.emotes = new Map();
-    this.delay = 1000;
+    // What was sent and not answered yet, oldest first: the server answers each in turn.
+    this.unsent = [];
+    // The same of the connection before this one: whether it arrived, the history tells.
+    this.adrift = [];
+    // The newest message of this person that the page has seen.
+    this.lastOwn = null;
     this.input.placeholder = viewer ? t('chat') : t('signInToChat');
     this.input.disabled = !viewer;
     $('button[type=submit]', this.form).disabled = !viewer;
@@ -609,10 +616,13 @@ export class Chat {
   async loadHistory() {
     const waiting = [];
     this.waiting = waiting;
-    const messages = await api('/api/v1/chat/history?limit=100').catch(() => []);
+    const messages = await api('/api/v1/chat/history?limit=100').catch(() => null);
     // After a reconnect a newer load draws instead; the frames it waits for are its own.
     if (this.waiting !== waiting) return;
     this.waiting = null;
+    // Without an answer the page keeps what it shows.
+    if (!messages) { waiting.forEach((event) => this.handle(event)); return; }
+    this.returnUnsent(messages);
     const known = new Set(messages.map((message) => message.id));
     this.queue = this.queue.filter((message) => !known.has(message.id));
     this.list.replaceChildren(...messages.map((message) => this.render(message)));
@@ -624,46 +634,66 @@ export class Chat {
     }
   }
 
+  /** Remembers the newest message of this person. */
+  noteOwn(messages) {
+    const own = this.viewer && messages.filter((message) => message.person_id === this.viewer.id).at(-1);
+    if (own) this.lastOwn = own.id;
+  }
+
+  /**
+   * What was sent into a connection that had died and is not in the history never reached anyone: it
+   * goes back to the box, or, when something new is typed there already, is told in words.
+   */
+  returnUnsent(history) {
+    const own = history.filter((message) => message.person_id === this.viewer?.id).map((message) => message.id);
+    const arrived = own.length - 1 - own.lastIndexOf(this.lastOwn);
+    const lost = this.adrift.splice(0).slice(arrived);
+    this.noteOwn(history);
+    if (!lost.length) return;
+    const text = lost.map((one) => one.text).join(' ');
+    if (this.input.value || lost.some((one) => !one.typed)) { this.showError(t('messageLost').replace('{text}', () => text)); return; }
+    this.input.value = text;
+    this.length.update();
+    if (lost.length === 1 && lost[0].reply) this.startReply(lost[0].reply);
+    this.showError(t('messageReturned'));
+  }
+
   connect() {
-    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
-    this.socket = socket;
-    let wasOpen = false;
     let listening = false;
-    socket.onopen = () => {
-      this.root.dataset.connected = 'true';
-      wasOpen = true;
-      this.delay = 1000;
-    };
-    socket.onmessage = (event) => {
-      const frame = JSON.parse(event.data);
-      if (!listening) {
-        // The server listens before it sends the first frame, so the history read from now
-        // on holds every message this connection will not bring. Read before that, a message
-        // written in between would reach neither (on every reconnect as well).
-        listening = true;
-        this.loadHistory();
-      }
-      if (this.waiting && ABOUT_MESSAGES.has(frame.t)) this.waiting.push(frame);
-      else this.handle(frame);
-    };
-    socket.onclose = () => {
-      delete this.root.dataset.connected;
-      // Without a working connection the page still shows what was written before.
-      if (!listening && !this.historyShown) this.loadHistory();
+    this.connection = steadySocket({
       // After a restart of the server every page reconnects at once; a spread of a few seconds
       // keeps a full chat from arriving in the same moment.
-      const wait = wasOpen ? 1000 + Math.random() * 2000 : this.delay * (0.75 + Math.random() * 0.5);
-      setTimeout(() => this.connect(), wait);
-      this.delay = Math.min(this.delay * 2, MAX_RECONNECT_MS);
-    };
+      spread: true,
+      opened: () => {
+        this.root.dataset.connected = 'true';
+        listening = false;
+        this.adrift.push(...this.unsent.splice(0));
+      },
+      heard: (event) => {
+        if (!listening) {
+          // The server listens before it sends the first frame, so the history read from now
+          // on holds every message this connection will not bring. Read before that, a message
+          // written in between would reach neither (on every reconnect as well).
+          listening = true;
+          this.loadHistory();
+        }
+        if (this.waiting && ABOUT_MESSAGES.has(event.t)) this.waiting.push(event);
+        else this.handle(event);
+      },
+      closed: () => {
+        delete this.root.dataset.connected;
+        // Without a working connection the page still shows what was written before.
+        if (!listening && !this.historyShown) this.loadHistory();
+      },
+    });
   }
 
   handle(event) {
     // Whatever refers to messages on the page sees the ones still waiting for a frame.
     if (event.t !== 'message') this.flush();
     this.onEvent?.(event);
-    if (event.t === 'message') this.add(event.message);
+    if (ANSWERS.has(event.t)) this.unsent.shift();
+    if (event.t === 'message') { this.noteOwn([event.message]); this.add(event.message); }
     else if (event.t === 'deleted') document.getElementById(`m-${event.id}`)?.remove();
     else if (event.t === 'user_cleared') this.clearUser(event);
     else if (event.t === 'stickers_banned') this.hideStickers(event.hashes);
@@ -1070,7 +1100,7 @@ export class Chat {
   }
 
   startReply(message) {
-    this.replyTo = message.id;
+    this.replyTo = message;
     $('span', this.replyBox).textContent = `${t('replyingTo')} ${message.author}`;
     this.replyBox.hidden = false;
     this.input.focus();
@@ -1208,8 +1238,8 @@ export class Chat {
 
   sendText(text) {
     if (this.admissionPending) { this.openAdmission(); return false; }
-    if (this.socket?.readyState !== WebSocket.OPEN) { this.showError(t('connecting')); return false; }
-    this.socket.send(JSON.stringify({ t: 'send', text }));
+    if (!this.connection?.send({ t: 'send', text })) { this.showError(t('connecting')); return false; }
+    this.unsent.push({ text });
     return true;
   }
 
@@ -1221,8 +1251,8 @@ export class Chat {
     if (tooLong) { this.showError(tooLong); return; }
     if (this.admissionPending) { this.openAdmission(); return; }
     // The text stays in the box, so nothing typed is lost while the chat reconnects.
-    if (this.socket?.readyState !== WebSocket.OPEN) { this.showError(t('connecting')); return; }
-    this.socket.send(JSON.stringify({ t: 'send', text, reply_to: this.replyTo }));
+    if (!this.connection?.send({ t: 'send', text, reply_to: this.replyTo?.id ?? null })) { this.showError(t('connecting')); return; }
+    this.unsent.push({ text, reply: this.replyTo, typed: true });
     this.input.value = '';
     this.length.update();
     this.clearReply();

@@ -114,8 +114,12 @@ function handle(event) {
 }
 
 await Promise.all([loadSettings(), loadEmotes()]);
-root.dataset.ready = 'true';
-listen(handle);
+listen(handle, () => { root.dataset.ready = 'true'; }, (messages, history) => {
+  // Deleted while nobody listened: what a moderator took away must not stay on the stream.
+  const kept = new Set(history.map((message) => `co-${message.id}`));
+  if (!demo) root.querySelectorAll('.co-msg[id]:not(.co-redemption)').forEach((node) => { if (!kept.has(node.id)) node.remove(); });
+  messages.forEach(addMessage);
+});
 if (demo) {
   addSamples();
   setInterval(() => addMessage(sampleMessage(samples++, botName)), DEMO_EVERY_MS);

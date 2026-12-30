@@ -44,6 +44,11 @@ months later, check it again: platform APIs change.
 - `liveChatBans.insert` and `delete` cost 200 units each.
 - `streamList` works over gRPC: `youtube.googleapis.com:443`, the service `youtube.api.v3.V3DataLiveChatMessageService`,
   the method `StreamList`, continued through `next_page_token`.
+- In a quiet chat the stream may stay silent for long (whether YouTube sends anything else then is not checked), so a
+  connection that died without a word cannot be told from it. Asking «are you still there» over HTTP/2 more often than every 5 minutes is not possible: a gRPC server by
+  default closes such a connection after two questions too many
+  ([gRPC](https://github.com/grpc/grpc/blob/master/doc/keepalive.md), checked 2026-12-29). So the system asks often (TCP
+  keepalive: after 30 s of silence, three times every 10 s), and HTTP/2 every 310 s.
 - So a day is enough for at most 500 YouTube messages or 50 bans, if nothing else is done.
 - The `insert` documentation names no maximum length. The code has a careful 200 characters; **this is an assumption**.
 
@@ -652,3 +657,31 @@ with 4 GiB of memory.
 - **What is not checked here.** The agent environment has no Android SDK, and it can be installed only by accepting
   Google's licence (the owner's decision); Google Maven (`dl.google.com`) is not reachable from here. So only the pure
   Kotlin JVM module is built and tested here; the owner builds the Android module.
+
+## A viewer's bad network (В-22, checked 29 December 2026)
+
+Measured with `web-tests/bad-network.mjs`: a server, a test stream of 720p (2.5 Mbit/s) with the server's 480p and 240p,
+and a Chromium viewer whose packets go through a spoilt network. Every row is 35–55 s; «guessed» is the sound the browser
+made up in place of what was lost (heard as crackling).
+
+| Network | Before | After |
+|---|---|---|
+| loses 5 %, delay 60–80 ms | 240p, 3 stops (0.8 s), 2.0 s guessed | 720p, 1 stop (0.2 s), 0.9 s guessed |
+| loses 10 %, delay 25 ms | 240p, 14 stops (3.9 s), 4.8 s guessed | 720p, 2–4 stops (0.5–1.2 s), 2.2–2.8 s guessed |
+| lets 1.8 Mbit/s through | stands still for 4 s, then 240p | stands still for 4 s, then 480p |
+| lets 0.7 Mbit/s through | 240p, a stop of 4 s every half a minute | 240p, tries after 1, 2, 4 and 8 minutes |
+
+- With random losses a lighter quality does not help: at 10 % lost 240p stopped as often as 720p. What helps is 200 ms in
+  hand (`jitterBufferTarget`): at the same 10 % no stops were left at 720p.
+- Chromium does not ask for lost sound again. It does offer RED (RFC 2198), and the str0m library can switch it on for
+  each viewer separately, with no new negotiation. The server does so after two reports with 1 % lost or more (a report
+  on sound comes every 5 s) and switches it off after a calm minute, so the first 10–15 s of sound are still guessed.
+- Firefox, Safari and mobile networks were not checked. A browser that does not offer RED gets the sound as before.
+- **On the way from OBS to the server.** OBS does not offer RTX (a separate stream for packets sent again): when asked,
+  it sends [the same packet once more](https://github.com/obsproject/obs-studio/discussions/10568). Without RTX the str0m
+  library asks for nothing, so every lost packet cost viewers a frame, and the frames up to the next keyframe showed a
+  broken picture. Now the server asks: with 10 % lost, all 300 frames of 300 arrive instead of 210, and all of the sound
+  (the test `crates/syrnyk-media/tests/lost_from_obs.rs`, where a test program repeats packets as OBS does). The order is
+  mended as well: a frame that came the second time, and so late, no longer goes to viewers after the next one.
+- Whether OBS answers a request to repeat the sound was not checked with a real OBS. A program that cannot repeat leaves
+  the request unanswered, and all goes on as before.
