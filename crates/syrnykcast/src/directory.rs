@@ -32,6 +32,12 @@ const fn renew_every(live: bool) -> i64 {
         RENEW_OFFLINE_EVERY_MS
     }
 }
+
+/// Whether an unchanged note has to be sent again.
+fn renewal_due(published_at_ms: Option<i64>, now: i64, live: bool) -> bool {
+    published_at_ms.is_none_or(|last| now - last >= renew_every(live))
+}
+
 /// A slow relay must not hold the others up.
 const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 /// Encrypted with the other secrets; it only proves that notes come from this site.
@@ -273,9 +279,7 @@ pub async fn publish(app: &App, force: bool) -> Result<DirectoryStatus, AppError
         listing.viewers / 10
     );
     let now = now_ms();
-    let due = previous
-        .published_at_ms
-        .is_none_or(|last| now - last >= renew_every(listing.live));
+    let due = renewal_due(previous.published_at_ms, now, listing.live);
     if !force && fingerprint == previous.fingerprint && !due {
         return Ok(previous);
     }
@@ -306,5 +310,20 @@ pub async fn run(app: Arc<App>) {
         if let Err(error) = publish(&app, false).await {
             tracing::warn!(%error, "could not update the shared streamer list");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_offline_channel_renews_its_note_once_a_day_and_a_live_one_every_ten_minutes() {
+        let sent = 1_700_000_000_000;
+        let after = |minutes: i64, live| renewal_due(Some(sent), sent + minutes * 60_000, live);
+        assert!(renewal_due(None, sent, false));
+        assert!(!after(9, true) && after(10, true));
+        assert!(!after(10, false) && !after(23 * 60, false));
+        assert!(after(24 * 60, false));
     }
 }

@@ -153,8 +153,8 @@ docker compose exec syrnykcast syrnykcast setup-link
 Many providers have their own firewall in the panel (Firewall, Security group). It cannot be seen from the VPS itself, so
 the script only reminds you about it.
 
-**Easy.** If there is such a firewall, open **TCP 80**, **TCP 443** and **UDP 8189** in it (or another UDP port the
-script named). Then turn off Wi-Fi on a phone and open `https://stream.example.ua/check`: the page shows whether HTTPS
+**Easy.** If there is such a firewall, open **TCP 80**, **TCP 443**, **UDP 8189** and **TCP 8189** in it (or another
+video port the script named; TCP is for viewers whose network blocks UDP). Then turn off Wi-Fi on a phone and open `https://stream.example.ua/check`: the page shows whether HTTPS
 and the video port are reachable from outside.
 
 **By hand.** What the VPS listens on and what is open in its own firewall:

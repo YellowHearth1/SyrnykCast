@@ -22,4 +22,5 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **The next stream** goes into a viewer's calendar.
 - **The state of the server:** its processor, memory and network over the last hour, and the latest troubles, in the
   panel.
+- **Polls with a large audience** load the server less: open pages gather the votes and ask once in a few seconds.
 - **A new version:** the panel says when one is out.

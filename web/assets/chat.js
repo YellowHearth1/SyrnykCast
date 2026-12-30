@@ -1,5 +1,5 @@
 // The chat column, used by the viewer page and the studio.
-import { api, el, $, icon, loadSafeSites } from './common.js';
+import { api, el, $, gently, icon, loadSafeSites } from './common.js';
 import { ROLE_GLYPHS, glyph, platformMark, roleBadge, roleTitle } from './badges.js';
 import { SUB_STEP_MONTHS, stepPicture } from './sub-steps.js';
 import { count, ordinal, t } from './i18n.js';
@@ -372,6 +372,20 @@ export class Chat {
     watchCapHeights();
     this.votesBox = $('.votes', root);
     this.goalsBox = $('.chat-goals', root);
+    // Every open page hears these at once and reads the news again. During a poll that would be a
+    // request from each page for each vote, so they wait a moment and gather the repeats.
+    this.votesMoved = gently(() => this.loadVotes());
+    this.goalsMoved = gently(() => { document.dispatchEvent(new CustomEvent('channel-goals-changed')); this.loadGoals(); });
+    this.rewardsMoved = gently(() => {
+      this.loadPoints();
+      import('./rewards-menu.js').then((module) => module.refreshRewards()).catch(() => {});
+    });
+    // A reached goal opens the streamer's emoji (В-746), so the list is read again too.
+    this.fundMoved = gently(() => {
+      this.loadEmotes().catch(() => {});
+      this.loadGoals();
+      document.dispatchEvent(new CustomEvent('fund-goal-changed'));
+    }, FUND_GOAL_SPREAD_MS, FUND_GOAL_SPREAD_MS);
     this.below = $('.new-below', root);
     this.form = $('form', root);
     this.input = $('input', this.form);
@@ -675,7 +689,7 @@ export class Chat {
       this.showQueue(event.open);
       import('./filter-queue.js').then((module) => module.refreshFilterQueue()).catch(() => {});
     }
-    else if (event.t === 'votes_changed') { this.loadVotes(); this.onVotesChanged?.(); }
+    else if (event.t === 'votes_changed') this.votesMoved();
     else if (event.t === 'free_site_changed') {
       // The owner made the site free or paid again (В-588): open pages follow without a reload.
       document.dispatchEvent(new CustomEvent('free-site-changed', { detail: { free: event.free_site } }));
@@ -688,25 +702,17 @@ export class Chat {
       }
     }
     else if (event.t === 'channel_goals_changed') {
-      document.dispatchEvent(new CustomEvent('channel-goals-changed'));
-      this.loadGoals();
+      this.goalsMoved();
     }
     else if (event.t === 'fund_goal_changed') {
-      // A reached goal opens the streamer's emoji (В-746), so the list is read again too. Every
-      // open page hears this at once, so each waits a moment of its own before asking.
-      setTimeout(() => {
-        this.loadEmotes().catch(() => {});
-        this.loadGoals();
-        document.dispatchEvent(new CustomEvent('fund-goal-changed'));
-      }, Math.random() * FUND_GOAL_SPREAD_MS);
+      this.fundMoved();
     }
     else if (event.t === 'friend_card') {
       const node = document.getElementById(`m-${event.message_id}`);
       if (node && !node.querySelector('.friend-card')) node.append(friendCard(event.card));
     }
     else if (event.t === 'rewards_changed') {
-      this.loadPoints();
-      import('./rewards-menu.js').then((module) => module.refreshRewards()).catch(() => {});
+      this.rewardsMoved();
     }
   }
 
@@ -737,8 +743,10 @@ export class Chat {
 
   /** Shows the running poll and prediction above the messages; the card's code loads only when one runs. */
   loadVotes() {
-    if (!this.votesBox) return;
+    if (!this.votesBox && !this.onVotesChanged) return;
     api('/api/v1/votes').then((data) => {
+      this.onVotesChanged?.(data);
+      if (!this.votesBox) return;
       if ((!data?.poll && !data?.prediction) || data.place?.above_chat === false) { this.votesBox.replaceChildren(); this.votesBox.hidden = true; return; }
       import('./votes-panel.js').then((module) => module.showVotes(this, data)).catch(() => {});
     }).catch(() => {});

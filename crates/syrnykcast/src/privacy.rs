@@ -82,6 +82,61 @@ mod tests {
         text.parse().unwrap()
     }
 
+    /// Whether a log line, from `info!(` on, writes a value named like a visitor's address.
+    fn writes_an_address(call: &str) -> bool {
+        // Only what stands outside the quotes, up to the bracket that closes the line.
+        let outside: String = call.split('"').step_by(2).collect();
+        let mut depth = 0_i32;
+        let end = outside.find(|c| {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            c == ')' && depth == 0
+        });
+        outside[..end.unwrap_or(outside.len())]
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|name| ["ip", "peer", "client", "client_ip", "visitor"].contains(&name))
+    }
+
+    fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// The guide promises that the program writes no addresses into its log.
+    #[test]
+    fn no_log_line_of_the_program_carries_a_visitors_address() {
+        assert!(writes_an_address(
+            r#"info!(%ip, "a (short) line"); done(x)"#
+        ));
+        assert!(writes_an_address(
+            r#"warn!(address = %peer.ip(), "a line");"#
+        ));
+        assert!(!writes_an_address(r#"info!(%error, "an ip"); let ip = 1;"#));
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        sources(&crates, &mut files);
+        assert!(files.len() > 100, "{}", files.len());
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for call in text.split("tracing::").skip(1) {
+                let logs = ["info!(", "warn!(", "error!(", "debug!(", "trace!("]
+                    .iter()
+                    .any(|level| call.starts_with(level));
+                let start: String = call.chars().take(200).collect();
+                assert!(
+                    !logs || !writes_an_address(call),
+                    "{}: {start}",
+                    file.display()
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_fingerprint_is_stable_only_under_one_key() {
         let first = FingerprintKey::generate().unwrap();

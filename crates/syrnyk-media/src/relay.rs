@@ -276,6 +276,8 @@ enum Command {
         id: u64,
         quality: QualityChoice,
     },
+    /// Asks which sessions still run.
+    Sessions(oneshot::Sender<Vec<u64>>),
     /// Starts or stops feeding the server's transcoder (requirement В-482).
     Transcode(Option<TranscodeLink>),
     /// Replaces the forwarders to Twitch and YouTube (requirement В-483).
@@ -455,6 +457,13 @@ impl MediaRelay {
     pub fn close(&self, id: u64) {
         // A stopped relay has no sessions left to close.
         let _ = self.order(Command::Close { id });
+    }
+
+    /// The numbers of the sessions that still run; `None` when the relay has stopped.
+    pub async fn sessions(&self) -> Option<Vec<u64>> {
+        let (reply, answer) = oneshot::channel();
+        self.order(Command::Sessions(reply)).ok()?;
+        answer.await.ok()
     }
 
     /// Changes the layer a viewer receives.
@@ -1149,6 +1158,10 @@ impl Relay {
                     if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
                         session.quality = quality;
                     }
+                }
+                Ok(Command::Sessions(reply)) => {
+                    // The caller may have gone away.
+                    let _ = reply.send(self.sessions.iter().map(|s| s.id).collect());
                 }
                 Ok(Command::Transcode(link)) => {
                     self.transcode = link;
@@ -2081,6 +2094,18 @@ mod tests {
         );
         let given: Vec<SocketAddr> = relay.sessions.iter().map(|s| s.announce).collect();
         assert_eq!(given, vec![before, after]);
+        // A closed session leaves the list of the running ones.
+        let mut running = || {
+            let (reply, mut answer) = oneshot::channel();
+            commands.send(Command::Sessions(reply)).unwrap();
+            assert!(relay.handle_commands());
+            relay.housekeeping();
+            answer.try_recv().unwrap()
+        };
+        assert_eq!(running(), [first.id, second.id]);
+        commands.send(Command::Close { id: first.id }).unwrap();
+        running();
+        assert_eq!(running(), [second.id]);
     }
 
     #[test]

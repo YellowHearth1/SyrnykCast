@@ -63,6 +63,8 @@ landlock = "0.4"
 rustix = { version = "1.1", default-features = false, features = ["fs", "param", "process", "std"] }
 
 [dev-dependencies]
+# A clock the tests move by hand, for the pauses between tries.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

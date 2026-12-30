@@ -4,7 +4,7 @@
 // transparent while nothing runs and keeps the results up for as long as the site does.
 // It reads /api/v1/votes again whenever the server says the votes moved (`votes_changed`).
 // Strings are Ukrainian like the rest of the streamer's panel.
-import { api } from './common.js';
+import { api, gently } from './common.js';
 
 const root = document.getElementById('votes');
 const MAX_RECONNECT_MS = 15000;
@@ -91,12 +91,15 @@ async function load() {
   draw();
 }
 
+// One page in OBS reads at once, and gathers the votes that come one after another.
+const moved = gently(load, 0, 500);
+
 function connect(delay = 1000) {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
   let opened = false;
   socket.onopen = () => { opened = true; load(); };
-  socket.onmessage = (event) => { if (JSON.parse(event.data).t === 'votes_changed') load(); };
+  socket.onmessage = (event) => { if (JSON.parse(event.data).t === 'votes_changed') moved(); };
   socket.onclose = () => setTimeout(() => connect(opened ? 1000 : Math.min(delay * 2, MAX_RECONNECT_MS)), opened ? 1000 : delay);
 }
 

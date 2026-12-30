@@ -60,6 +60,19 @@ export function formatTime(ms) {
   return new Intl.DateTimeFormat(document.documentElement.lang || 'uk', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms));
 }
 
+/**
+ * For news every open page hears at once, such as a vote: `work` runs after a moment each page picks
+ * for itself, and however often the news repeats, at most once in `pauseMs`. The last one is never lost.
+ */
+export function gently(work, spreadMs = 1000, pauseMs = 2000) {
+  let timer = 0;
+  let last = -Infinity;
+  return () => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = 0; last = performance.now(); work(); }, Math.max(0, last + pauseMs - performance.now()) + Math.random() * spreadMs);
+  };
+}
+
 /** Keeps the layout equal to the visible area when a phone keyboard opens. */
 export function trackViewport() {
   const viewport = window.visualViewport;

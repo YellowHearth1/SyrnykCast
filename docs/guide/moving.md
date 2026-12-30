@@ -129,8 +129,8 @@ reminds you itself if the address changed:
 
 ## From a home computer to a VPS and back
 
-- **Ports.** On the VPS open the same ports as at home: TCP 80 and 443 for the site and the video UDP port (8189 by
-  default). The «Домен і мережа» (Domain and network) section checks them itself.
+- **Ports.** On the VPS open the same ports as at home: TCP 80 and 443 for the site and the video port, both UDP
+  and TCP (8189 by default). The «Домен і мережа» (Domain and network) section checks them itself.
 - **Graphics card.** The new computer may have another graphics card or none at all. Open **Етер → Трансляція** (Stream
   → Broadcast) and press the encoder check: the site picks what works on this hardware.
 - **Disk space.** Before moving, the program checks whether there is enough space. If not, it changes nothing and says

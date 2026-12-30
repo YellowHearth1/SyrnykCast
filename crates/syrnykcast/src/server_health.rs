@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use syrnyk_core::ai_report::{Labels, redact};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer};
 
@@ -341,6 +342,16 @@ impl Visit for Line {
     }
 }
 
+/// What stands in place of a removed piece.
+fn removed_words() -> Labels {
+    Labels {
+        secret: "[секрет прибрано]".into(),
+        address: "[адресу прибрано]".into(),
+        email: "[пошту прибрано]".into(),
+        domain: "[домен прибрано]".into(),
+    }
+}
+
 /// The part of the log setup that keeps the latest warnings and errors for the panel. It sees only
 /// what the log itself lets through (`privacy::log_filter`), so no visitor's address gets here that
 /// would not be in the log.
@@ -355,7 +366,10 @@ impl<S: tracing::Subscriber> Layer<S> for Journal {
         }
         let mut line = Line::default();
         event.record(&mut line);
-        let text: String = (line.message + &line.values)
+        // The owner may pass these lines on to a helper, so a key or an address that came with a
+        // failure stays out of them.
+        let text: String = redact(&(line.message + &line.values), &[], &removed_words())
+            .text
             .chars()
             .take(JOURNAL_CHARS)
             .collect();
@@ -479,6 +493,10 @@ docker0: 77 1 0 0 0 0 0 0 88 1 0 0 0 0 0 0
             tracing::info!("a test of the journal, calm");
             tracing::warn!(tries = 3, "a test of the journal");
             tracing::error!(text = %"довге ".repeat(500), "a long test of the journal");
+            tracing::warn!(
+                error = "https://api.example.ua/hook?token=abcdef123456 from 203.0.113.7",
+                "a private test of the journal"
+            );
         });
         let kept = journal_entries(&LOG);
         let texts: Vec<&str> = kept.iter().map(|entry| entry.text.as_str()).collect();
@@ -488,5 +506,10 @@ docker0: 77 1 0 0 0 0 0 0 88 1 0 0 0 0 0 0
             .iter()
             .find(|entry| entry.text.starts_with("a long test"));
         assert_eq!(long.unwrap().text.chars().count(), JOURNAL_CHARS);
+        // The owner may show the lines to a helper: no key and no address is left in them.
+        let private = texts.iter().find(|text| text.starts_with("a private"));
+        let private = private.unwrap();
+        assert!(private.contains("api.example.ua") && private.contains("[адресу прибрано]"));
+        assert!(!private.contains("abcdef123456") && !private.contains("203.0.113.7"));
     }
 }
