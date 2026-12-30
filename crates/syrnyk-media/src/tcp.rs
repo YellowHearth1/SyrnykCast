@@ -104,6 +104,9 @@ impl TcpDoor {
     /// with the address it came from. Closed, broken, idle and non-WebRTC connections go away.
     pub fn poll(&mut self, mut on_packet: impl FnMut(&[u8], SocketAddr)) {
         self.accept();
+        if self.links.is_empty() {
+            return;
+        }
         let now = Instant::now();
         let mut chunk = [0_u8; 16 * 1024];
         let mut frames = Vec::new();
