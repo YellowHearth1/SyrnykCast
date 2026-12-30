@@ -24,22 +24,28 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
 }
 
+/** What this device keeps of the site, or an empty shelf when its storage is full or closed to sites. */
+async function shelf() {
+  try { return await caches.open(VERSION); } catch { return { match: async () => undefined, put: async () => {} }; }
+}
+
 async function refresh(cache, request) {
   const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
+  // A file that found no room on the device is still a file that came.
+  if (response.ok) await cache.put(request, response.clone()).catch(() => {});
   return response;
 }
 
 async function staleWhileRevalidate(event) {
-  const cache = await caches.open(VERSION);
+  const cache = await shelf();
   const cached = await cache.match(event.request);
-  const update = refresh(cache, event.request);
-  if (cached) { event.waitUntil(update.catch(() => {})); return cached; }
+  const update = refresh(cache, event.request).catch(() => Response.error());
+  if (cached) { event.waitUntil(update); return cached; }
   return update;
 }
 
 async function networkFirst(request) {
-  const cache = await caches.open(VERSION);
+  const cache = await shelf();
   try { return await refresh(cache, request); } catch {
     return (await cache.match(request)) || Response.json({}, { status: 503 });
   }
@@ -51,7 +57,7 @@ async function networkFirst(request) {
  * Without a connection, or when the server is too slow, the cached copy keeps the site working.
  */
 async function freshFirst(request) {
-  const cache = await caches.open(VERSION);
+  const cache = await shelf();
   try { return await withTimeout(refresh(cache, request), NAVIGATION_TIMEOUT_MS); } catch {
     return (await cache.match(request)) || Response.error();
   }
@@ -62,7 +68,7 @@ const LASTING = /^\/avatars\/|\.(?:woff2?|png|webp|gif|jpe?g|ogg|mp3|wav)$/;
 
 async function navigation(request) {
   try { return await withTimeout(fetch(request), NAVIGATION_TIMEOUT_MS); } catch {
-    const cache = await caches.open(VERSION);
+    const cache = await shelf();
     return (await cache.match('/offline')) || Response.error();
   }
 }
