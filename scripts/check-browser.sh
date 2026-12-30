@@ -88,6 +88,8 @@ if [[ -n "${CHROMIUM:-}" ]]; then
   page -u FIREFOX node rewind.mjs
   step "Мережа глядача зникла й вернулася з іншою адресою: картинка вертається сама"
   page -u FIREFOX node lost-network.mjs
+  step "Мережа глядача не пропускає UDP: відео йде через TCP"
+  page -u FIREFOX node without-udp.mjs
 fi
 step "Конструктор значків у Chromium"
 page -u FIREFOX node layout-editor.mjs
