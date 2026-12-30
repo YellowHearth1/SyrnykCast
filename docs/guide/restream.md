@@ -105,6 +105,10 @@ The card says what happened in plain words. Most often:
 | «Не вдалося встановити захищене з'єднання» (Could not set up a secure connection) | The time on the computer with SyrnykCast is wrong, or the `ca-certificates` package is out of date. |
 | «Сервер не встигав надсилати етер» (The server could not keep up sending the stream) | Upload speed is not enough. Choose a lighter quality for the platform or forward to one platform only. |
 
+When the connection to a platform breaks, the server makes it again by itself: the first tries come after 1, 2 and 5 seconds,
+the next ones every 10 seconds, and the picture goes on from the next keyframe. A break is noticed after 10 seconds even
+when nobody says a word about it, as when the router reconnects.
+
 When the cause is unclear, there is a **«Скопіювати опис для ШІ»** (Copy a description for AI) button under the message:
 it prepares a description of the problem without keys and addresses, which you can paste into any chat assistant
 ([details](manual-and-ai.md)). The **«Вручну»** (By hand) button under each platform shows what exactly the
