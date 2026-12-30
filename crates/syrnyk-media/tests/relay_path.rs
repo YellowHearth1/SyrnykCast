@@ -323,6 +323,57 @@ async fn a_viewer_without_udp_receives_over_tcp() {
     relay.close(started.id);
 }
 
+/// A home router may forget a viewer's place and give the next packets another port; the viewer's
+/// browser knows nothing of it. The picture goes on to the new address, without a new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_whose_router_changes_the_port_goes_on_watching() {
+    let address = free_media_address();
+    let relay = MediaRelay::start(RelayConfig {
+        bind: address,
+        announce: address,
+        announce_local: None,
+        max_viewers: 1,
+    })
+    .unwrap();
+    let (mut publisher, offer) = Peer::new(Direction::SendOnly);
+    let started = relay.publish(offer).await.unwrap();
+    publisher.accept(&started.answer);
+    let (mut viewer, offer) = Peer::new(Direction::RecvOnly);
+    let watching = relay.watch(offer, QualityChoice::High).await.unwrap();
+    viewer.accept(&watching.answer);
+
+    let mut frame = 0;
+    let mut next = Instant::now();
+    let mut watch = async |publisher: &mut Peer, viewer: &mut Peer, frames: usize| {
+        viewer.received = 0;
+        let asked = Instant::now();
+        while viewer.received < frames {
+            assert!(
+                asked.elapsed() < Duration::from_secs(15),
+                "publisher connected: {}, viewer connected: {}, frames: {}",
+                publisher.connected,
+                viewer.connected,
+                viewer.received
+            );
+            publisher.pump();
+            viewer.pump();
+            if publisher.connected && viewer.connected && Instant::now() >= next {
+                next = Instant::now() + Duration::from_millis(33);
+                frame += 1;
+                publisher.send_keyframe(frame);
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    watch(&mut publisher, &mut viewer, 30).await;
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    viewer.wire = Wire::Udp(socket);
+    watch(&mut publisher, &mut viewer, 30).await;
+    relay.close(watching.id);
+    relay.close(started.id);
+}
+
 /// Processor seconds used so far by the relay's own thread («media-relay»), from `/proc`; the
 /// test peers run on other threads, so this is the relay's share alone.
 fn relay_cpu_seconds() -> f64 {

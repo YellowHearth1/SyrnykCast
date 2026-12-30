@@ -218,7 +218,7 @@ traffic, the first 1000 GB a month free, shared with the SFU
 asks `rtc.live.cloudflare.com/v1/turn/keys/<id>/credentials/generate-ice-servers` for a short-lived login and password with
 a given `ttl`, and gives the browser a ready `iceServers`; they can be revoked
 ([credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/)). **SyrnykCast's limitation:** the
-video relay (str0m 0.25) works in ICE-lite mode and starts no checks itself, and has no TURN client. Behind CGNAT, TURN in
+video relay (str0m 0.26) works in ICE-lite mode and starts no checks itself, and has no TURN client. Behind CGNAT, TURN in
 the viewer's browser gives nothing: the server still cannot be reached. A TURN client in the server itself is needed (an
 allocation on TURN, permissions for viewers' addresses, forwarding), separate work, not done. A cost guide: 100 viewers ×
 3 Mbit/s × 2 h ≈ 270 GB, so the free part covers a few such streams a month.

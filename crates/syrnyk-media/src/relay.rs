@@ -39,7 +39,9 @@ const MAX_IDLE: Duration = Duration::from_millis(50);
 /// port), so a new broadcaster or viewer is answered at once; between broadcasts the relay thread
 /// wakes once a second instead of twenty times (В-689).
 const MAX_IDLE_EMPTY: Duration = Duration::from_secs(1);
-/// How often the relay looks at its TCP connections while a viewer uses one.
+/// How often the relay looks at its TCP connections while a viewer uses one, and never more often.
+/// Looking asks every connection, and thousands of packets a second arrive over UDP during a
+/// broadcast: after each of them, a few hundred silent connections cost more than the video.
 const TCP_POLL: Duration = Duration::from_millis(2);
 /// A forwarder's layer silent this long, while others come, counts as gone.
 const LAYER_GONE: Duration = Duration::from_secs(3);
@@ -307,8 +309,7 @@ impl MediaRelay {
     /// # Errors
     /// Returns [`RelayError::Socket`] when the port cannot be opened.
     pub fn start(config: RelayConfig) -> Result<Self, RelayError> {
-        // Installing twice is harmless: only the first provider is kept.
-        str0m::crypto::from_feature_flags().install_process_default();
+        crate::dtls::install();
         let socket = UdpSocket::bind(config.bind)?;
         let buffers = SocketBuffers::apply(&socket);
         if buffers.receive < WANTED_SOCKET_BUFFER {
@@ -1048,6 +1049,8 @@ struct Relay {
     live_since_ms: Option<u64>,
     last_stats: Instant,
     next_deadline: Instant,
+    /// When the TCP connections are looked at next; see [`TCP_POLL`].
+    next_tcp: Instant,
     /// The server's transcoder, when it makes the lighter layers.
     transcode: Option<TranscodeLink>,
     /// Counts the original's pictures offered to the transcoder, so it notices skipped ones.
@@ -1147,6 +1150,7 @@ impl Relay {
             live_since_ms: None,
             last_stats: Instant::now(),
             next_deadline: Instant::now(),
+            next_tcp: Instant::now(),
             transcode: None,
             tap_seq: 0,
             original_params: None,
@@ -1194,7 +1198,11 @@ impl Relay {
                     if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                 Err(error) => tracing::warn!(%error, "media socket read failed"),
             }
-            self.poll_tcp();
+            let now = Instant::now();
+            if now >= self.next_tcp {
+                self.next_tcp = now + TCP_POLL;
+                self.poll_tcp();
+            }
         }
     }
 

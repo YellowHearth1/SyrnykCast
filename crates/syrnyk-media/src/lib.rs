@@ -4,6 +4,7 @@ pub mod amf0;
 pub mod avc;
 pub mod clip;
 pub mod clip_buffer;
+mod dtls;
 pub mod flv;
 pub mod h264;
 pub mod live_window;
