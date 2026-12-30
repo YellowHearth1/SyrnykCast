@@ -21,11 +21,20 @@ const HELD = {
 /** «правий нижній кут: 1888 px зліва, 1048 px згори, розмір 150 %», so a place can be read without the constructor. */
 export const placeInWords = (place) => `${HELD[place.hold_x][place.hold_y]}: ${place.x} px зліва, ${place.y} px згори, розмір ${place.scale} %${place.rotate ? `, поворот ${place.rotate}°` : ''}`;
 
+/** When each style sheet linked here has come, or is known not to come. */
+const styles = new Map();
+
 /** Links a style sheet of the constructors once: nothing else in the panel needs them. */
 export function loadStyle(name) {
   const href = `/assets/${name}`;
   if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((link) => link.getAttribute('href') === href)) return;
-  document.head.append(el('link', { rel: 'stylesheet', href }));
+  const link = el('link', { rel: 'stylesheet', href });
+  styles.set(name, new Promise((resolve) => {
+    link.addEventListener('load', resolve, { once: true });
+    // One that did not come is asked for again when a constructor is opened next time.
+    link.addEventListener('error', () => { link.remove(); resolve(); }, { once: true });
+  }));
+  document.head.append(link);
 }
 
 /** The streamer's picture cut to the whole scene, as a canvas: no address of it exists anywhere. */
@@ -104,5 +113,8 @@ export function stageSheet({ name, buttons, closing }) {
   };
 }
 
-/** Waits for the fonts and the pictures on the stage: they change the size of what is placed. */
-export const settled = (stage) => Promise.all([document.fonts.ready, ...[...stage.querySelectorAll('img')].map((image) => image.decode().catch(() => {}))]);
+/** Waits for the styles, the fonts and the pictures on the stage: they change the size of what is placed. */
+export async function settled(stage) {
+  await Promise.all(styles.values());
+  await Promise.all([document.fonts.ready, ...[...stage.querySelectorAll('img')].map((image) => image.decode().catch(() => {}))]);
+}

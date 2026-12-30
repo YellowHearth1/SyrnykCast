@@ -1228,6 +1228,9 @@ async function alertPlaces(session) {
   const loaded = 'return performance.getEntriesByType("resource").some((entry) => /admin-alert-place|layout-editor/.test(entry.name));';
   check(!(await js(loaded)), 'the constructor of alert places loads before it is opened');
   const press = (text) => js('const button = [...(document.querySelector(".le-full") || document).querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0] || each.getAttribute("aria-label") === arguments[0]); if (!button) return false; button.click(); return true;', text);
+  // The styles of the constructor come late, as over a slow network: nothing is measured without them.
+  await js(`const head = document.head; const append = head.append.bind(head);
+    head.append = (...nodes) => { if (nodes.some((node) => /alert-place/.test(node.href))) setTimeout(append, 1500, ...nodes); else append(...nodes); };`);
   check(await press('Відкрити конструктор'), 'no button that opens the constructor of alert places');
   await until('the scene of the constructor', async () => js('return Boolean(document.querySelector(".ap-scene .alert-spot .alert-card") && document.querySelector(".le-frame"));'));
   // The editor speaks the browser's language, so its fields are found by their order.
