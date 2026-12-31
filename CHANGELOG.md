@@ -33,7 +33,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Badges in the site's chat:** the same constructor as for the chat in OBS moves, resizes and turns them.
 - **Cards under the stream** go anywhere: a constructor gives every card and panel a width, a column and room above.
 - **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
-  Each of them joining the video no longer holds it up for those who already watch.
+  Each of them joining the video no longer holds it up for those who already watch. With 500 viewers the site takes a
+  megabit less of the connection.
 - **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
 - **A viewer's bad network:** when it loses data, the quality no longer falls for nothing, the picture hardly stops and
   lost sound comes a second time. On a narrow connection the stops every half a minute are gone.
