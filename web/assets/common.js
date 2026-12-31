@@ -34,16 +34,35 @@ let diedAt = -Infinity;
 /** The way to stop each read that is on its way. */
 const reads = new Set();
 // A browser keeps up to six connections to a site. What was loading when they died holds them for minutes,
-// and with all six held nothing gets through. So reads that are on their way start again over new ones, and
-// the service worker lets go of the files it was loading.
+// and with all six held nothing gets through. So reads that are on their way start again over new ones, the
+// pictures are asked for anew, and the service worker lets go of the files it was loading.
 globalThis.addEventListener?.('connections-died', () => {
   diedAt = Date.now();
   inflight.clear();
   for (const stop of reads) stop.abort();
+  askPicturesAnew();
   globalThis.navigator?.serviceWorker?.getRegistration().then((worker) => {
     for (const one of [worker?.installing, worker?.waiting, worker?.active]) one?.postMessage('connections-died');
   }).catch(() => {});
 });
+
+/**
+ * Ends the loading of the pictures that are on their way, which only taking their addresses away does, and
+ * gives the addresses back once the site answers. In a chat full of emotes they alone hold every connection.
+ */
+function askPicturesAnew() {
+  const waiting = [];
+  for (const picture of globalThis.document?.images ?? []) {
+    if (picture.complete) continue;
+    const addresses = ['srcset', 'src'].filter((name) => picture.hasAttribute(name)).map((name) => [name, picture.getAttribute(name)]);
+    for (const [name] of addresses) picture.removeAttribute(name);
+    waiting.push(() => {
+      // Meanwhile the page may have given it another picture.
+      if (!picture.hasAttribute('src')) for (const [name, address] of addresses) picture.setAttribute(name, address);
+    });
+  }
+  if (waiting.length) siteAnswers().then(() => waiting.forEach((giveBack) => giveBack()));
+}
 
 /** Questions whether the site is there: how many, how far apart, how long each waits, and the last one. */
 const [PROBES, PROBE_EVERY_MS, PROBE_WAIT_MS, PROBES_WAIT_MS] = [7, 400, 2000, 12_000];
