@@ -124,6 +124,16 @@ If recordings are off but «Last minutes in memory» is on, viewers rewind withi
 «Back» button only explains that rewinding appears when the site's owner turns on «Stream recordings» or «Last minutes
 in memory».
 
+### Keys for the player
+
+On the stream page and in recordings the keys work as on other video sites, with any keyboard layout:
+
+- **K** or the space bar: pause and play (on the stream page, when it can go back);
+- **J** or the left arrow: 10 seconds back; in recordings also **L** or the right arrow: 10 seconds forward;
+- **M**: sound; **F**: full screen and back.
+
+While you write in the chat or choose in a list, the keys do what they always do.
+
 ## Last minutes in memory
 
 The server keeps the last minutes of the stream in RAM (В-119, В-122): at the full stream quality, without re-encoding

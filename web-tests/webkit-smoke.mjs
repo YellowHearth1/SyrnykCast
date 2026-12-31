@@ -937,6 +937,10 @@ async function sharedLinks(session) {
   await until('the cover', async () => js('const cover = document.querySelector(".recording-cover"); return !!cover && cover.complete && cover.naturalWidth === 640;'));
   const seen = await js('return { title: document.getElementById("watch-title").textContent, open: !document.getElementById("watch").hidden, buttons: [...document.querySelectorAll(".recording-controls button")].map((button) => button.textContent) };');
   check(seen.open && seen.title === 'Перший бос' && seen.buttons.some((text) => /Поділитися|Share/.test(text)), `the recording's link: ${JSON.stringify(seen)}`);
+  // M turns the sound off and on, whatever the layout; the chat beside keeps its keys.
+  const sound = async (where) => js(`const place = ${where}; place.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'ь', bubbles: true, cancelable: true })); return document.getElementById('video').muted;`);
+  const muted = [await sound('document.body'), await sound('document.getElementById("chat-list")'), await sound('document.getElementById("play")')];
+  check(JSON.stringify(muted) === '[true,false,true]', `the keys of the player: ${JSON.stringify(muted)}`);
   // This WebKitGTK plays no H.264, so the module itself is asked for two moments of the recording.
   const lines = await inPage(session, `(async () => {
     const { RecordingChat } = await import('/assets/recording-chat.js');

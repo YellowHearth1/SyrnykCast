@@ -7,6 +7,7 @@ import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
 import { guardRegion } from './region-gate.js';
 import { outsideHref } from './trusted-domains.js';
 import { parsePanelText } from './panel-text.js';
+import { fullScreen, playerKeys, press } from './player-keys.js';
 
 // A browser set to the muscovite language is refused first (В-648).
 guardRegion();
@@ -36,6 +37,10 @@ function setupLayoutControls() {
   theatre.title = t('theatre');
   theatre.setAttribute('aria-label', t('theatre'));
   theatre.addEventListener('click', () => toggleLayout('theatre'));
+  playerKeys('#player', {
+    KeyK: press('#rewind-play'), Space: press('#rewind-play'), KeyM: press('#sound'), KeyF: fullScreen('#fullscreen'),
+    ArrowLeft: press('#rewind-back'), KeyJ: press('#rewind-back'),
+  });
   document.addEventListener('keydown', (event) => {
     if (event.altKey && event.code === 'KeyT') { event.preventDefault(); toggleLayout('theatre'); }
     const inTheatre = document.documentElement.classList.contains('theatre');

@@ -5,6 +5,7 @@ import { $, api, el } from './common.js';
 import { language, t } from './i18n.js';
 import { PartPlayer, clock } from './recording-player.js';
 import { shareButton } from './share-link.js';
+import { fullScreen, playerKeys, press } from './player-keys.js';
 
 guardRegion();
 
@@ -40,6 +41,7 @@ function texts() {
   play.textContent = tr('play');
   mute.textContent = tr('mute');
   $('#full').textContent = tr('full');
+  $('#keys-note').textContent = tr('keys');
   $('#upscale').textContent = tr('upscale');
   $('#clip').textContent = tr('clip');
   $('#upscale-note').textContent = tr('upscaleNote');
@@ -143,6 +145,11 @@ async function start() {
   })));
   video.addEventListener('error', () => { $('#watch-error').textContent = tr('unplayable'); $('#watch-error').hidden = false; });
   $('#clip').after(shareButton(recordingLink));
+  const step = (seconds) => () => { if ($('#watch').hidden) return false; player.seek(player.time + seconds); return true; };
+  playerKeys('#watch', {
+    KeyK: press('#play'), Space: press('#play'), KeyM: press('#mute'), KeyF: fullScreen('#full'),
+    ArrowLeft: step(-10), KeyJ: step(-10), ArrowRight: step(10), KeyL: step(10),
+  });
   let recordings;
   try {
     ({ recordings } = await api('/api/v1/recordings'));

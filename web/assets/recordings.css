@@ -25,3 +25,6 @@
 .recording-line.notice { color: var(--muted); }
 .recording-line .emote { height: 26px; vertical-align: middle; }
 .upscale-canvas { position: absolute; pointer-events: none; }
+
+/* A phone has no keys to tell about. */
+@media (hover: none) { .keys-note { display: none; } }

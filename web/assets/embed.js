@@ -5,6 +5,7 @@ import { guardRegion } from './region-gate.js';
 import { $, api, setIcon } from './common.js';
 import { t } from './i18n.js';
 import { Player } from './player.js';
+import { fullScreen, playerKeys, press } from './player-keys.js';
 
 /** How often the frame asks whether the channel is live; the spread keeps many frames apart. */
 const STATUS_MS = 10_000;
@@ -53,6 +54,7 @@ async function refresh() {
 
 setupSound();
 setupFullscreen();
+playerKeys('#player', { KeyM: press('#sound'), KeyF: fullScreen('#fullscreen') });
 // Nobody sees a frame in a hidden tab: only the sound is sent then (requirement В-583).
 document.addEventListener('visibilitychange', () => player.setUnseen(document.hidden));
 refresh();
