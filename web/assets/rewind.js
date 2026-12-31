@@ -82,6 +82,9 @@ export class Rewind {
     this.partIndex = -1;
     // A new token stops the media source's loop of an earlier jump.
     this.token = null;
+    // The recording wanted is still on its way, and whether it stays paused once it has come.
+    this.coming = false;
+    this.paused = false;
     this.timer = null;
     // When the state was read; a jump asks again when it is older than POLL_MS.
     this.readAt = -Infinity;
@@ -103,7 +106,7 @@ export class Rewind {
     this.toLiveButton.addEventListener('click', () => this.toLive());
     this.seek.addEventListener('input', () => this.showTime(Number(this.seek.value)));
     // A paused recording stays paused where it is moved to, even next to the live edge.
-    this.seek.addEventListener('change', () => this.goTo(Number(this.seek.value), { paused: this.away && this.video.paused }));
+    this.seek.addEventListener('change', () => this.goTo(Number(this.seek.value), { paused: this.away && !this.plays() }));
     this.video.addEventListener('timeupdate', () => this.showPosition());
     this.video.addEventListener('play', () => this.drawPlay());
     this.video.addEventListener('pause', () => this.drawPlay());
@@ -291,8 +294,19 @@ export class Rewind {
     this.showPosition();
   }
 
+  /** Whether the recording plays, or will as soon as it has come: until then the browser calls it paused. */
+  plays() {
+    return this.coming ? !this.paused : !this.video.paused;
+  }
+
+  /** What was wanted has come: it plays, unless the viewer paused it meanwhile. */
+  come() {
+    this.coming = false;
+    if (this.paused) this.drawPlay(); else this.video.play().catch(() => {});
+  }
+
   drawPlay() {
-    const playing = this.away ? !this.video.paused : true;
+    const playing = this.away ? this.plays() : true;
     setIcon(this.play, playing ? 'pause' : 'play');
     const label = playing ? t('rewindPause') : t('rewindPlay');
     this.play.setAttribute('aria-label', label);
@@ -333,6 +347,7 @@ export class Rewind {
       this.goTo(this.edge() - 1, { paused: true });
       return;
     }
+    if (this.coming) { this.paused = !this.paused; this.drawPlay(); return; }
     if (this.video.paused) this.video.play().catch(() => {});
     else this.video.pause();
   }
@@ -404,11 +419,12 @@ export class Rewind {
     // A later jump replaces this one before the part has loaded.
     const token = {};
     this.token = token;
+    this.coming = true;
     this.video.src = `/api/v1/rewind/parts/${index}`;
     this.video.addEventListener('loadedmetadata', () => {
       if (token !== this.token) return;
       this.video.currentTime = offset;
-      if (!this.paused) this.video.play().catch(() => {});
+      this.come();
     }, { once: true });
   }
 
@@ -423,10 +439,12 @@ export class Rewind {
     else if (buffer.length && end >= buffer[0].start) this.playMedia('buffer', end);
     else if (this.windowPlays()) this.playMedia('window', end);
     else this.toLive();
+    this.drawPlay();
   }
 
   stopWindow() {
     this.token = null;
+    this.coming = false;
     if (this.mediaUrl) URL.revokeObjectURL(this.mediaUrl);
     this.mediaUrl = '';
   }
@@ -440,6 +458,7 @@ export class Rewind {
     this.stopWindow();
     const token = {};
     this.token = token;
+    this.coming = true;
     this.source = kind;
     const listed = () => (kind === 'buffer' ? this.state?.buffer?.pieces : this.state?.window?.pieces) || [];
     const number = (piece) => (kind === 'buffer' ? piece.seq : sequence(piece.file));
@@ -481,7 +500,7 @@ export class Rewind {
         if (!started) {
           started = true;
           this.video.currentTime = Math.max(at, piece.start);
-          if (!this.paused) this.video.play().catch(() => {});
+          this.come();
         }
         await removeRange(buffer, 0, this.video.currentTime - BEHIND_SECONDS);
       }
