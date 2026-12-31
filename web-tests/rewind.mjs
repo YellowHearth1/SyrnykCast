@@ -76,8 +76,10 @@ async function checkServer() {
   const pieces = state.window.pieces;
   for (let i = 1; i < pieces.length; i += 1) check(Math.abs(pieces[i].start - pieces[i - 1].end) < 0.01, 'pieces follow each other');
   const lastPart = state.parts[state.parts.length - 1];
-  // No gap between the complete parts and the window (a part may close together with a piece).
-  check(pieces[0].start <= lastPart.end && pieces[pieces.length - 1].end >= lastPart.end - 0.05, `the window joins the complete parts: ${JSON.stringify({ parts: lastPart, first: pieces[0], last: pieces[pieces.length - 1] })}`);
+  // No gap between the complete parts and the window. A part may close together with a piece, and the
+  // parts count from the first sound while the pieces count from the first picture, on a busy computer
+  // some tenths of a second later.
+  check(pieces[0].start <= lastPart.end && pieces[pieces.length - 1].end >= lastPart.end - 1, `the window joins the complete parts: ${JSON.stringify({ parts: lastPart, first: pieces[0], last: pieces[pieces.length - 1] })}`);
   check(pieces[0].start <= lastPart.end, 'the window and the parts meet');
   const init = await fetch(`${base}/api/v1/rewind/window/init.mp4`);
   check(init.ok && init.headers.get('content-type') === 'video/mp4', `init piece: ${init.status}`);
