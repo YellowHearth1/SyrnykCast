@@ -6712,6 +6712,54 @@ async fn the_player_page_opens_only_in_frames_of_the_named_sites() {
     }
 }
 
+/// The page names the modules of the visitor's language and says whether the channel is live, so the
+/// picture does not wait for another question to the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_with_the_player_brings_the_state_of_the_broadcast_along() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let visitor = Browser::new(&h.base);
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["embed_sites"] = json!(["https://blog.example.ua"]);
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    let title = "«Етер» \"o'clock\" </main><script>alert(1)</script> &amp; {{LOCALE}}";
+    let form = json!({"title": title, "game": "", "game_url": ""});
+    assert_eq!(owner.put(STREAM_FORM, form).await.0, 200);
+
+    for path in ["/", "/embed"] {
+        let page = visitor.raw(reqwest::Method::GET, path, None).await;
+        let html = page.text().await.unwrap();
+        let (_, carried) = html.split_once(" data-status=\"").unwrap();
+        let (carried, _) = carried.split_once("\">").unwrap();
+        assert!(!carried.contains(['<', '>', '\'', '"']), "{carried}");
+        let carried = carried
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+        let carried: Value = serde_json::from_str(&carried).unwrap();
+        assert_eq!(carried, visitor.get("/api/v1/status").await.1);
+        assert_eq!(carried["title"], title);
+    }
+    for (languages, file) in [
+        ("uk-UA,uk;q=0.9", "uk"),
+        ("be-tarask, en;q=0.5", "uk"),
+        ("de-DE, en;q=0.8, uk;q=0.5", "en"),
+        ("ja", "en"),
+    ] {
+        let page = reqwest::Client::new()
+            .get(&h.base)
+            .header("accept-language", languages)
+            .send()
+            .await
+            .unwrap();
+        let html = page.text().await.unwrap();
+        let named = format!("rel=\"modulepreload\" href=\"/assets/locales/{file}.js\"");
+        assert!(html.contains(&named), "{languages}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recording_has_a_cover_and_a_card_for_its_link() {
     let h = harness().await;

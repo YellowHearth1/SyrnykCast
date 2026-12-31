@@ -42,6 +42,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A busy chat** no longer slows a viewer's weak computer or phone down, and the logos of Twitch and YouTube in the
   messages are not asked of the server each time anew. A phone's keyboard no longer hides the last messages, and
   a message that came by two ways is shown once.
+- **The first picture** comes sooner to a viewer who is far from the server or on a mobile network: 2.4 seconds after
+  the page is opened instead of 4 with 150 ms to the server and back, 1.4 instead of 3.1 when the page is opened again.
 - **A changing home address:** the domain follows a new address within a minute or two instead of up to ten.
 - **A connection that dies without a word** (the router reconnected, the phone slept) no longer leaves the chat standing: it
   comes back by itself, and what was written and did not get through stays in the box. The chat and the alerts in OBS
