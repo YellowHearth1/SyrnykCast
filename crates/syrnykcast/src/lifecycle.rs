@@ -39,6 +39,11 @@ impl BroadcastState {
         self.wake.notify_one();
     }
 
+    /// Something beyond the relay changed what everyone sees of the broadcast (`rehearsal`).
+    pub fn look_again(&self) {
+        self.wake.notify_one();
+    }
+
     fn take_stopped(&self) -> bool {
         self.stopped
             .lock()
@@ -89,7 +94,9 @@ pub struct PublicStatus {
 #[must_use]
 pub fn public_status(app: &App) -> PublicStatus {
     let site = app.site();
-    let relay: RelayStatus = app.media.status().borrow().clone();
+    let relay = app
+        .rehearsal
+        .for_everyone(app.media.status().borrow().clone());
     let now = app.broadcast.now();
     // After OBS came back the broadcast is as old as it was before the break.
     let started = now.and_then(|(started, _)| u64::try_from(started).ok());
@@ -327,15 +334,22 @@ pub async fn run(app: Arc<App>) {
         tracing::error!(%error, "could not read the unfinished stream record");
         None
     });
+    let mut rehearsing = false;
     loop {
-        let snapshot = status.borrow_and_update().clone();
+        let rehearsed = std::mem::replace(&mut rehearsing, app.rehearsal.is_on());
+        let snapshot = app
+            .rehearsal
+            .for_everyone(status.borrow_and_update().clone());
         if let Err(error) = follow(&app, &snapshot, &mut current).await {
             tracing::error!(%error, "could not update the stream record");
         }
         app.broadcast.set(current.as_ref());
-        app.publish(ServerEvent::Status {
-            status: public_status(&app),
-        });
+        // The bitrate of a rehearsal changes every second, and nobody is told anything of it.
+        if !(rehearsed && rehearsing) {
+            app.publish(ServerEvent::Status {
+                status: public_status(&app),
+            });
+        }
         // The relay is quiet while OBS is away, so the end of the wait comes by the clock.
         let wait = current
             .as_ref()

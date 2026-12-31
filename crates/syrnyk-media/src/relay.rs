@@ -272,6 +272,8 @@ enum Command {
     Close {
         id: u64,
     },
+    /// Ends every viewer's session; the broadcaster's stays.
+    CloseViewers,
     SetQuality {
         id: u64,
         quality: QualityChoice,
@@ -457,6 +459,12 @@ impl MediaRelay {
     pub fn close(&self, id: u64) {
         // A stopped relay has no sessions left to close.
         let _ = self.order(Command::Close { id });
+    }
+
+    /// Ends the sessions of all viewers, also of those who wait for a broadcast to begin.
+    pub fn close_viewers(&self) {
+        // A stopped relay has nobody left to close.
+        let _ = self.order(Command::CloseViewers);
     }
 
     /// The numbers of the sessions that still run; `None` when the relay has stopped.
@@ -1158,6 +1166,11 @@ impl Relay {
                 Ok(Command::Close { id }) => {
                     if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
                         session.rtc.disconnect();
+                    }
+                }
+                Ok(Command::CloseViewers) => {
+                    for viewer in self.sessions.iter_mut().filter(|s| s.role == Role::Viewer) {
+                        viewer.rtc.disconnect();
                     }
                 }
                 Ok(Command::SetQuality { id, quality }) => {
@@ -2121,6 +2134,10 @@ mod tests {
         commands.send(Command::Close { id: first.id }).unwrap();
         running();
         assert_eq!(running(), [second.id]);
+        // All viewers are sent away at once, when a rehearsal begins.
+        commands.send(Command::CloseViewers).unwrap();
+        running();
+        assert!(running().is_empty());
     }
 
     #[test]

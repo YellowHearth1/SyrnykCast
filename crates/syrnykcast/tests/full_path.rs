@@ -17157,6 +17157,177 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
     let _ = second.wait();
 }
 
+/// «Пробний етер»: what comes from OBS is for the owner and the editors alone. Everyone else sees a
+/// site without a broadcast, and nothing is recorded, noted or announced until one press opens it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rehearsal_is_seen_by_the_team_alone_until_it_is_opened_to_everyone() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let stranger = Browser::new(&h.base);
+    let (editor, editor_id) = signed_in_viewer(&h, "olena").await;
+    let (moderator, moderator_id) = signed_in_viewer(&h, "taras").await;
+    for (id, role) in [(&editor_id, "editor"), (&moderator_id, "moderator")] {
+        let path = format!("/api/v1/admin/people/{id}");
+        let roles = json!({"roles": [role], "filter_exempt": false});
+        assert_eq!(owner.put(&path, roles).await.0, 200);
+    }
+    let rehearsal = "/api/v1/admin/rehearsal";
+    assert_eq!(stranger.get(rehearsal).await.0, 401);
+    assert_eq!(moderator.get(rehearsal).await.0, 403);
+    assert_eq!(moderator.put(rehearsal, json!({"on": true})).await.0, 403);
+    assert_eq!(editor.get(rehearsal).await.1["on"], false);
+
+    let mut settings = owner.get("/api/v1/admin/recordings").await.1["settings"].clone();
+    settings["enabled"] = json!(true);
+    settings["min_free_gb"] = json!(1);
+    settings["buffer_seconds"] = json!(60);
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let door = json!({"enabled": true, "port": port});
+    assert_eq!(owner.put("/api/v1/admin/rtmp-ingest", door).await.0, 200);
+    let key = owner.get("/api/v1/admin/overview").await.1["stream_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (status, view) = editor.put(rehearsal, json!({"on": true})).await;
+    assert_eq!((status, &view["on"]), (200, &json!(true)), "{view}");
+    assert!(view["off_at_ms"].is_i64(), "{view}");
+    // Recording switched on during a rehearsal waits for its end too.
+    assert_eq!(owner.put("/api/v1/admin/recordings", settings).await.0, 200);
+
+    let mut obs = rtmp_broadcaster(port, &key, 60, false);
+    let soon = || std::time::Instant::now() + Duration::from_secs(15);
+    let deadline = soon();
+    loop {
+        let view = owner.get(rehearsal).await.1;
+        let status = &view["status"];
+        if status["audio_kbps"] != 0 && status["layers"][0]["height"] == 180 {
+            assert_eq!(status["live"], true, "{view}");
+            assert_eq!(view["off_at_ms"], Value::Null, "{view}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{view}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // OBS sends for seconds, and nobody outside the team learns of it.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for person in [&stranger, &moderator] {
+        let status = person.get("/api/v1/status").await.1;
+        assert_eq!(status["live"], false, "{status}");
+        assert_eq!(status["returning"], false, "{status}");
+        assert_eq!(status["live_since_ms"], Value::Null, "{status}");
+        assert_eq!(status["layers"], json!([]), "{status}");
+        assert_eq!(status["audio_kbps"], 0, "{status}");
+        assert_eq!(status["viewers"], 0, "{status}");
+    }
+    let page = stranger.raw(reqwest::Method::GET, "/", None).await;
+    let page = page.text().await.unwrap();
+    assert!(!page.contains("/frame.jpg"), "{page}");
+    let picture = stranger.raw(reqwest::Method::GET, "/frame.jpg", None).await;
+    assert_ne!(picture.status(), 200);
+    let offer = |person: &Browser| {
+        person
+            .client
+            .post(format!("{}/whep", h.base))
+            .header("Origin", &person.origin)
+            .header("Cookie", person.cookie_header())
+            .header("Content-Type", "application/sdp")
+            .body("v=0")
+            .send()
+    };
+    assert_eq!(offer(&stranger).await.unwrap().status(), 404);
+    assert_eq!(offer(&moderator).await.unwrap().status(), 404);
+    // The team is let in as far as its offer, which here is no real one.
+    assert_eq!(offer(&editor).await.unwrap().status(), 400);
+    assert_eq!(offer(&owner).await.unwrap().status(), 400);
+    let kept = || async {
+        h.app
+            .db
+            .run(|db| {
+                db.query_row(
+                    "SELECT (SELECT COUNT(*) FROM streams), (SELECT COUNT(*) FROM recordings)",
+                    [],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(kept().await, (0, 0));
+    let rewind = stranger.get("/api/v1/rewind").await.1;
+    assert!(!rewind.to_string().contains(".m4s"), "{rewind}");
+
+    // One press, and it is an ordinary broadcast that begins now.
+    let before = syrnyk_bridge::now_ms();
+    let (status, view) = owner.put(rehearsal, json!({"on": false})).await;
+    assert_eq!((status, &view["on"]), (200, &json!(false)), "{view}");
+    let deadline = soon();
+    let status = loop {
+        let status = stranger.get("/api/v1/status").await.1;
+        if status["live"] == true && kept().await.0 == 1 {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "{status}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(
+        status["live_since_ms"].as_i64().unwrap() >= before,
+        "the rehearsal is not part of the broadcast: {status}"
+    );
+    assert_eq!(offer(&stranger).await.unwrap().status(), 400);
+    // The recording begins on its own, in the middle of what OBS sends.
+    let deadline = soon();
+    loop {
+        let rewind = stranger.get("/api/v1/rewind").await.1;
+        if rewind.to_string().contains(".m4s") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{rewind}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // While viewers watch, nobody hides the broadcast from them.
+    let (status, refused) = owner.put(rehearsal, json!({"on": true})).await;
+    assert_eq!(status, 400, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("Етер уже йде"),
+        "{refused}"
+    );
+    assert_eq!(stranger.get("/api/v1/status").await.1["live"], true);
+    let _ = obs.kill();
+    let _ = obs.wait();
+}
+
+/// A rehearsal survives a restart of the server, but one everybody forgot does not hide the next
+/// broadcast.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forgotten_rehearsal_ends_by_itself() {
+    use syrnykcast::rehearsal;
+    let h = harness().await;
+    let hour = 60 * 60 * 1000;
+    let now = syrnyk_bridge::now_ms();
+    for (hours, on) in [(11, true), (13, false)] {
+        let stored = json!({"on": true, "seen_ms": now - hours * hour});
+        h.app.save_setting("rehearsal", &stored).await.unwrap();
+        rehearsal::load(&h.app).await.unwrap();
+        assert_eq!(h.app.rehearsal.is_on(), on, "{hours} hours without OBS");
+    }
+    let stored: Value = h.app.load_setting("rehearsal").await.unwrap().unwrap();
+    assert_eq!(stored["on"], false);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_connections_close_cleanly_and_the_home_network_is_not_limited() {
     // The per-address limit is a unit test in http/chat.rs; here the server is reached from this

@@ -471,7 +471,12 @@ pub async fn rewind(app: &App) -> Result<Rewind, AppError> {
 /// # Errors
 /// Fails when the settings cannot be read or the recorder cannot start.
 pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
-    let chosen = settings(app).await?;
+    let mut chosen = settings(app).await?;
+    // Nothing of a rehearsal is kept, not even for going back or clips.
+    if app.rehearsal.is_on() {
+        chosen.enabled = false;
+        chosen.buffer_seconds = 0;
+    }
     app.media.set_clip_buffer(None);
     let old = app
         .recordings

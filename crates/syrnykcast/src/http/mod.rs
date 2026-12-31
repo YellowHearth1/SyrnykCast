@@ -45,6 +45,7 @@ pub(crate) mod pages;
 mod privatbank;
 mod push;
 mod recordings;
+mod rehearsal;
 mod restream;
 mod rewards;
 mod rtmp_ingest;
@@ -685,6 +686,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(transcoding::routes())
         .merge(restream::routes())
         .merge(recordings::routes(&app))
+        .merge(rehearsal::routes())
         .merge(badges::routes())
         .merge(packs::routes(&app))
         .merge(votes::routes())

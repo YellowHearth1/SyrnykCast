@@ -727,6 +727,7 @@ dialog.game-dialog.with-page { width: min(1040px, calc(100vw - 16px)); }
 .sync-targets { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; border: 0; }
 .sync-targets legend { padding: 0; font-weight: 600; }
 .tools-card textarea { font: inherit; }
+.rehearsal-picture video { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius); background: #000; }
 .chat-only { display: flex; height: 100dvh; margin: 0; }
 .chat-only .chat { width: 100%; }
 

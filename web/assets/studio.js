@@ -7,6 +7,8 @@ import { guardRegion } from './region-gate.js';
 import { watchHiddenNames } from './studio-hidden-names.js';
 import { showHealth, watchRtmpDoor } from './studio-health.js';
 import { panelsFor } from './admin-rights.js';
+import { publicBroadcast, rehearsalStatus, setupRehearsal } from './studio-rehearsal.js';
+import { t } from './i18n.js';
 
 // A browser set to the muscovite language is refused first (В-648).
 guardRegion();
@@ -31,15 +33,27 @@ function showConnections() {
   $('#connections').replaceChildren(...(items.length ? items : [el('p', { class: 'note', text: 'Twitch і YouTube ще не підключали або вони чекають на трансляцію.' })]));
 }
 
+let lastStatus = null;
+
+/** The sign above and «Що отримують глядачі»: of the broadcast, or of a rehearsal only the team sees. */
+function showBroadcast() {
+  if (!lastStatus) return;
+  const rehearsal = rehearsalStatus();
+  $('#live').textContent = rehearsal ? t('rehearsalSign') : lastStatus.live ? 'НАЖИВО' : lastStatus.returning ? 'ЧЕКАЄМО НА OBS' : 'НЕ В ЕТЕРІ';
+  $('#live').classList.toggle('on', lastStatus.live);
+  $('#viewers').textContent = lastStatus.live ? `${lastStatus.viewers} на сайті` : '';
+  showHealth(rehearsal || lastStatus);
+}
+
 function showStatus(status) {
-  $('#live').textContent = status.live ? 'НАЖИВО' : status.returning ? 'ЧЕКАЄМО НА OBS' : 'НЕ В ЕТЕРІ';
-  $('#live').classList.toggle('on', status.live);
-  $('#viewers').textContent = status.live ? `${status.viewers} на сайті` : '';
-  for (const [id, value] of [['#title', status.title], ['#game', status.game], ['#game-url', status.game_url]]) {
-    if (document.activeElement !== $(id)) $(id).value = value;
+  for (const [id, key] of [['#title', 'title'], ['#game', 'game'], ['#game-url', 'game_url']]) {
+    // The status comes every second of a broadcast: only a new value replaces what is being typed.
+    if (lastStatus?.[key] !== status[key] && document.activeElement !== $(id)) $(id).value = status[key];
   }
   if ((status.game_card?.updated_at_ms ?? null) !== shownCardVersion) loadGamePreview();
-  showHealth(status);
+  lastStatus = status;
+  publicBroadcast(status.live || status.returning);
+  showBroadcast();
 }
 
 function showGamePreview(card) {
@@ -228,6 +242,7 @@ async function main() {
   });
   setupGamePicker();
   setupTools(me.viewer);
+  setupRehearsal(me.viewer, showBroadcast);
   await chat.start();
   loadSanctions();
   setInterval(loadSanctions, SANCTIONS_REFRESH_MS);

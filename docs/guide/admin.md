@@ -91,6 +91,10 @@ takes the right to manage the stream. While a message starts with «/», a line 
 fits nobody or several people, nothing happens and the card is the way. Commands never reach the chat, and the owner and
 other moderators cannot be punished this way. Roles go only to people with an account on the site.
 
+The **«Пробний етер»** (Rehearsal) card in the Studio checks the picture and the sound from OBS without viewers or
+notifications, and then opens the same stream to everyone ([in detail](obs.md#a-rehearsal-check-without-viewers)). The
+owner and the editors see it.
+
 The owner also sees the **«Увімкнути режим фільму»** (Turn on film mode) button in the Studio: the film goes only to your
 site, and Twitch and YouTube get a blurred picture through RustTheater ([details](cinema.md#film-mode)).
 

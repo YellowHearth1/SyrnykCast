@@ -636,10 +636,28 @@ async function liveStream(session) {
   const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
   const saved = await inPage(session, 'fetch("/api/v1/admin/tomatoes", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ enabled: true, price: 0, pause_seconds: 1 })]);
   check(saved === 200, `free tomatoes: ${saved}`);
+  // «Пробний етер» first: the studio sees what the broadcaster sends, and the site shows nothing.
+  let errors = await visit(session, '/studio', '.studio-main', 'studio-rehearsal');
+  const press = (name) => js(`const button = document.getElementById('rehearsal-${name}'); if (!button || button.hidden || button.disabled) return false; button.click(); return true;`);
+  await until('the rehearsal turned on', () => press('begin'));
+  await until('the rehearsal waiting for OBS', () => js('return !document.getElementById("rehearsal-end").hidden;'));
   const broadcaster = startProcess(children, caster, [base, key], { env: process.env });
-  await until('the live stream', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live)
+  const status = async () => (await fetch(`${base}/api/v1/status`)).json();
+  await until('the rehearsal in the studio', () => js('return /^(ПРОБНИЙ ЕТЕР|REHEARSAL)$/.test(document.getElementById("live").textContent) && !document.getElementById("health").hidden && /\\d+p/.test(document.getElementById("health").textContent);'), 30000)
     .catch((error) => { throw new Error(`${error.message}\nbroadcaster: ${broadcaster.out} ${broadcaster.log}`); });
-  let errors = await visit(session, '/', '#share', 'live');
+  check(await press('look'), 'the button that shows the picture');
+  await until('the picture of the rehearsal', () => js('return !!document.querySelector("#rehearsal video") && !!document.querySelector("#rehearsal .rehearsal-picture p").textContent;'));
+  check(!(await status()).live, 'viewers see no broadcast during a rehearsal');
+  await js('document.getElementById("title").value = "Ще не збережена назва"; document.getElementById("rehearsal").scrollIntoView();');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  writeFileSync(join(results, 'webkit-studio-rehearsal.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('window.confirm = () => true;');
+  check(await press('open'), 'the button that opens the broadcast');
+  await until('the live stream', async () => (await status()).live);
+  await until('the studio on the air', () => js('return document.getElementById("live").textContent === "НАЖИВО" && document.getElementById("rehearsal").hidden && !document.getElementById("health").hidden;'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  check(await js('return document.getElementById("title").value === "Ще не збережена назва";'), 'the title being written outlives the status of the broadcast');
+  errors = errors.concat(await visit(session, '/', '#share', 'live'));
   await until('the tomato button during the stream', async () => js('const button = document.getElementById("tomato"); return !!button && !button.hidden;'));
   const button = await wd('POST', `/session/${session}/element`, { using: 'css selector', value: '#tomato' });
   await wd('POST', `/session/${session}/element/${Object.values(button)[0]}/click`, {});

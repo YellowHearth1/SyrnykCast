@@ -150,6 +150,7 @@ pub async fn build(
         health: crate::server_health::Health::default(),
         live_frame: crate::live_frame::FrameCache::default(),
         broadcast: crate::lifecycle::BroadcastState::default(),
+        rehearsal: crate::rehearsal::Rehearsal::default(),
         uploaded_today: Mutex::new(HashMap::new()),
         chat_sockets: Mutex::new((0, HashMap::new())),
         ratings_cache: tokio::sync::Mutex::new(HashMap::new()),
@@ -229,6 +230,7 @@ async fn load_stored_state(app: &Arc<App>) -> Result<(), AppError> {
         app.save_secret(STREAM_KEY.to_owned(), &random_token()?)
             .await?;
     }
+    crate::rehearsal::load(app).await?;
     crate::lifecycle::close_stale_records(app).await
 }
 
@@ -260,6 +262,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
         background.link_jobs,
     ));
     tokio::spawn(crate::lifecycle::run(Arc::clone(app)));
+    tokio::spawn(crate::rehearsal::run(Arc::clone(app)));
     tokio::spawn(crate::chat_keeping::run(Arc::clone(app)));
     tokio::spawn(crate::security::run_reminders(Arc::clone(app)));
     tokio::spawn(crate::games::run_refresh(Arc::clone(app)));

@@ -331,6 +331,8 @@ pub struct App {
     pub live_frame: crate::live_frame::FrameCache,
     /// The broadcast on now, also while OBS is reconnecting.
     pub broadcast: crate::lifecycle::BroadcastState,
+    /// «Пробний етер»: a broadcast only the streamer and the editors see.
+    pub rehearsal: crate::rehearsal::Rehearsal,
     /// What each person uploaded into their packs today (`packs::check_today`).
     pub uploaded_today: crate::packs::UploadedToday,
     /// Open chat connections from each address, so that one address cannot keep thousands open.

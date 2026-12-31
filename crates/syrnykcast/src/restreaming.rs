@@ -427,6 +427,10 @@ pub async fn apply(app: &Arc<App>) -> Result<(), AppError> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
+    // A rehearsal stays on this site.
+    if app.rehearsal.is_on() {
+        return Ok(());
+    }
     let tls = match app.restreaming.tls.get() {
         Some(tls) => Arc::clone(tls),
         None => match syrnyk_media::rtmp::system_tls() {

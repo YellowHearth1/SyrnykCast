@@ -13,6 +13,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
+use syrnyk_core::roles::Permission;
 use syrnyk_media::relay::StartedSession;
 use syrnyk_media::{QualityChoice, RelayError};
 
@@ -181,6 +182,9 @@ async fn watch(
 ) -> ApiResult<Response> {
     let from = client_ip(&app, &headers, peer.0);
     limit(&app, "whep", from, 30, 60_000)?;
+    if hidden_from(&app, &headers).await? {
+        return Err(ApiError::NotFound);
+    }
     let session = app
         .media
         .watch_from(
@@ -190,7 +194,22 @@ async fn watch(
         )
         .await
         .map_err(relay_error)?;
+    // A rehearsal that began meanwhile has already sent the other viewers away.
+    if hidden_from(&app, &headers).await? {
+        app.media.close(session.id);
+        return Err(ApiError::NotFound);
+    }
     session_response(&app, "whep", session).await
+}
+
+/// Whether a rehearsal («пробний етер») is on and this person has no part in it: only the owner and
+/// whoever runs the stream see it.
+async fn hidden_from(app: &App, headers: &HeaderMap) -> ApiResult<bool> {
+    if !app.rehearsal.is_on() {
+        return Ok(false);
+    }
+    let viewer = super::current_viewer(app, headers).await?;
+    Ok(!viewer.is_some_and(|viewer| viewer.can(Permission::ManageStream)))
 }
 
 fn take_session(app: &App, token: &str) -> Option<u64> {

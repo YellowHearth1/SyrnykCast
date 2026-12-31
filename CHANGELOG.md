@@ -20,6 +20,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   The owner can show the stream chat beside them.
 - **Chapters of a recording:** a new game begins one by itself, and the streamer marks a moment with a button in the
   Studio or `/marker` in the chat.
+- **A rehearsal:** the Studio shows the picture and the sound from OBS before the start, and viewers, notifications and
+  recordings do not; then one press opens the same stream to everyone.
 - **The player on other sites:** the owner names the sites, and they show the stream in a frame.
 - **The next stream** goes into a viewer's calendar.
 - **The state of the server:** its processor, memory and network over the last hour, and the latest troubles, in the

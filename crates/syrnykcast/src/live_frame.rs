@@ -30,10 +30,13 @@ struct Kept {
 }
 
 /// Whether anyone may see a picture of the broadcast that is on now: the streamer allows it, the
-/// stream is open to everyone, and no film for the site's viewers alone is on.
+/// stream is open to everyone, it is no rehearsal, and no film for the site's viewers alone is on.
 pub fn allowed(app: &App) -> bool {
     let site = app.site();
-    site.live_frame && !site.members_only_stream && app.media.status().borrow().live
+    site.live_frame
+        && !site.members_only_stream
+        && !app.rehearsal.is_on()
+        && app.media.status().borrow().live
 }
 
 /// A picture of the broadcast, not older than a minute and one distance between keyframes. `None`

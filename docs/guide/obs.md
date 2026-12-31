@@ -98,6 +98,24 @@ During the stream the **«Що отримують глядачі»** (What viewe
 a second, bitrate, codec) and the sound. It warns when no sound arrives, when there are fewer than 20 frames a second, when
 not every browser plays the codec, and, for the owner, when a broadcast over RTMP has B-frames.
 
+### A rehearsal: check without viewers
+
+In the studio press **«Увімкнути пробний етер»** (Turn on a rehearsal), then start streaming in OBS. Only you and the
+editors see it:
+
+- the «What viewers get» card shows the qualities, frames, bitrate and sound, and **«Показати картинку»** (Show the
+  picture) plays the stream itself;
+- the site tells viewers that there is no stream; no notifications go out, the statistics count no stream, nothing is
+  recorded and nothing goes to Twitch, YouTube or other platforms.
+
+When all is well, press **«Почати для всіх»** (Start for everyone); OBS keeps running. Only then does an ordinary stream
+begin, with notifications, recording and forwarding, and its length counts from that moment. To finish without viewers,
+stop streaming in OBS and press **«Вимкнути»** (Turn off).
+
+A rehearsal stays on after OBS stops, so you can try settings as many times as you like. A forgotten one does not hide a
+real stream: when OBS has not come for 12 hours, it turns itself off. While viewers already watch a stream, a rehearsal
+cannot be turned on.
+
 ## Several qualities: who makes them
 
 A viewer chooses the quality in the menu under the video: **«Auto»**, each height separately (for example 1080p, 720p,

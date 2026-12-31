@@ -76,7 +76,7 @@ async fn first_steps_list(
         channel_named: site.site_name != DEFAULT_SITE_NAME,
         has_avatar: site.channel_avatar.is_some(),
         has_banner: site.channel_banner.is_some(),
-        obs_seen: live || streams > 0,
+        obs_seen: live || streams > 0 || app.rehearsal.saw_obs(),
         login_services: login_services(&app).await?,
         twitch_bot: is_linked(&app, AccountKind::TwitchBot).await?,
         twitch_channel: is_linked(&app, AccountKind::TwitchBroadcaster).await?,
