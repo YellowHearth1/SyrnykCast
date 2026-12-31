@@ -106,7 +106,8 @@ impl Peer {
         self.socket.send_to(packet, self.site).unwrap();
     }
 
-    fn pump(&mut self) {
+    /// Does everything the library asks for now.
+    fn answer(&mut self) {
         loop {
             match self.rtc.poll_output().unwrap() {
                 Output::Timeout(_) => break,
@@ -134,6 +135,10 @@ impl Peer {
                 Output::Event(_) => {}
             }
         }
+    }
+
+    fn pump(&mut self) {
+        self.answer();
         let mut buffer = [0_u8; 2_000];
         while let Ok((length, source)) = self.socket.recv_from(&mut buffer) {
             let receive = Receive {
@@ -144,6 +149,8 @@ impl Peer {
             };
             let input = Input::Receive(Instant::now(), receive);
             self.rtc.handle_input(input).unwrap();
+            // The keys of the picture are there only once the library was asked after the handshake.
+            self.answer();
         }
         self.rtc
             .handle_input(Input::Timeout(Instant::now()))
