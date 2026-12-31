@@ -472,6 +472,15 @@ async function checkBuffer(browser, cookie, options) {
   watchConsole(page, `${engineName} buffer`, problems);
   await page.goto(base);
   await until('the live picture', async () => page.evaluate(() => document.querySelector('#video').readyState >= 2), 30_000);
+  // Nobody touches the player: the page asks nothing about rewinding. The controls ask at once.
+  let asked = 0;
+  page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/v1/rewind') asked += 1; });
+  await page.waitForTimeout(500);
+  asked = 0;
+  await page.waitForTimeout(8000);
+  check(asked === 0, `a page nobody touches asked about rewinding ${asked} times in 8 s`);
+  await page.locator('#player').hover();
+  await until('the question about rewinding when the controls show', async () => asked > 0, 2000);
   await page.locator('#rewind-back').click();
   await untilSeen('the buffer at the broadcast\'s quality', async () => {
     const now = await playerState(page);

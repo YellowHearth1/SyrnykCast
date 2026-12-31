@@ -9,9 +9,11 @@ import { api, $, setIcon } from './common.js';
 import { t } from './i18n.js';
 import { partAt, clock } from './recording-player.js';
 
-// How often the state is read: while watching live, and while playing the newest minutes.
+// How often the state is read: while the controls are in sight or a recording plays, while playing
+// the newest minutes, and while nobody touches the player (В-706).
 const POLL_MS = 5000;
 const EDGE_POLL_MS = 2000;
+const REST_POLL_MS = 60_000;
 // «Back» jumps this far.
 const BACK_SECONDS = 10;
 // Closer than this to the newest recorded moment counts as live.
@@ -81,6 +83,8 @@ export class Rewind {
     // A new token stops the media source's loop of an earlier jump.
     this.token = null;
     this.timer = null;
+    // When the state was read; a jump asks again when it is older than POLL_MS.
+    this.readAt = -Infinity;
     this.noteTimer = null;
     this.back.setAttribute('aria-label', t('rewindBack'));
     this.back.title = t('rewindBack');
@@ -106,6 +110,9 @@ export class Rewind {
     this.video.addEventListener('ended', () => this.partEnded());
     this.video.addEventListener('loadedmetadata', () => this.draw());
     window.addEventListener('resize', () => this.draw());
+    // The controls come into sight: what they show has to be of now.
+    for (const type of ['pointerenter', 'pointerdown', 'focusin']) frame.addEventListener(type, () => this.current(), { passive: true });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.current(); });
     // The sound buttons belong to the live picture; the recording follows them.
     liveVideo.addEventListener('volumechange', () => this.followSound());
   }
@@ -127,15 +134,32 @@ export class Rewind {
     this.refresh();
   }
 
+  /** Reads the state again when it is old. */
+  async current() {
+    if (this.live && performance.now() - this.readAt > POLL_MS) await this.refresh();
+  }
+
+  /** How long the state is good for. A page nobody sees asks for nothing until it is seen again. */
+  pause() {
+    if (this.away) return this.source === 'parts' ? POLL_MS : EDGE_POLL_MS;
+    if (this.fallback) return POLL_MS;
+    if (document.hidden) return Infinity;
+    if (!this.state || this.state.reason === 'waiting') return POLL_MS;
+    return this.frame.matches(':hover, :focus-within, .show-controls') ? POLL_MS : REST_POLL_MS;
+  }
+
   async refresh() {
     clearTimeout(this.timer);
+    this.readAt = performance.now();
     const before = this.state?.recording;
     this.state = await api('/api/v1/rewind').catch(() => this.state);
     // A new recording means the one being watched has ended: back to the broadcast.
     if (this.away && before && this.state?.recording !== before) this.toLive();
     this.startFallback();
     this.draw();
-    if (this.live) this.timer = setTimeout(() => this.refresh(), this.away && this.source !== 'parts' ? EDGE_POLL_MS : POLL_MS);
+    clearTimeout(this.timer);
+    const pause = this.pause();
+    if (this.live && pause < Infinity) this.timer = setTimeout(() => this.refresh(), pause);
   }
 
   /**
@@ -297,13 +321,18 @@ export class Rewind {
     this.noteTimer = setTimeout(() => { this.note.hidden = true; }, 8000);
   }
 
-  stepBack() {
+  async stepBack() {
+    await this.current();
     if (!this.available()) { this.explain(); this.refresh(); return; }
     this.goTo(this.position() - BACK_SECONDS);
   }
 
-  togglePlay() {
-    if (!this.away) { this.goTo(this.edge() - 1, { paused: true }); return; }
+  async togglePlay() {
+    if (!this.away) {
+      await this.current();
+      this.goTo(this.edge() - 1, { paused: true });
+      return;
+    }
     if (this.video.paused) this.video.play().catch(() => {});
     else this.video.pause();
   }
