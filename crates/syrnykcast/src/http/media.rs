@@ -3,6 +3,7 @@
 use super::{ApiError, ApiResult, Peer, client_ip, limit, require_viewer};
 use crate::app::App;
 use crate::crypto::{random_token, secrets_equal, sha256_hex};
+use crate::lifecycle::RUN;
 use crate::server::STREAM_KEY;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -79,6 +80,9 @@ fn remember_session(sessions: &mut HashMap<String, u64>, token: String, id: u64)
     sessions.insert(token, id);
 }
 
+/// Tells the page which start of the server its video comes from (`PublicStatus::run`).
+const RUN_HEADER: HeaderName = HeaderName::from_static("x-server-run");
+
 fn session_response(app: &App, kind: &str, session: StartedSession) -> ApiResult<Response> {
     let token = random_token()?;
     remember_session(
@@ -96,6 +100,7 @@ fn session_response(app: &App, kind: &str, session: StartedSession) -> ApiResult
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(SDP_TYPE)),
             (header::LOCATION, location),
+            (RUN_HEADER, HeaderValue::from_static(RUN.as_str())),
         ],
         session.answer,
     )

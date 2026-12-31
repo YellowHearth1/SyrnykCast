@@ -53,6 +53,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   before, it stayed silent after such a break until a restart.
 - **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
   seconds. Before, the page could wait for an answer on a dead connection until somebody reloaded it.
+- **A restart of the server** under a broadcast, as for an update: the picture is back in two or three seconds instead of ten.
 - **A phone whose storage is full** no longer leaves the site without styles and code: files reach the page even when there
   is no room to keep them.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.

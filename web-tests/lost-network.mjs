@@ -2,7 +2,8 @@
 // reconnects or a phone leaves Wi-Fi: every connection made before is dead for good, and nobody says so.
 // The picture must come back by itself within seconds. Everything of the viewer goes through doors made
 // here, one for the site and one for the video. Then the streamer's program falls silent instead, as when
-// its network goes: the page says why the picture stands. Chromium only: `node lost-network.mjs`.
+// its network goes: the page says why the picture stands. At last the server itself is started anew.
+// Chromium only: `node lost-network.mjs`.
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createSocket } from 'node:dgram';
 import { connect, createServer } from 'node:net';
@@ -20,6 +21,8 @@ import { check, publishTestVideo, removeFolder, startProcess, until } from './su
 const BREAKS = [[3, 8], [10, 15]];
 /** The chat's connection dies with the network too, and its own silence would show only after a minute. */
 const CHAT_BACK_MS = 20_000;
+/** How soon the picture moves after the server and OBS are back. A browser alone needs 8 s or more. */
+const RESTART_S = 6.5;
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.env.PORT || 18870);
@@ -103,16 +106,21 @@ async function moves(page, limit) {
 try {
   await new Promise((resolve) => { siteDoor.listen(port, '127.0.0.1', resolve); });
   videoDoor.bind(videoDoorPort, address);
-  startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath]);
   const direct = `http://127.0.0.1:${sitePort}`;
-  await until('the server to answer', async () => (await fetch(direct).catch(() => null))?.ok);
+  const serve = async () => {
+    const started = startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath]);
+    await until('the server to answer', async () => (await fetch(direct).catch(() => null))?.ok);
+    return started;
+  };
+  const server = await serve();
   const headers = { 'Content-Type': 'application/json', Origin: base };
   const setup = await fetch(`${direct}/api/v1/setup`, { method: 'POST', headers,
     body: JSON.stringify({ code: readFileSync(join(dataDir, 'data/setup-code'), 'utf8'), display_name: 'Олена', password: 'довгий пароль для перевірки' }) });
   check(setup.ok, `setup failed: ${setup.status}`);
   headers.Cookie = setup.headers.get('set-cookie').split(';')[0];
   const { stream_key: key } = await (await fetch(`${direct}/api/v1/admin/overview`, { headers })).json();
-  const broadcaster = publishTestVideo((program, args, options) => startProcess(children, program, args, options), direct, key);
+  const publish = () => publishTestVideo((program, args, options) => startProcess(children, program, args, options), direct, key);
+  const broadcaster = publish();
 
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
     ignoreDefaultArgs: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
@@ -154,6 +162,17 @@ try {
   await page.waitForSelector('#player-message', { state: 'hidden', timeout: 5000 });
   await page.waitForSelector('#live-pill:not([hidden])');
   check(await page.evaluate(() => window.made) === 0, 'the player connected anew though its connection was alive');
+
+  // The server is started anew, as for an update, and OBS is back before the page hears of anything.
+  broadcaster.kill('SIGKILL');
+  server.kill('SIGTERM');
+  await new Promise((resolve) => { server.once('exit', resolve); });
+  await serve();
+  publish();
+  const again = await moves(page, 30);
+  console.log(`Сервер запущено наново: картинка вернулася за ${again.toFixed(1)} с.`);
+  check(again <= RESTART_S, `after a restart of the server the picture took ${again.toFixed(1)} s to come back`);
+  check(await page.evaluate(() => window.made) === 1, 'the player connected more than once');
 } catch (error) {
   console.error(`lost network: ${error.message}`);
   process.exitCode = 1;
