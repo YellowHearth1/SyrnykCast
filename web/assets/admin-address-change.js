@@ -63,7 +63,7 @@ export async function addressChangeCard() {
     body.replaceChildren(
       el('p', { text: `Було ${now.from}, стало ${now.to}. Ці служби й програми пам'ятають стару адресу, а сайт сам її там змінити не може.` }),
       el('div', { class: 'stack', role: 'list' }, ...now.items.map((item) => row(item, redraw))),
-      el('p', { class: 'note', text: 'Саме оновилося: банка monobank, посилання в стрічках і картках сайту. Глядачам треба ввійти ще раз і знову дозволити сповіщення: браузер прив\'язує їх до адреси.' }),
+      el('p', { class: 'note', text: 'Адресу для банки monobank і посилання в стрічках та картках сайт уже змінив сам. Глядачам треба ввійти ще раз і знову дозволити сповіщення: браузер прив\'язує їх до адреси.' }),
       el('p', { class: 'note', text: 'Старий домен варто тримати, доки ним ходять люди: майстер «syrnykcast setup», «Додатково», «Старий домен» веде їх на новий.' }),
       el('div', { class: 'row' },
         el('button', { type: 'button', class: left ? '' : 'primary', text: left ? `Сховати, лишилося ${left}` : 'Готово', onclick: async () => {
