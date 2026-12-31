@@ -55,3 +55,4 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   is no room to keep them.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.
+  A viewer who overloads the server on purpose from their connection does not slow the video down for the rest either.

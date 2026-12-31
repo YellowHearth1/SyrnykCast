@@ -45,6 +45,12 @@ const MAX_IDLE_EMPTY: Duration = Duration::from_secs(1);
 /// Looking asks every connection, and thousands of packets a second arrive over UDP during a
 /// broadcast: after each of them, a few hundred silent connections cost more than the video.
 const TCP_POLL: Duration = Duration::from_millis(2);
+/// Addresses one connection may come from in its lifetime. A browser checks a path from each of its
+/// networks, and a phone on the move changes them; more than this is nobody's browser.
+const MOST_ADDRESSES: usize = 64;
+/// Tracks one offer may have. A page asks for the picture and the sound, and OBS sends the same two;
+/// the library goes through every track at each step of the connection.
+const MOST_TRACKS: usize = 8;
 /// How often finished sessions are cleared away and the state is told, whatever the number of
 /// packets: both look at every session.
 const TIDY_EVERY: Duration = Duration::from_millis(20);
@@ -555,6 +561,8 @@ struct Session {
     /// so that what came of it goes out.
     due: Option<Instant>,
     connected: bool,
+    /// Where this connection's packets have come from, [`MOST_ADDRESSES`] at most.
+    addresses: Vec<SocketAddr>,
     /// Lets the handshake be answered before the browser has picked a path.
     first_path: FirstPath,
     /// Where a viewer's request came from, when the server told the relay.
@@ -595,6 +603,7 @@ impl Session {
             created: Instant::now(),
             due: None,
             connected: false,
+            addresses: Vec::new(),
             first_path: FirstPath::default(),
             from: None,
             video_mid: None,
@@ -701,6 +710,20 @@ impl Session {
         });
         self.broken = done.is_none();
         done
+    }
+
+    /// Whether a packet from this address is taken. The library remembers every address a connection
+    /// was checked from and goes through them all at each check, on the thread that sends the video to
+    /// everybody: thousands of them, sent by one viewer, would hold the picture up for the rest.
+    fn may_come_from(&mut self, source: SocketAddr) -> bool {
+        if self.addresses.contains(&source) {
+            return true;
+        }
+        if self.addresses.len() == MOST_ADDRESSES {
+            return false;
+        }
+        self.addresses.push(source);
+        true
     }
 
     /// The check that picks the path this packet came by, when the handshake begins before the
@@ -1163,6 +1186,11 @@ fn called_name(datagram: &[u8]) -> Option<String> {
     Some(message.split_username()?.0.to_owned())
 }
 
+/// Whether an offer has more tracks than anything that plays or broadcasts asks for.
+fn too_many_tracks(offer: &str) -> bool {
+    offer.lines().filter(|line| line.starts_with("m=")).count() > MOST_TRACKS
+}
+
 /// Another packet by the way this one came.
 fn same_way<'a>(input: &Input<'_>, packet: &'a [u8]) -> Option<Input<'a>> {
     let Input::Receive(now, way) = input else {
@@ -1388,6 +1416,9 @@ impl Relay {
         offer: &str,
         strongest_kbps: u32,
     ) -> Result<(Rtc, String), RelayError> {
+        if too_many_tracks(offer) {
+            return Err(RelayError::BadOffer);
+        }
         let offer = SdpOffer::from_sdp_string(offer).map_err(|_| RelayError::BadOffer)?;
         let mut rtc = Rtc::builder()
             .set_ice_lite(true)
@@ -1451,6 +1482,9 @@ impl Relay {
         };
         let session = &mut self.sessions[index];
         if self.routes.get(&source) != Some(&session.id) {
+            if !session.may_come_from(source) {
+                return;
+            }
             self.routes.insert(source, session.id);
         }
         let (socket, batch, mut tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
@@ -2046,6 +2080,7 @@ fn layer_for(quality: QualityChoice, ranked: &[(Option<Rid>, u32)]) -> Option<Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use str0m::ice::TransId;
 
     /// Packets sent in batches arrive as the same datagrams, in order, whether or not this
     /// system can split them; a shorter one closes a batch and another viewer starts a new one.
@@ -2228,6 +2263,82 @@ mod tests {
         relay.housekeeping();
         assert_eq!((relay.names.len(), relay.routes.len()), (1, 0));
         assert_eq!(whose(&relay, &second), None);
+    }
+
+    /// An offer is a stranger's text of up to 64 KiB, which is room for hundreds of short tracks.
+    #[test]
+    fn an_offer_of_many_tracks_is_refused() {
+        let offer = viewer_offer();
+        assert!(!too_many_tracks(&offer));
+        let (_, tracks) = offer.split_once("m=").unwrap();
+        let more = format!("{offer}{}", format!("m={tracks}").repeat(MOST_TRACKS));
+        assert!(too_many_tracks(&more));
+
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let mut answer = |offer: &str| {
+            relay
+                .start_session(Role::Viewer, offer, QualityChoice::High, None)
+                .map(|started| started.id)
+        };
+        assert!(matches!(answer(&more), Err(RelayError::BadOffer)));
+        assert!(answer(&offer).is_ok());
+    }
+
+    /// Anybody may open the player, and whoever has a connection can check its path from any number
+    /// of addresses. The library keeps every one of them and goes through them all at each check.
+    #[test]
+    fn one_connection_comes_from_few_addresses() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let offer = viewer_offer();
+        relay
+            .start_session(Role::Viewer, &offer, QualityChoice::High, None)
+            .unwrap();
+        let theirs = offer
+            .lines()
+            .find_map(|line| line.strip_prefix("a=ice-ufrag:"))
+            .unwrap()
+            .trim();
+        let ours = relay.sessions[0].rtc.direct_api().local_ice_credentials();
+        let hmac = str0m::crypto::from_feature_flags().sha1_hmac_provider;
+        let check = || {
+            let name = format!("{}:{theirs}", ours.ufrag);
+            let mut packet = vec![0; 300];
+            let length = StunMessage::binding_request(&name, TransId::new(), true, 7, 100, false)
+                .to_bytes(Some(ours.pass.as_bytes()), &mut packet, |key, parts| {
+                    hmac.sha1_hmac(key, parts)
+                })
+                .unwrap();
+            packet.truncate(length);
+            packet
+        };
+        let from = |port: u16| SocketAddr::from(([192, 0, 2, 1], port));
+        for port in 1000..21_000 {
+            relay.on_packet(&check(), from(port), Protocol::Udp);
+        }
+        assert_eq!(relay.routes.len(), MOST_ADDRESSES);
+        assert_eq!(relay.sessions[0].addresses.len(), MOST_ADDRESSES);
+        // Another connection took the first address for a while; this one comes back to it all the same.
+        relay.routes.insert(from(1000), 99);
+        relay.on_packet(&check(), from(1000), Protocol::Udp);
+        assert_eq!(relay.routes[&from(1000)], relay.sessions[0].id);
     }
 
     /// On a long way Chromium names the path it picked a second after it began the handshake. The
