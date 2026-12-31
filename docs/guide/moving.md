@@ -115,7 +115,12 @@ docker compose restart syrnykcast
 ## A new site address
 
 If the new site opens at another address (another domain or IP), take a few more steps; after the move the program
-reminds you itself if the address changed:
+reminds you itself if the address changed. The same goes for a site that stays where it is and only gets another domain.
+
+After the first start at the new address the panel's home page shows the card **«Сайт переїхав: де замінити адресу»**
+(the site has moved: where to replace the address). It lists only what your site uses: sign-in services, donations, OBS,
+programs with a token, pages with your player. Beside each is the new address with a copy button. Tick a line once you
+replaced it. The monobank jar is updated by the site itself. The same in words:
 
 1. **Sign-in through services.** In the Twitch, Google, GitHub and other apps that viewers sign in through, replace the
    return address (callback) with the new one, for example `https://new-domain/auth/callback/twitch`. Guides for each
@@ -124,8 +129,12 @@ reminds you itself if the address changed:
    new one ([obs.md](obs.md)).
 3. **Browser notifications about a stream.** Browsers are subscribed to the old address. Viewers who want notifications
    open the new site once and press the bell next to «Follow» again.
-4. **The domain and HTTPS** are set up on the new computer the same way as during installation
+4. **Donations** through the callbacks of Donatello, Ko-fi, Buy Me a Coffee and Patreon: paste the new address from the
+   service's section of the panel there. While the old one stays, those donations do not show in chat at once.
+5. **The domain and HTTPS** are set up on the new computer the same way as during installation
    ([install.md](install.md)).
+6. **The old domain** is worth keeping while people still use it. The wizard, `syrnykcast setup`, offers it by itself under
+   «Додатково» («Advanced») when you type another domain, and leads visitors to the new one.
 
 ## From a home computer to a VPS and back
 

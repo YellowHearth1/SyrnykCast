@@ -29,11 +29,72 @@ const start = (program, args, options) => startProcess(children, program, args, 
 const watchConsole = (page, label) => watch(page, label, problems);
 const publish = (key) => publishTestVideo(start, base, key, encoder);
 
-async function testWizard(browser) {
-  const config = join(dataDir, 'wizard.toml');
+/** Starts the setup wizard for `config` and returns it with the link it prints. */
+async function startWizard(config) {
   const wizard = start((process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast')), ['setup', '--config', config, '--no-open'],
     { env: { ...process.env, RUST_LOG: 'warn', XDG_DATA_HOME: join(dataDir, 'xdg') } });
-  const address = await until('the wizard link', () => wizard.out.match(/http:\/\/127\.0\.0\.1:\d+\/#\S+/)?.[0]);
+  return [wizard, await until('the wizard link', () => wizard.out.match(/http:\/\/127\.0\.0\.1:\d+\/#\S+/)?.[0])];
+}
+
+/** Another domain than the saved one: the wizard offers the saved one as the old one (В-753). */
+async function testDomainChange(browser) {
+  const config = join(dataDir, 'moved.toml');
+  writeFileSync(config, `base_url = "https://old.example.ua"\nbind = "127.0.0.1:8080"\ndata_dir = "${join(dataDir, 'moved')}"\n`);
+  const [wizard, address] = await startWizard(config);
+  const context = await browser.newContext({ locale: 'uk-UA' });
+  const page = await context.newPage();
+  watchConsole(page, 'wizard');
+  await page.goto(address);
+  await page.waitForFunction(() => document.querySelector('#domain').value === 'old.example.ua');
+  const type = async (domain) => { await page.fill('#domain', domain); await page.locator('#domain').blur(); };
+  await type('new.example.ua');
+  check(await page.inputValue('#previous') === 'old.example.ua', 'the wizard does not offer the old domain');
+  check(await page.isVisible('#previous'), 'the offered old domain is hidden');
+  await type('old.example.ua');
+  check(await page.inputValue('#previous') === '', 'the old domain stays though nothing changes');
+  await type('new.example.ua');
+  await page.fill('#previous', '');
+  await page.fill('#https-port', '443');
+  check(await page.inputValue('#previous') === '', 'the old domain comes back though the owner cleared it');
+  await context.close();
+  wizard.kill('SIGTERM');
+}
+
+/** «Сайт переїхав» on the home page: what still knows the old address, ticked off one by one (В-753). */
+async function testAddressChange(page) {
+  const item = (id, kind, title, address) => ({ id, kind, title, address, done: false });
+  let change = { from: 'https://old.example.ua', to: 'https://stream.example.ua', at: 1, items: [
+    item('sign-in-twitch', 'sign_in', 'Twitch', 'https://stream.example.ua/auth/callback/twitch'),
+    item('webhook-kofi', 'webhook', 'Ko-fi', 'https://stream.example.ua/api/v1/kofi/webhook'),
+    item('obs', 'obs', '', 'https://stream.example.ua/whip')] };
+  await page.route('**/api/v1/admin/summary', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), address_changed: true } });
+  });
+  await page.route('**/api/v1/admin/address-change', async (route) => {
+    const request = route.request();
+    if (request.method() === 'DELETE') change = null;
+    if (request.method() === 'POST') { const { id, done } = request.postDataJSON(); change.items.find((one) => one.id === id).done = done; }
+    await route.fulfill({ json: { change } });
+  });
+  await page.click('#tabs >> text="Головна"');
+  const card = page.locator('.card', { hasText: 'Сайт переїхав' });
+  await card.waitFor();
+  check(await card.locator('input[readonly]').count() === 3, 'the card does not show the three addresses');
+  check(await card.locator('a[href="https://dev.twitch.tv/console/apps"]').count() === 1, 'no link to the application on Twitch');
+  await page.screenshot({ path: join(results, 'admin-address-change.png'), fullPage: true });
+  await card.getByLabel('OBS: трансляція').check();
+  await card.locator('button', { hasText: 'лишилося 2' }).waitFor();
+  check(await card.locator('input[readonly]').count() === 2, 'a finished line still shows its address');
+  await card.locator('button', { hasText: 'лишилося 2' }).click();
+  await card.waitFor({ state: 'detached' });
+  await page.unroute('**/api/v1/admin/summary');
+  await page.unroute('**/api/v1/admin/address-change');
+}
+
+async function testWizard(browser) {
+  const config = join(dataDir, 'wizard.toml');
+  const [wizard, address] = await startWizard(config);
   const refused = await fetch(address.split('#')[0] + 'api/state');
   check(refused.status === 403, 'the wizard API works without its token');
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'uk-UA' });
@@ -481,6 +542,7 @@ async function main() {
     args: ['--autoplay-policy=no-user-gesture-required', '--force-webrtc-ip-handling-policy=default'] });
 
   await testWizard(browser);
+  await testDomainChange(browser);
   await testPrivacyPage(browser);
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 800 }, locale: 'uk-UA' });
   const ownerPage = await desktop.newPage();
@@ -517,6 +579,7 @@ async function main() {
     await ownerPage.waitForTimeout(120);
   }
   await testFollowThanks(ownerPage);
+  await testAddressChange(ownerPage);
   await ownerPage.click('#tabs >> text="Вигляд"');
   await ownerPage.waitForSelector('text=Усі кольори читаються добре.');
   await ownerPage.screenshot({ path: join(results, 'admin-look.png'), fullPage: true });

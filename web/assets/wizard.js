@@ -62,6 +62,18 @@ function cleanDomain() {
   $('#domain').value = domainOf($('#domain').value);
 }
 
+/** The domain saved by an earlier run, and the old one that leads to it. */
+const saved = { domain: '', previous: '' };
+
+/** Another domain than the saved one means a move: the saved one is offered as the old one, which leads on. */
+function offerOldDomain() {
+  const typed = domainOf($('#domain').value);
+  const old = $('#previous');
+  const moved = saved.domain && typed && typed !== saved.domain;
+  if (moved && [saved.previous, ''].includes(domainOf(old.value))) { old.value = saved.domain; $('#advanced').open = true; }
+  else if (!moved && domainOf(old.value) === saved.domain) old.value = saved.previous;
+}
+
 function choice() {
   return {
     domain: domainOf($('#domain').value), previous_domain: domainOf($('#previous').value) || null,
@@ -231,6 +243,7 @@ async function main() {
   $('#app-port').addEventListener('input', updateMode);
   $('#dyndns-on').addEventListener('change', updateMode);
   $('#dyndns-provider').addEventListener('change', updateMode);
+  $('#domain').addEventListener('change', offerOldDomain);
   $('#form').addEventListener('submit', diagnose);
   $('#save').addEventListener('click', save);
   $('#launch').addEventListener('click', launch);
@@ -242,6 +255,8 @@ async function main() {
     whereManual(current);
     applyManual('');
     $('#domain').value = current.domain || '';
+    saved.domain = current.domain || '';
+    $('#previous').value = saved.previous = current.previous_domain || '';
     $('#https-port').value = current.https_port || 443;
     $('#app-port').value = current.app_port || 8080;
     $('#media-port').value = current.media_port || 3478;

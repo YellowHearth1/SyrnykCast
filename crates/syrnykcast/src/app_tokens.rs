@@ -7,7 +7,7 @@
 //! lets the program read the stream address and key, to fill in OBS by itself; a program gets it
 //! only when it asked for it while connecting and the owner approved that request.
 
-use crate::app::App;
+use crate::app::{App, AppError};
 use crate::crypto::{random_id, random_token, sha256_hex};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
@@ -131,6 +131,23 @@ pub async fn list(app: &App) -> Result<Vec<AppToken>, RewardError> {
                     })
                 })?
                 .collect()
+        })
+        .await?)
+}
+
+/// Whether any program holds a token of this site.
+///
+/// # Errors
+/// Fails on database errors.
+pub async fn any(app: &App) -> Result<bool, AppError> {
+    Ok(app
+        .db
+        .run(|db| {
+            db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM app_tokens WHERE revoked_at IS NULL)",
+                [],
+                |row| row.get(0),
+            )
         })
         .await?)
 }
