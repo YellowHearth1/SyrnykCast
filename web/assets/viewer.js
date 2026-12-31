@@ -2,7 +2,7 @@
 import { api, apiRecent, el, $, trackViewport, registerServiceWorker, addLookButton, openLook, icon, setIcon } from './common.js';
 import { t, count, language, money } from './i18n.js';
 import { Chat, chatMarkup, loadSubscriptionOffer } from './chat.js';
-import { Player } from './player.js';
+import { Player, carriedStatus } from './player.js';
 import { chosenAmong } from './quality-steps.js';
 import { playableLayers } from './codecs.js';
 import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
@@ -903,6 +903,9 @@ async function main() {
   setupTabs();
   setupGameStrip();
   player.show(t('waiting'));
+  // The page brings the state of the broadcast along: the picture waits neither for the account nor for the chat.
+  const status = carriedStatus($('#player'));
+  if (status) showStatus(status);
   showRecordingsLink();
   showClipsLink();
   const me = await api('/api/v1/me');

@@ -16,6 +16,11 @@ const AUDIO = 'audio';
 // A fixed picture height, «h:720» (1080p, 720p, 480p, 360p, 144p).
 const HEIGHT = 'h:';
 
+/** The state of the broadcast the page was sent with, or `null`: the chat's connection tells the newer one. */
+export function carriedStatus(frame) {
+  try { return JSON.parse(frame.dataset.status); } catch { return null; }
+}
+
 export class Player {
   constructor({ video, message, latency, quality, frame, onFallback, onDirect }) {
     Object.assign(this, { video, message, latency, qualitySelect: quality, frame, onFallback, onDirect });

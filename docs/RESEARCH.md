@@ -685,5 +685,11 @@ made up in place of what was lost (heard as crackling).
   broken picture. Now the server asks: with 10 % lost, all 300 frames of 300 arrive instead of 210, and all of the sound
   (the test `crates/syrnyk-media/tests/lost_from_obs.rs`, where a test program repeats packets as OBS does). The order is
   mended as well: a frame that came the second time, and so late, no longer goes to viewers after the next one.
+- **A start from afar (31 December 2026).** Chromium checks the path to the server with requests about 50 ms apart, and
+  after three of them is silent for about a second. When the way to the server and back takes more than 100 ms, all three
+  leave before the first answer, so the browser names the path it picked only in the fourth, though it has begun the
+  encryption handshake by then. In ICE-lite mode the str0m library sends nothing before that. The server now answers at
+  once by the path the handshake came: with 150 ms to the server and back, 0.3 s pass from the first answered check to a
+  ready connection instead of 1.4. Firefox, Safari and mobile networks were not measured.
 - Whether OBS answers a request to repeat the sound was not checked with a real OBS. A program that cannot repeat leaves
   the request unanswered, and all goes on as before.

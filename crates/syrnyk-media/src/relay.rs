@@ -5,6 +5,7 @@
 //! The session handling follows the single-socket design of str0m's `chat` example
 //! (<https://github.com/algesten/str0m>, MIT).
 
+use crate::first_path::FirstPath;
 use crate::one_session::alone;
 use crate::repeat_sound::{LOOK_EVERY, RepeatedSound};
 use crate::restream::{RestreamFrame, RestreamLink, SourceFrame};
@@ -554,6 +555,8 @@ struct Session {
     /// so that what came of it goes out.
     due: Option<Instant>,
     connected: bool,
+    /// Lets the handshake be answered before the browser has picked a path.
+    first_path: FirstPath,
     /// Where a viewer's request came from, when the server told the relay.
     from: Option<IpAddr>,
     video_mid: Option<Mid>,
@@ -592,6 +595,7 @@ impl Session {
             created: Instant::now(),
             due: None,
             connected: false,
+            first_path: FirstPath::default(),
             from: None,
             video_mid: None,
             audio_mid: None,
@@ -697,6 +701,18 @@ impl Session {
         });
         self.broken = done.is_none();
         done
+    }
+
+    /// The check that picks the path this packet came by, when the handshake begins before the
+    /// browser has picked one (`FirstPath`).
+    fn first_choice(&mut self, datagram: &[u8], input: &Input<'_>) -> Option<Vec<u8>> {
+        let Input::Receive(_, way) = input else {
+            return None;
+        };
+        let rtc = &mut self.rtc;
+        self.first_path.pick(datagram, way.source, way.proto, || {
+            rtc.direct_api().local_ice_credentials().pass
+        })
     }
 
     fn is_alive(&self) -> bool {
@@ -1147,6 +1163,22 @@ fn called_name(datagram: &[u8]) -> Option<String> {
     Some(message.split_username()?.0.to_owned())
 }
 
+/// Another packet by the way this one came.
+fn same_way<'a>(input: &Input<'_>, packet: &'a [u8]) -> Option<Input<'a>> {
+    let Input::Receive(now, way) = input else {
+        return None;
+    };
+    Some(Input::Receive(
+        *now,
+        Receive {
+            proto: way.proto,
+            source: way.source,
+            destination: way.destination,
+            contents: packet.try_into().ok()?,
+        },
+    ))
+}
+
 /// True for a layer the server made rather than OBS.
 fn is_server_layer(rid: Option<Rid>) -> bool {
     rid.is_some_and(|rid| SERVER_RIDS.iter().any(|server| Rid::from(*server) == rid))
@@ -1421,9 +1453,17 @@ impl Relay {
         if self.routes.get(&source) != Some(&session.id) {
             self.routes.insert(source, session.id);
         }
-        let (socket, batch, tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
+        let (socket, batch, mut tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
         let actions = &mut self.actions;
         let deadline = session.step(|session| {
+            if let Some(choice) = session.first_choice(datagram, &input) {
+                if let Some(input) = same_way(&input, &choice)
+                    && session.rtc.handle_input(input).is_err()
+                {
+                    session.rtc.disconnect();
+                }
+                drive(session, socket, batch, tcp.as_deref_mut(), actions);
+            }
             if session.rtc.handle_input(input).is_err() {
                 session.rtc.disconnect();
             }
@@ -2188,6 +2228,90 @@ mod tests {
         relay.housekeeping();
         assert_eq!((relay.names.len(), relay.routes.len()), (1, 0));
         assert_eq!(whose(&relay, &second), None);
+    }
+
+    /// On a long way Chromium names the path it picked a second after it began the handshake. The
+    /// answer must not wait for that: here the browser never names a path at all.
+    #[test]
+    fn the_handshake_is_answered_before_the_browser_picks_a_path() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let relay_address = socket.local_addr().unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: relay_address,
+            announce: relay_address,
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let browser = UdpSocket::bind("127.0.0.1:0").unwrap();
+        browser
+            .set_read_timeout(Some(Duration::from_millis(5)))
+            .unwrap();
+        let address = browser.local_addr().unwrap();
+        let mut client = Rtc::builder()
+            .clear_codecs()
+            .enable_h264(true)
+            .build(Instant::now());
+        client.add_local_candidate(Candidate::host(address, "udp").unwrap());
+        let mut change = client.sdp_api();
+        change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let (offer, pending) = change.apply().unwrap();
+        let started = relay
+            .start_session(
+                Role::Viewer,
+                &offer.to_sdp_string(),
+                QualityChoice::High,
+                None,
+            )
+            .unwrap();
+        let answer = str0m::change::SdpAnswer::from_sdp_string(&started.answer).unwrap();
+        client.sdp_api().accept_answer(pending, answer).unwrap();
+
+        let (mut connected, mut withheld) = (false, 0);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !connected && Instant::now() < end {
+            loop {
+                match client.poll_output().unwrap() {
+                    Output::Transmit(packet) => {
+                        let picks = StunMessage::parse(&packet.contents)
+                            .is_ok_and(|message| message.use_candidate());
+                        if picks {
+                            withheld += 1;
+                        } else {
+                            relay.on_packet(&packet.contents, address, Protocol::Udp);
+                        }
+                    }
+                    Output::Event(event) => connected |= matches!(event, Event::Connected),
+                    Output::Timeout(_) => break,
+                }
+            }
+            let mut packet = [0; 2000];
+            let now = Instant::now();
+            match browser.recv_from(&mut packet) {
+                Ok((length, source)) => {
+                    let contents = packet[..length].try_into().unwrap();
+                    client
+                        .handle_input(Input::Receive(
+                            now,
+                            Receive {
+                                proto: Protocol::Udp,
+                                source,
+                                destination: address,
+                                contents,
+                            },
+                        ))
+                        .unwrap();
+                }
+                Err(_) => client.handle_input(Input::Timeout(Instant::now())).unwrap(),
+            }
+            relay.tick(Instant::now());
+        }
+        assert!(connected, "the handshake waited for the browser's choice");
+        assert!(withheld > 0, "the browser did pick a path, unheard");
+        assert!(relay.sessions[0].connected);
     }
 
     /// A real offer damaged at random: lines dropped, doubled or swapped, numbers made huge,
