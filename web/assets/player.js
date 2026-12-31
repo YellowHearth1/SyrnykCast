@@ -13,8 +13,13 @@ const STATS_MS = 2000;
 const STEPS = ['high', 'medium', 'low'];
 // Sound only: the server stops sending video to this viewer (requirement В-349).
 const AUDIO = 'audio';
+// A picture that stood this long in one look means that the network was away, not only slow.
+const LONG_STOP_S = 1.5;
 // A fixed picture height, «h:720» (1080p, 720p, 480p, 360p, 144p).
 const HEIGHT = 'h:';
+
+/** The network was away, and the chat's connection may have died with it (`steady-socket.js`). */
+const doubtConnection = () => window.dispatchEvent(new Event('connection-doubted'));
 
 /** The state of the broadcast the page was sent with, or `null`: the chat's connection tells the newer one. */
 export function carriedStatus(frame) {
@@ -36,6 +41,8 @@ export class Player {
     // OBS is connected, but nothing comes from it and the picture stands; and the last words of `show`.
     this.silent = false;
     this.said = '';
+    // The picture stood at the last look.
+    this.stopped = false;
     this.pc = null;
     // The try to connect that is on its way; another one, or a stop, ends it.
     this.attempt = null;
@@ -187,7 +194,7 @@ export class Player {
     pc.onconnectionstatechange = () => {
       if (pc !== this.pc) return;
       if (pc.connectionState === 'connected') { this.failures = 0; this.show(''); this.startStats(); }
-      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) this.retry();
+      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) { doubtConnection(); this.retry(); }
     };
     try {
       await pc.setLocalDescription(await pc.createOffer());
@@ -342,6 +349,10 @@ export class Player {
       const delay = grew('jitterBufferDelay');
       const emitted = grew('jitterBufferEmittedCount');
       const freezes = grew('freezeCount');
+      const frozen = grew('totalFreezesDuration');
+      const stopped = !this.silent && this.chosenQuality() !== AUDIO && (decoded === 0 || frozen > LONG_STOP_S);
+      if (stopped && !this.stopped) doubtConnection();
+      this.stopped = stopped;
       this.adapt({
         lossRatio: received > 0 ? lost / (lost + received) : 0,
         droppedRatio: decoded + dropped > 0 ? dropped / (decoded + dropped) : 0,

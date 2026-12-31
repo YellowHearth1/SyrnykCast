@@ -243,6 +243,8 @@ enum ClientFrame {
         text: String,
         reply_to: Option<String>,
     },
+    /// The page doubts that its connection is alive and asks for an answer.
+    Beat,
 }
 
 fn event_visible(event: &ServerEvent, staff: bool, viewer_id: Option<&str>) -> bool {
@@ -321,6 +323,8 @@ enum Reply {
     /// The message is in the chat. The page learns from this, or from another answer, that what it
     /// sent arrived; without one it gives the text back to its writer (`steady-socket.js`).
     Sent,
+    /// The server is there, and the time by its clock.
+    Beat,
     /// Something did not work.
     Error(String),
     /// Good news, such as a chat command that worked.
@@ -352,8 +356,10 @@ async fn chat_command(app: &App, viewer: &Viewer, text: &str) -> Option<Reply> {
 
 async fn handle_frame(app: &Arc<App>, viewer: Option<&Viewer>, text: &str) -> Reply {
     let refuse = |text: &str| Reply::Error(text.to_owned());
-    let Ok(ClientFrame::Send { text, reply_to }) = serde_json::from_str(text) else {
-        return refuse("Некоректне повідомлення.");
+    let (text, reply_to) = match serde_json::from_str(text) {
+        Ok(ClientFrame::Send { text, reply_to }) => (text, reply_to),
+        Ok(ClientFrame::Beat) => return Reply::Beat,
+        Err(_) => return refuse("Некоректне повідомлення."),
     };
     let Some(viewer) = viewer else {
         return refuse("Щоб писати в чат, увійдіть.");
@@ -383,6 +389,11 @@ async fn handle_frame(app: &Arc<App>, viewer: Option<&Viewer>, text: &str) -> Re
         }
         Err(refusal) => Reply::Error(refusal.to_string()),
     }
+}
+
+/// The word that the site is there.
+fn beat() -> Value {
+    json!({ "t": "beat", "at": syrnyk_bridge::now_ms() })
 }
 
 async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
@@ -423,6 +434,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                     if let Some(reply) = reply {
                         let frame = match reply {
                             Reply::Sent => json!({ "t": "sent" }),
+                            Reply::Beat => beat(),
                             Reply::Error(message) => json!({ "t": "error", "message": message }),
                             Reply::Notice(message) => json!({ "t": "notice", "message": message }),
                             Reply::Clip { id, seconds } => json!({ "t": "clip_started", "id": id, "seconds": seconds }),
@@ -461,7 +473,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                 // Its own scripts never see a ping, so the page is told as well that the site is there:
                 // a connection that died without a word looks open to it (`steady-socket.js`). The
                 // time tells it from when on it missed messages.
-                let beat = json!({ "t": "beat", "at": syrnyk_bridge::now_ms() }).to_string();
+                let beat = beat().to_string();
                 if heard.elapsed() > PING_INTERVAL * 3
                     || !super::deliver(&mut sender, Message::Ping(Vec::new().into())).await
                     || !super::deliver(&mut sender, Message::Text(beat.into())).await

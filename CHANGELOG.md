@@ -47,7 +47,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   the page is opened instead of 4 with 150 ms to the server and back, 1.4 instead of 3.1 when the page is opened again.
 - **A changing home address:** the domain follows a new address within a minute or two instead of up to ten.
 - **A connection that dies without a word** (the router reconnected, the phone slept) no longer leaves the chat standing: it
-  comes back by itself, and what was written and did not get through stays in the box. The chat and the alerts in OBS
+  comes back by itself within seconds, together with the video, and what was written and did not get through stays in the box. The chat and the alerts in OBS
   show what they missed in the last 10 minutes. The server's connection to the YouTube chat comes back the same way:
   before, it stayed silent after such a break until a restart.
 - **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
