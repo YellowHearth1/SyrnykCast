@@ -12,7 +12,7 @@ const NAVIGATION_TIMEOUT_MS = 4000;
 self.addEventListener('install', (event) => {
   // The files are many, and the browser asks for them again at the next visit if they do not all come.
   event.waitUntil(caches.open(VERSION)
-    .then((cache) => stoppable((signal) => cache.addAll(SHELL.map((path) => new Request(path, { signal })))))
+    .then((cache) => stoppable((signal) => cache.addAll(SHELL.map((path) => new Request(path, { signal, cache: 'no-cache' })))))
     .then(() => self.skipWaiting()));
 });
 

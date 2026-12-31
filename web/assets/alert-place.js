@@ -131,7 +131,9 @@ export function standAt(canvasNode, card, place) {
     const drawn = drawnAt(at, { width: box.offsetWidth, height: box.offsetHeight }, canvas);
     box.style.transform = `translate(${drawn.x}px, ${drawn.y}px) rotate(${drawn.rotate}deg) scale(${drawn.scale})`;
   };
-  const watcher = new ResizeObserver(settle);
+  // In the next frame: a change made here at once may ask to be measured again, and the browser
+  // reports such a circle as an error of the page.
+  const watcher = new ResizeObserver(() => requestAnimationFrame(settle));
   watcher.observe(card);
   watcher.observe(canvasNode);
   return { box, settle, move(next) { at = next; settle(); }, stop: () => watcher.disconnect() };

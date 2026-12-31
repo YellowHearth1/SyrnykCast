@@ -22,6 +22,14 @@ const NEAR_BOTTOM_PX = 80;
 const USER_SCROLL_MS = 600;
 /** Queued messages are drawn by this time even without a frame (В-710). */
 const FLUSH_FALLBACK_MS = 250;
+/**
+ * After drawing, the chat rests this many times longer than its drawing took, but no longer than
+ * MAX_REST_MS: a quick computer shows each message at once, a slow one gathers them (В-706).
+ */
+const REST_TIMES = 20;
+const MAX_REST_MS = 400;
+/** So many of the newest messages are laid out at once; one screen holds about as many. */
+const FRESH = 15;
 /** Frames that draw or change messages: while the history loads they wait and apply on top. */
 const ABOUT_MESSAGES = new Set(['message', 'deleted', 'user_cleared', 'platform_cleared', 'link_preview', 'redemption', 'stickers_banned']);
 /** Each answers one message or command this page sent. */
@@ -415,7 +423,10 @@ export class Chat {
     this.length = watchLength(this.input, $('.char-count', root));
     // Messages waiting for the next frame (В-710).
     this.queue = [];
-    this.drawing = 0;
+    this.drawing = false;
+    this.restUntil = 0;
+    this.fresh = [];
+    this.watched = [];
     // Frames about messages that arrived while the history loads (see `connect`).
     this.waiting = null;
     this.historyShown = false;
@@ -432,6 +443,16 @@ export class Chat {
     this.list.addEventListener('scroll', () => {
       if (performance.now() - this.lastInput < USER_SCROLL_MS) this.pinned = this.nearBottom();
     }, { passive: true });
+    // A phone's keyboard, a quoted message or a strip above the box takes room from the list, and a
+    // picture or a font that comes late makes a message taller: the newest one stays in view, as
+    // long as the viewer follows it.
+    // The next frame scrolls: messages that come into view here would have to be measured again,
+    // and the browser reports such a circle as an error of the page.
+    this.sizes = new ResizeObserver(() => {
+      cancelAnimationFrame(this.scrolling);
+      this.scrolling = requestAnimationFrame(() => { if (this.pinned) this.scrollDown(); });
+    });
+    this.sizes.observe(this.list);
     this.errorBox = $('.chat-error', root);
     this.replyBox = $('.replying', root);
     this.replyTo = null;
@@ -649,6 +670,7 @@ export class Chat {
     const known = new Set(messages.map((message) => message.id));
     this.queue = this.queue.filter((message) => !known.has(message.id));
     this.list.replaceChildren(...messages.map((message) => this.render(message)));
+    this.watchSizes([...this.list.children].slice(-FRESH));
     this.historyShown = true;
     fitCapHeight(this.list);
     this.settleDown();
@@ -824,31 +846,62 @@ export class Chat {
   add(message) {
     this.queue.push(message);
     if (this.queue.length > MAX_RENDERED) this.queue.splice(0, this.queue.length - MAX_RENDERED);
-    if (!this.drawing) {
-      this.drawing = requestAnimationFrame(() => this.flush());
-      // A page without frames (hidden, or a webview in the background) still draws, less often.
-      this.fallback = setTimeout(() => this.flush(), FLUSH_FALLBACK_MS);
-    }
+    if (this.drawing) return;
+    this.drawing = true;
+    const rest = Math.max(0, this.restUntil - performance.now());
+    const draw = () => { this.frame = requestAnimationFrame(() => this.flush()); };
+    if (rest > 0) this.resting = setTimeout(draw, rest); else draw();
+    // A page without frames (hidden, or a webview in the background) still draws, less often.
+    this.fallback = setTimeout(() => this.flush(), rest + FLUSH_FALLBACK_MS);
   }
 
-  /** Draws the queued messages at once: one measurement, one append, one scroll. */
+  /**
+   * Draws the queued messages at once: one measurement, one append, one scroll. The next ones wait a
+   * little, in proportion to what this drawing took.
+   */
   flush() {
-    cancelAnimationFrame(this.drawing);
+    cancelAnimationFrame(this.frame);
+    clearTimeout(this.resting);
     clearTimeout(this.fallback);
-    this.drawing = 0;
+    this.drawing = false;
     const messages = this.queue.splice(0);
     if (!messages.length) return;
+    const started = performance.now();
     const stick = this.pinned;
-    this.list.append(...messages.map((message) => this.render(message)));
+    // The newest are laid out whole at once, so the bottom is right already in this frame; those
+    // before them do not fit in view and are left to the browser (`content-visibility`).
+    for (const node of this.fresh) node.classList.remove('fresh');
+    // A message may come twice: with the history, when that is quicker than the chat's own
+    // connection, and by itself. The second one takes the place of the first.
+    const drawn = new Map();
+    for (const message of messages) drawn.set(message.id, this.render(message));
+    const nodes = [];
+    for (const node of drawn.values()) {
+      const before = document.getElementById(node.id);
+      if (before) before.replaceWith(node); else nodes.push(node);
+    }
+    this.fresh = nodes.slice(-FRESH);
+    for (const node of this.fresh) node.classList.add('fresh');
+    this.list.append(...nodes);
+    this.watchSizes(this.fresh);
     // All names of the list share one font; later changes are caught by watchCapHeights.
     if (!this.list.style.getPropertyValue('--cap-h')) fitCapHeight(this.list);
     while (this.list.children.length > MAX_RENDERED) this.list.firstElementChild.remove();
-    if (stick) this.settleDown();
-    else {
+    if (stick) this.settleDown(0);
+    else if (nodes.length) {
       const reply = messages.findLast((message) => this.answersMe(message));
       this.below.textContent = reply ? fill(t('replyFrom'), { name: reply.author }) : t('newMessages');
       this.below.hidden = false;
     }
+    const ended = performance.now();
+    this.restUntil = ended + Math.min(MAX_REST_MS, (ended - started) * REST_TIMES);
+  }
+
+  /** The newest FRESH messages are watched for a change of their height, the older ones no more. */
+  watchSizes(nodes) {
+    for (const node of nodes) this.sizes.observe(node);
+    this.watched.push(...nodes);
+    for (const node of this.watched.splice(0, this.watched.length - FRESH)) this.sizes.unobserve(node);
   }
 
   /** The line above an answer: who is answered, on which platform, and what they said. */
