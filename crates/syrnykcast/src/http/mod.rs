@@ -1,6 +1,7 @@
 //! HTTP routes and the protections every request passes through.
 
 mod achievements;
+mod address_change;
 mod admin;
 mod ai_report;
 mod alerts;
@@ -725,6 +726,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())
+        .merge(address_change::routes())
         .merge(backups::routes())
         .merge(stickers::routes(&app))
         .merge(country_allowlist::routes())

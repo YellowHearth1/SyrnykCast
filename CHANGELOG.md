@@ -53,6 +53,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   before, it stayed silent after such a break until a restart.
 - **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
   seconds. Before, the page could wait for an answer on a dead connection until somebody reloaded it.
+- **A new domain:** the panel shows which services still have the site's old address (sign-in, donations, OBS) with the
+  new ones to copy. The setup wizard leads visitors of the old domain to the new one by itself.
 - **A restart of the server** under a broadcast, as for an update: the picture is back in two or three seconds instead of ten.
 - **A phone whose storage is full** no longer leaves the site without styles and code: files reach the page even when there
   is no room to keep them.

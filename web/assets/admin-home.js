@@ -81,6 +81,9 @@ export async function homePanel() {
       : null,
     el('a', { href: '#alerts', text: 'Налаштувати сповіщення на екрані' }));
 
+  // Only a site whose address changed loads the list of what still knows the old one (В-753).
+  const moved = summary.address_changed
+    ? await import('./admin-address-change.js').then((module) => module.addressChangeCard()).catch(() => null) : null;
   const [space, version] = await Promise.all(['space', 'version'].map((name) => api(`/api/v1/admin/${name}`).catch(() => null)));
-  return [spaceWarning(space), versionNote(version), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
+  return [moved, spaceWarning(space), versionNote(version), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
 }
