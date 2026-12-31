@@ -275,6 +275,11 @@ async function testQuickChat(browser, cookie, sample) {
   check(pictures.length === 0, `the logos in ${said} messages asked the server ${pictures.length} times: ${pictures[0]}`);
   if (engineName === 'chromium') check(seen.draws < said * 0.8, `a slow processor drew ${said} messages in ${seen.draws} turns`);
   console.log(`${engineName}${engineName === 'chromium' ? ' (processor ×6 slower)' : ''}: ${said} messages at 20 a second drawn in ${seen.draws} turns.`);
+  // The history may bring a message before the chat's own connection does: it is shown once.
+  send(5 + said);
+  await page.waitForTimeout(700);
+  const twice = await page.locator(`[id="m-quick-${5 + said}"]`).count();
+  check(twice === 1, `a message that came twice is shown ${twice} times`);
   // Less room, as when a phone's keyboard opens: the newest message stays in view.
   await page.setViewportSize({ width: 1366, height: 560 });
   await page.waitForTimeout(500);
