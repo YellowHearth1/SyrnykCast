@@ -76,8 +76,10 @@ async function checkServer() {
   const pieces = state.window.pieces;
   for (let i = 1; i < pieces.length; i += 1) check(Math.abs(pieces[i].start - pieces[i - 1].end) < 0.01, 'pieces follow each other');
   const lastPart = state.parts[state.parts.length - 1];
-  // No gap between the complete parts and the window (a part may close together with a piece).
-  check(pieces[0].start <= lastPart.end && pieces[pieces.length - 1].end >= lastPart.end - 0.05, `the window joins the complete parts: ${JSON.stringify({ parts: lastPart, first: pieces[0], last: pieces[pieces.length - 1] })}`);
+  // No gap between the complete parts and the window. A part may close together with a piece, and the
+  // parts count from the first sound while the pieces count from the first picture, on a busy computer
+  // some tenths of a second later.
+  check(pieces[0].start <= lastPart.end && pieces[pieces.length - 1].end >= lastPart.end - 1, `the window joins the complete parts: ${JSON.stringify({ parts: lastPart, first: pieces[0], last: pieces[pieces.length - 1] })}`);
   check(pieces[0].start <= lastPart.end, 'the window and the parts meet');
   const init = await fetch(`${base}/api/v1/rewind/window/init.mp4`);
   check(init.ok && init.headers.get('content-type') === 'video/mp4', `init piece: ${init.status}`);
@@ -386,10 +388,24 @@ async function goBack(browser, label, { checkExtras = false, ...options }) {
     return found;
   });
   check(overlaps.length === 0, `player buttons overlap: ${overlaps.join(', ')}`);
-  // Pause in the complete part, then move to minutes no complete part holds yet: the live window
-  // through the media source. A paused recording stays paused where it is moved to.
-  await page.locator('#rewind-play').click();
-  await until('the pause', async () => (await playerState(page)).paused);
+  // Pause while a complete part is still on its way, as over a slow network: it comes and stays paused.
+  let send = null;
+  const held = new Promise((resolve) => { send = resolve; });
+  const part = '**/api/v1/rewind/parts/0';
+  await page.route(part, async (route) => { await held; await route.continue(); });
+  await seekTo(page, 2);
+  await page.locator('#player').hover();
+  const button = page.locator('#rewind-play');
+  check(await button.getAttribute('aria-label') === 'Пауза', `the button while the part is on its way: ${await button.getAttribute('aria-label')}`);
+  await button.click();
+  check(await button.getAttribute('aria-label') !== 'Пауза', 'the pause is seen at once');
+  send();
+  await untilSeen('the part that came paused', async () => { const seen = await playerState(page); return [seen.ready >= 2 && Math.abs(seen.at - 2) < 0.5, seen]; });
+  await page.waitForTimeout(500);
+  check((await playerState(page)).paused, 'the part began to play though it was paused on its way');
+  await page.unroute(part);
+  // Then move to minutes no complete part holds yet: the live window through the media source. A paused
+  // recording stays paused where it is moved to.
   let target = 0;
   await untilSeen('minutes only the window holds', async () => {
     const fresh = await rewindState();

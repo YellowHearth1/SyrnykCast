@@ -250,9 +250,35 @@ reach other SyrnykCast sites directly, not through Cloudflare.</p></section>";
 /// Fills a page template with the site's settings; `footer_note` follows the streamer's footer,
 /// `share_tags` describe the page to messengers.
 fn render_page(app: &App, name: &str, footer_note: &str, share_tags: &str) -> Response {
-    let Some(template) = embedded_text(name) else {
-        return StatusCode::NOT_FOUND.into_response();
+    page_answer(filled_page(app, name, footer_note, share_tags))
+}
+
+/// A page that plays the broadcast. It brings the state of the broadcast along and names the words of
+/// the visitor's language, so the picture waits for no other question to the server.
+fn render_player_page(app: &App, name: &str, headers: &HeaderMap, footer_note: &str) -> Response {
+    let language = if prefers_ukrainian(headers) {
+        "uk"
+    } else {
+        "en"
     };
+    let status = serde_json::to_string(&public_status(app)).unwrap_or_default();
+    let html =
+        filled_page(app, name, footer_note, &super::share::page_tags(app, name)).map(|html| {
+            html.replace("{{LOCALE}}", language)
+                .replace("{{STATUS}}", &escape(status.as_str()))
+        });
+    page_answer(html)
+}
+
+fn page_answer(html: Option<String>) -> Response {
+    html.map_or_else(
+        || StatusCode::NOT_FOUND.into_response(),
+        |html| ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
+    )
+}
+
+fn filled_page(app: &App, name: &str, footer_note: &str, share_tags: &str) -> Option<String> {
+    let template = embedded_text(name)?;
     let site = app.site();
     let html = template
         .replace("{{SHARE_TAGS}}", share_tags)
@@ -273,7 +299,7 @@ fn render_page(app: &App, name: &str, footer_note: &str, share_tags: &str) -> Re
         .replace("{{THIRD_PARTIES_EN}}", third_parties_line(app, false))
         .replace("{{PROXY_PRIVACY_UK}}", proxy_privacy_section(app, true))
         .replace("{{PROXY_PRIVACY_EN}}", proxy_privacy_section(app, false));
-    ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
+    Some(html)
 }
 
 /// Whether an `If-None-Match` header names `etag`. The comparison is weak, as the standard asks
@@ -537,11 +563,11 @@ async fn viewer_page(state: State<Arc<App>>, headers: HeaderMap) -> Response {
     if crate::latest::spotify_shown(&state).await.unwrap_or(false) {
         frames.push("https://open.spotify.com".into());
     }
-    let mut response = render_page(
+    let mut response = render_player_page(
         &state,
         "index.html",
+        &headers,
         proxy_footer_note(&state, &headers),
-        &super::share::page_tags(&state, "index.html"),
     );
     if !frames.is_empty() {
         let policy = format!(
@@ -579,13 +605,13 @@ async fn request_player_page(state: State<Arc<App>>) -> Response {
 /// The player for other sites. Only the sites the owner named may show it, and only this page: the
 /// rest of the site stays closed to frames, so nobody can lay an invisible chat or panel under a
 /// button of theirs. Without named sites there is no such page.
-async fn embed_page(state: State<Arc<App>>) -> Response {
+async fn embed_page(state: State<Arc<App>>, headers: HeaderMap) -> Response {
     let sites = state.site().embed_sites.clone();
     if sites.is_empty() {
         return StatusCode::NOT_FOUND.into_response();
     }
     let origin = super::local::request_origin(&state);
-    let mut response = page(state, "embed.html").await;
+    let mut response = render_player_page(&state, "embed.html", &headers, "");
     let policy = super::policy_for(&origin).replace(
         "frame-ancestors 'none'",
         &format!("{} {}", super::SHOWN_IN_FRAMES, sites.join(" ")),

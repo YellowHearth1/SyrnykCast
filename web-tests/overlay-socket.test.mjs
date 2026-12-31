@@ -10,9 +10,9 @@ class FakeSocket {
   readyState = 0;
   sent = [];
   constructor(address) { this.address = address; made.push(this); }
-  open() { this.readyState = 1; this.onopen(); }
+  open() { this.readyState = 1; this.onopen?.(); }
   say(event) { this.onmessage?.({ data: typeof event === 'string' ? event : JSON.stringify(event) }); }
-  drop() { this.readyState = 3; this.onclose(); }
+  drop() { this.readyState = 3; this.onclose?.(); }
   send(text) { this.sent.push(JSON.parse(text)); }
   // A farewell nobody answers: `onclose` does not come by itself.
   close() { this.readyState = 2; }
@@ -21,13 +21,16 @@ const page = { document: new EventTarget(), window: new EventTarget() };
 page.document.hidden = false;
 Object.assign(globalThis, { ...page, WebSocket: FakeSocket, location: { protocol: 'https:', host: 'stream.example.ua' } });
 const { listen } = await import('../web/assets/overlay-socket.js');
-const { ANSWER_MS, SILENCE_MS, steadySocket } = await import('../web/assets/steady-socket.js');
+const { ANSWER_MS, DOUBT_MS, SILENCE_MS, steadySocket } = await import('../web/assets/steady-socket.js');
 
 beforeEach(() => { made.length = 0; mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 }); });
 afterEach(() => mock.timers.reset());
 
 /** A page with a connection that is open and has heard the first beat. */
 function openPage() {
+  // The connections of the tests before listen to a page of their own.
+  Object.assign(globalThis, { document: new EventTarget(), window: new EventTarget() });
+  document.hidden = false;
   const seen = { heard: [], opened: 0, closed: 0 };
   const connection = steadySocket({ opened: () => { seen.opened += 1; }, heard: (event) => seen.heard.push(event.t), closed: () => { seen.closed += 1; } });
   made[0].open();
@@ -67,7 +70,7 @@ test('what was sent and never answered shows at once that the connection is gone
   assert.equal(connection.send({ t: 'send', text: 'Агов' }), false, 'and nothing goes into it any more');
 });
 
-test('a page that was hidden, or whose network came back, looks at once', () => {
+test('a page that was hidden looks at once', () => {
   const { seen } = openPage();
   document.hidden = true;
   document.dispatchEvent(new Event('visibilitychange'));
@@ -79,9 +82,51 @@ test('a page that was hidden, or whose network came back, looks at once', () => 
   mock.timers.tick(1000);
   made[1].open();
   made[1].say({ t: 'beat' });
-  mock.timers.tick(SILENCE_MS / 2 + 1);
-  window.dispatchEvent(new Event('online'));
+  // Away for half a minute: too short to be sure, long enough to ask.
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  mock.timers.tick(30_000);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.deepEqual(made[1].sent, [{ t: 'beat' }]);
+  mock.timers.tick(DOUBT_MS);
   assert.equal(seen.closed, 2);
+});
+
+test('a network that changed or a video that broke is a reason to ask at once', () => {
+  const { seen } = openPage();
+  mock.timers.tick(1000);
+  window.dispatchEvent(new Event('connection-doubted'));
+  window.dispatchEvent(new Event('online'));
+  assert.deepEqual(made[0].sent, [{ t: 'beat' }], 'one question at a time');
+  mock.timers.tick(100);
+  made[0].say({ t: 'beat' });
+  mock.timers.tick(DOUBT_MS);
+  assert.equal(seen.closed, 0, 'it answered');
+  window.dispatchEvent(new Event('online'));
+  mock.timers.tick(DOUBT_MS);
+  assert.equal(seen.closed, 1);
+  mock.timers.tick(1000);
+  assert.equal(made.length, 2);
+});
+
+test('a connection begun while the network was away does not hold the page up', () => {
+  const { seen } = openPage();
+  made[0].drop();
+  mock.timers.tick(1000);
+  assert.equal(made.length, 2);
+  // It neither opens nor fails.
+  mock.timers.tick(8000);
+  mock.timers.tick(1000);
+  assert.equal(made.length, 3);
+  made[1].open();
+  assert.equal(seen.opened, 1, 'the one given up is not listened to');
+  // The next one gets twice the time, for a network that is only slow.
+  mock.timers.tick(15_000);
+  assert.equal(made.length, 3);
+  made[2].open();
+  mock.timers.tick(60_000);
+  assert.deepEqual([made.length, seen.opened], [3, 2]);
 });
 
 test('an older server that says no beat is left in peace', () => {

@@ -237,6 +237,24 @@ async function testPhone(browser) {
   await context.close();
 }
 
+/** The picture waits neither for the account nor for the chat: here the account's answer does not come. */
+async function testPictureFirst(browser) {
+  const context = await browser.newContext({ locale: 'uk-UA' });
+  if (process.env.NO_DECODER) await withoutDecoder(context);
+  const page = await context.newPage();
+  watchConsole(page, `${engine} first picture`, problems);
+  let answer = null;
+  const held = new Promise((resolve) => { answer = resolve; });
+  await page.route('**/api/v1/me', async (route) => { await held; await route.continue(); });
+  await page.goto(base);
+  await page.waitForSelector('#live-pill:not([hidden])');
+  if (report.picture) await livePicture(page);
+  check(await page.locator('#chat .composer').count() === 0, 'the account answered too early for this check');
+  answer();
+  await page.waitForSelector('#chat[data-connected]');
+  await context.close();
+}
+
 async function main() {
   const server = start((process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast')), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -273,6 +291,7 @@ async function main() {
   }
   await page.screenshot({ path: join(results, `${engine}-desktop.png`) });
 
+  await testPictureFirst(browser);
   await testEmojiWall(context, page);
   await testAlerts(context);
   await testAppearanceWindow(page);

@@ -17,6 +17,12 @@ test('missing sound counts only after the first seconds', () => {
   assert.match(healthProblems(live({ audio_kbps: 0 }), 15_000)[0], /Звук не надходить/);
 });
 
+test('a silent OBS is the only problem named', () => {
+  const problems = healthProblems(live({ returning: true, audio_kbps: 0, layers: [{ height: 720, fps: 3, kbps: 0, codec: 'av1' }] }), 60_000);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /нічого не надходить/);
+});
+
 test('few frames and a codec not every browser plays are named', () => {
   const [frames, codec] = healthProblems(live({ layers: [{ height: 720, fps: 12, kbps: 2000, codec: 'av1' }] }), 60_000);
   assert.match(frames, /Лише 12 кадрів/);

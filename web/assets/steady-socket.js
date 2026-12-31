@@ -4,12 +4,21 @@
 // chat vanished. The server therefore says «beat» every 25 s (`PING_INTERVAL` in `http/chat.rs`), and a
 // page that hears nothing at all for longer opens a new connection.
 const DIED_EVENT = 'connections-died';
+/** Another part of the page lost its connection, as the player does (`player.js`). */
+const DOUBT_EVENT = 'connection-doubted';
 const FIRST_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 15_000;
 /** Without a word for this long the connection is gone: two beats and some more did not come. */
 export const SILENCE_MS = 60_000;
 /** The server answers whatever the page sends; without a word for this long it did not get it. */
 export const ANSWER_MS = 10_000;
+/** The same when there is a reason to doubt: the network changed, or the video lost its connection. */
+export const DOUBT_MS = 4000;
+/** A connection that does not open for this long is tried anew; each next one gets twice the time. */
+const OPENS_MS = 8000;
+const OPENS_AT_MOST_MS = 60_000;
+/** Heard from longer ago than this, the connection of a page that is seen again is asked. */
+const BEAT_MS = 25_000;
 /** How often a page that can be seen looks for silence. */
 const LOOK_MS = 15_000;
 
@@ -22,6 +31,7 @@ const LOOK_MS = 15_000;
 export function steadySocket({ opened, heard, closed, beat, spread = false }) {
   let socket = null;
   let delay = FIRST_RECONNECT_MS;
+  let patience = OPENS_MS;
   let heardAt = 0;
   let end = null;
   // An older server says no «beat», and its silence means nothing.
@@ -32,9 +42,13 @@ export function steadySocket({ opened, heard, closed, beat, spread = false }) {
     const mine = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/ws`);
     socket = mine;
     beats = false;
+    // Begun while the network was away, it may wait for minutes after the network came back.
+    const slow = setTimeout(() => { if (socket === mine) { patience = Math.min(patience * 2, OPENS_AT_MOST_MS); leave(mine); end(); } }, patience);
     mine.onopen = () => {
       wasOpen = true;
+      clearTimeout(slow);
       delay = FIRST_RECONNECT_MS;
+      patience = OPENS_MS;
       heardAt = Date.now();
       opened?.();
     };
@@ -46,6 +60,7 @@ export function steadySocket({ opened, heard, closed, beat, spread = false }) {
     };
     mine.onclose = () => { if (socket === mine) end(); };
     end = () => {
+      clearTimeout(slow);
       socket = null;
       closed?.();
       const wait = wasOpen ? FIRST_RECONNECT_MS : delay;
@@ -56,16 +71,34 @@ export function steadySocket({ opened, heard, closed, beat, spread = false }) {
 
   const isOpen = () => socket?.readyState === WebSocket.OPEN;
 
+  // A farewell to a network that is gone may take a minute, so nobody waits for it.
+  function leave(gone) {
+    Object.assign(gone, { onopen: null, onmessage: null, onclose: null });
+    gone.close();
+  }
+
   /** Gives the connection up when nothing was heard since `moment`. */
   function giveUpUnlessHeard(moment) {
     if (!isOpen() || !beats || heardAt >= moment) return;
-    const dead = socket;
-    dead.onmessage = null;
-    // A farewell to a network that is gone may take a minute, so nobody waits for it.
-    dead.close();
+    leave(socket);
     // Whatever else the page had open to the site went the same way (`common.js`).
     window.dispatchEvent(new Event(DIED_EVENT));
     end();
+  }
+
+  /** Sends something the server answers, and gives the connection up when the answer does not come. */
+  function ask(event, waitMs) {
+    const [sentTo, sentAt] = [socket, Date.now()];
+    sentTo.send(JSON.stringify(event));
+    setTimeout(() => { if (socket === sentTo) giveUpUnlessHeard(sentAt); }, waitMs);
+  }
+
+  // Whatever moved the network or broke the video may have ended this connection too, without a word.
+  let asked = -Infinity;
+  function doubt() {
+    if (!isOpen() || !beats || Date.now() - asked < DOUBT_MS) return;
+    asked = Date.now();
+    ask({ t: 'beat' }, DOUBT_MS);
   }
 
   // The clock of the day, not of the page: it goes on while the computer sleeps.
@@ -76,10 +109,12 @@ export function steadySocket({ opened, heard, closed, beat, spread = false }) {
     clearInterval(timer);
     if (document.hidden) return;
     look();
+    if (Date.now() - heardAt > BEAT_MS) doubt();
     timer = setInterval(look, LOOK_MS);
   };
   document.addEventListener('visibilitychange', watch);
-  window.addEventListener('online', () => giveUpUnlessHeard(Date.now() - SILENCE_MS / 2));
+  window.addEventListener('online', doubt);
+  window.addEventListener(DOUBT_EVENT, doubt);
   watch();
   connect();
 
@@ -87,9 +122,7 @@ export function steadySocket({ opened, heard, closed, beat, spread = false }) {
     isOpen,
     send(event) {
       if (!isOpen()) return false;
-      const [sentTo, sentAt] = [socket, Date.now()];
-      sentTo.send(JSON.stringify(event));
-      setTimeout(() => { if (socket === sentTo) giveUpUnlessHeard(sentAt); }, ANSWER_MS);
+      ask(event, ANSWER_MS);
       return true;
     },
   };

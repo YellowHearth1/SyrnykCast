@@ -1,7 +1,8 @@
 // A viewer whose network goes away for some seconds and comes back with another address, as when a router
 // reconnects or a phone leaves Wi-Fi: every connection made before is dead for good, and nobody says so.
 // The picture must come back by itself within seconds. Everything of the viewer goes through doors made
-// here, one for the site and one for the video. Chromium only: `node lost-network.mjs`.
+// here, one for the site and one for the video. Then the streamer's program falls silent instead, as when
+// its network goes: the page says why the picture stands. Chromium only: `node lost-network.mjs`.
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createSocket } from 'node:dgram';
 import { connect, createServer } from 'node:net';
@@ -17,6 +18,8 @@ import { check, publishTestVideo, removeFolder, startProcess, until } from './su
  * the page connects anew.
  */
 const BREAKS = [[3, 8], [10, 15]];
+/** The chat's connection dies with the network too, and its own silence would show only after a minute. */
+const CHAT_BACK_MS = 20_000;
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.env.PORT || 18870);
@@ -75,6 +78,16 @@ videoDoor.on('message', (packet, from) => {
   one.out.send(packet, videoPort, address);
 });
 
+/** The streamer writes into the chat from a network that is well. */
+function say(headers, text) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${sitePort}/api/v1/ws`, { headers: { Cookie: headers.Cookie, Origin: base } });
+    socket.onopen = () => socket.send(JSON.stringify({ t: 'send', text }));
+    socket.onmessage = ({ data }) => { if (JSON.parse(data).t === 'sent') { socket.close(); resolve(); } };
+    socket.onerror = () => reject(new Error('the message was not written'));
+  });
+}
+
 const frames = (page) => page.evaluate(() => document.querySelector('#video').getVideoPlaybackQuality().totalVideoFrames);
 /** Waits until the picture moves and says how long that took, in seconds. */
 async function moves(page, limit) {
@@ -99,7 +112,7 @@ try {
   check(setup.ok, `setup failed: ${setup.status}`);
   headers.Cookie = setup.headers.get('set-cookie').split(';')[0];
   const { stream_key: key } = await (await fetch(`${direct}/api/v1/admin/overview`, { headers })).json();
-  publishTestVideo((program, args, options) => startProcess(children, program, args, options), direct, key);
+  const broadcaster = publishTestVideo((program, args, options) => startProcess(children, program, args, options), direct, key);
 
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
     ignoreDefaultArgs: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
@@ -118,7 +131,29 @@ try {
     console.log(`Мережі не було ${seconds} с: картинка вернулася за ${took.toFixed(1)} с.`);
     check(took <= limit, `after ${seconds} s without a network the picture took ${took.toFixed(1)} s to come back`);
     check(await page.locator('[data-fallback]:visible').count() === 0, 'the direct way is taken again, not the backup one');
+    const word = `Після ${seconds} с без мережі`;
+    await say(headers, word);
+    const asked = Date.now();
+    await page.waitForSelector(`.messages .msg:has-text("${word}")`, { timeout: CHAT_BACK_MS });
+    console.log(`Чат показав нове повідомлення за ${((Date.now() - asked) / 1000).toFixed(1)} с.`);
   }
+
+  // The streamer's side: the connection stays, so the picture goes on as soon as something comes again.
+  await page.reload();
+  await moves(page, 60);
+  await page.waitForSelector('#chat[data-connected]');
+  await page.evaluate(() => { const Real = RTCPeerConnection; window.made = 0; window.RTCPeerConnection = class extends Real { constructor(...all) { super(...all); window.made += 1; } }; });
+  broadcaster.kill('SIGSTOP');
+  const stopped = Date.now();
+  await page.waitForSelector('#player-message:has-text("обірвався")', { timeout: 8000 });
+  console.log(`Стример замовк: сторінка сказала про це за ${((Date.now() - stopped) / 1000).toFixed(1)} с.`);
+  check(await page.locator('#live-pill').isHidden(), 'the page still says the channel is live');
+  broadcaster.kill('SIGCONT');
+  const took = await moves(page, 20);
+  console.log(`Стримера знову чути: картинка пішла за ${took.toFixed(1)} с.`);
+  await page.waitForSelector('#player-message', { state: 'hidden', timeout: 5000 });
+  await page.waitForSelector('#live-pill:not([hidden])');
+  check(await page.evaluate(() => window.made) === 0, 'the player connected anew though its connection was alive');
 } catch (error) {
   console.error(`lost network: ${error.message}`);
   process.exitCode = 1;

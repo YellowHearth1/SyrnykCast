@@ -32,8 +32,8 @@ function showConnections() {
 }
 
 function showStatus(status) {
-  $('#live').textContent = status.live ? 'НАЖИВО' : status.returning ? 'ЧЕКАЄМО НА OBS' : 'НЕ В ЕТЕРІ';
-  $('#live').classList.toggle('on', status.live);
+  $('#live').textContent = status.returning ? 'ЧЕКАЄМО НА OBS' : status.live ? 'НАЖИВО' : 'НЕ В ЕТЕРІ';
+  $('#live').classList.toggle('on', status.live && !status.returning);
   $('#viewers').textContent = status.live ? `${status.viewers} на сайті` : '';
   for (const [id, value] of [['#title', status.title], ['#game', status.game], ['#game-url', status.game_url]]) {
     if (document.activeElement !== $(id)) $(id).value = value;

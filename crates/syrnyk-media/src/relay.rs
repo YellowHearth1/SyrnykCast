@@ -5,6 +5,7 @@
 //! The session handling follows the single-socket design of str0m's `chat` example
 //! (<https://github.com/algesten/str0m>, MIT).
 
+use crate::first_path::FirstPath;
 use crate::one_session::alone;
 use crate::repeat_sound::{LOOK_EVERY, RepeatedSound};
 use crate::restream::{RestreamFrame, RestreamLink, SourceFrame};
@@ -44,11 +45,20 @@ const MAX_IDLE_EMPTY: Duration = Duration::from_secs(1);
 /// Looking asks every connection, and thousands of packets a second arrive over UDP during a
 /// broadcast: after each of them, a few hundred silent connections cost more than the video.
 const TCP_POLL: Duration = Duration::from_millis(2);
+/// Addresses one connection may come from in its lifetime. A browser checks a path from each of its
+/// networks, and a phone on the move changes them; more than this is nobody's browser.
+const MOST_ADDRESSES: usize = 64;
+/// Tracks one offer may have. A page asks for the picture and the sound, and OBS sends the same two;
+/// the library goes through every track at each step of the connection.
+const MOST_TRACKS: usize = 8;
 /// How often finished sessions are cleared away and the state is told, whatever the number of
 /// packets: both look at every session.
 const TIDY_EVERY: Duration = Duration::from_millis(20);
 /// The longest a session goes without a look at its clock, should it ask for none.
 const LONGEST_REST: Duration = Duration::from_secs(1);
+/// How long nothing comes from a connected OBS before viewers are told why the picture stands. The
+/// connection itself counts as lost only after some 14 seconds, for it may still come back.
+pub const SILENT_AFTER: Duration = Duration::from_secs(3);
 /// A forwarder's layer silent this long, while others come, counts as gone.
 const LAYER_GONE: Duration = Duration::from_secs(3);
 /// Keyframe requests sent to OBS at most this often per layer.
@@ -247,8 +257,12 @@ fn send_buffer_packets(strongest_kbps: u32) -> usize {
 /// Public state of the relay.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayStatus {
-    /// OBS is connected and sending.
+    /// OBS is connected.
     pub live: bool,
+    /// OBS is connected, but nothing has come from it for [`SILENT_AFTER`]: its network or computer
+    /// went away without a word, and the picture stands still.
+    #[serde(default)]
+    pub silent: bool,
     /// When the current broadcast started, Unix milliseconds.
     pub live_since_ms: Option<u64>,
     /// Connected viewers.
@@ -565,6 +579,10 @@ struct Session {
     /// so that what came of it goes out.
     due: Option<Instant>,
     connected: bool,
+    /// Where this connection's packets have come from, [`MOST_ADDRESSES`] at most.
+    addresses: Vec<SocketAddr>,
+    /// Lets the handshake be answered before the browser has picked a path.
+    first_path: FirstPath,
     /// Where a viewer's request came from, when the server told the relay.
     from: Option<IpAddr>,
     video_mid: Option<Mid>,
@@ -603,6 +621,8 @@ impl Session {
             created: Instant::now(),
             due: None,
             connected: false,
+            addresses: Vec::new(),
+            first_path: FirstPath::default(),
             from: None,
             video_mid: None,
             audio_mid: None,
@@ -708,6 +728,32 @@ impl Session {
         });
         self.broken = done.is_none();
         done
+    }
+
+    /// Whether a packet from this address is taken. The library remembers every address a connection
+    /// was checked from and goes through them all at each check, on the thread that sends the video to
+    /// everybody: thousands of them, sent by one viewer, would hold the picture up for the rest.
+    fn may_come_from(&mut self, source: SocketAddr) -> bool {
+        if self.addresses.contains(&source) {
+            return true;
+        }
+        if self.addresses.len() == MOST_ADDRESSES {
+            return false;
+        }
+        self.addresses.push(source);
+        true
+    }
+
+    /// The check that picks the path this packet came by, when the handshake begins before the
+    /// browser has picked one (`FirstPath`).
+    fn first_choice(&mut self, datagram: &[u8], input: &Input<'_>) -> Option<Vec<u8>> {
+        let Input::Receive(_, way) = input else {
+            return None;
+        };
+        let rtc = &mut self.rtc;
+        self.first_path.pick(datagram, way.source, way.proto, || {
+            rtc.direct_api().local_ice_credentials().pass
+        })
     }
 
     fn is_alive(&self) -> bool {
@@ -1073,6 +1119,8 @@ struct Relay {
     actions: VecDeque<Action>,
     next_id: u64,
     live_since_ms: Option<u64>,
+    /// When the last picture or sound came from OBS, or OBS connected.
+    last_heard: Instant,
     last_stats: Instant,
     next_deadline: Instant,
     /// When the TCP connections are looked at next; see [`TCP_POLL`].
@@ -1161,6 +1209,27 @@ fn called_name(datagram: &[u8]) -> Option<String> {
     Some(message.split_username()?.0.to_owned())
 }
 
+/// Whether an offer has more tracks than anything that plays or broadcasts asks for.
+fn too_many_tracks(offer: &str) -> bool {
+    offer.lines().filter(|line| line.starts_with("m=")).count() > MOST_TRACKS
+}
+
+/// Another packet by the way this one came.
+fn same_way<'a>(input: &Input<'_>, packet: &'a [u8]) -> Option<Input<'a>> {
+    let Input::Receive(now, way) = input else {
+        return None;
+    };
+    Some(Input::Receive(
+        *now,
+        Receive {
+            proto: way.proto,
+            source: way.source,
+            destination: way.destination,
+            contents: packet.try_into().ok()?,
+        },
+    ))
+}
+
 /// True for a layer the server made rather than OBS.
 fn is_server_layer(rid: Option<Rid>) -> bool {
     rid.is_some_and(|rid| SERVER_RIDS.iter().any(|server| Rid::from(*server) == rid))
@@ -1194,6 +1263,7 @@ impl Relay {
             actions: VecDeque::new(),
             next_id: 1,
             live_since_ms: None,
+            last_heard: Instant::now(),
             last_stats: Instant::now(),
             next_deadline: Instant::now(),
             next_tcp: Instant::now(),
@@ -1375,6 +1445,9 @@ impl Relay {
         offer: &str,
         strongest_kbps: u32,
     ) -> Result<(Rtc, String), RelayError> {
+        if too_many_tracks(offer) {
+            return Err(RelayError::BadOffer);
+        }
         let offer = SdpOffer::from_sdp_string(offer).map_err(|_| RelayError::BadOffer)?;
         let mut rtc = Rtc::builder()
             .set_ice_lite(true)
@@ -1438,11 +1511,22 @@ impl Relay {
         };
         let session = &mut self.sessions[index];
         if self.routes.get(&source) != Some(&session.id) {
+            if !session.may_come_from(source) {
+                return;
+            }
             self.routes.insert(source, session.id);
         }
-        let (socket, batch, tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
+        let (socket, batch, mut tcp) = (&self.socket, &mut self.batch, self.tcp.as_mut());
         let actions = &mut self.actions;
         let deadline = session.step(|session| {
+            if let Some(choice) = session.first_choice(datagram, &input) {
+                if let Some(input) = same_way(&input, &choice)
+                    && session.rtc.handle_input(input).is_err()
+                {
+                    session.rtc.disconnect();
+                }
+                drive(session, socket, batch, tcp.as_deref_mut(), actions);
+            }
             if session.rtc.handle_input(input).is_err() {
                 session.rtc.disconnect();
             }
@@ -1560,6 +1644,7 @@ impl Relay {
         while let Some(action) = self.actions.pop_front() {
             match action {
                 Action::Frame(frame) => {
+                    self.last_heard = Instant::now();
                     self.deliver(&frame);
                     wrote = true;
                 }
@@ -1857,7 +1942,10 @@ impl Relay {
             self.end_restreams();
         }
         match (live, self.live_since_ms) {
-            (true, None) => self.live_since_ms = Some(unix_ms()),
+            (true, None) => {
+                self.live_since_ms = Some(unix_ms());
+                self.last_heard = now;
+            }
             (false, Some(_)) => self.live_since_ms = None,
             _ => {}
         }
@@ -1948,6 +2036,7 @@ impl Relay {
             .collect();
         let status = RelayStatus {
             live,
+            silent: live && self.last_heard.elapsed() >= SILENT_AFTER,
             live_since_ms: self.live_since_ms,
             viewers: self
                 .sessions
@@ -2034,6 +2123,7 @@ fn layer_for(quality: QualityChoice, ranked: &[(Option<Rid>, u32)]) -> Option<Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use str0m::ice::TransId;
 
     /// Packets sent in batches arrive as the same datagrams, in order, whether or not this
     /// system can split them; a shorter one closes a batch and another viewer starts a new one.
@@ -2216,6 +2306,201 @@ mod tests {
         relay.housekeeping();
         assert_eq!((relay.names.len(), relay.routes.len()), (1, 0));
         assert_eq!(whose(&relay, &second), None);
+    }
+
+    /// An offer is a stranger's text of up to 64 KiB, which is room for hundreds of short tracks.
+    #[test]
+    fn an_offer_of_many_tracks_is_refused() {
+        let offer = viewer_offer();
+        assert!(!too_many_tracks(&offer));
+        let (_, tracks) = offer.split_once("m=").unwrap();
+        let more = format!("{offer}{}", format!("m={tracks}").repeat(MOST_TRACKS));
+        assert!(too_many_tracks(&more));
+
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let mut answer = |offer: &str| {
+            relay
+                .start_session(Role::Viewer, offer, QualityChoice::High, None)
+                .map(|started| started.id)
+        };
+        assert!(matches!(answer(&more), Err(RelayError::BadOffer)));
+        assert!(answer(&offer).is_ok());
+    }
+
+    /// A picture that stands still because OBS went away without a word is told from a broadcast that
+    /// goes on, long before the connection itself counts as lost.
+    #[test]
+    fn a_silent_broadcaster_is_noticed_before_its_connection_ends() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, told) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        relay.last_heard = Instant::now() - SILENT_AFTER;
+        relay.housekeeping();
+        assert!(!told.borrow().silent, "nobody broadcasts");
+        relay
+            .start_session(
+                Role::Publisher,
+                &broadcaster_offer(),
+                QualityChoice::High,
+                None,
+            )
+            .unwrap();
+        relay.sessions[0].connected = true;
+        relay.housekeeping();
+        let state = told.borrow().clone();
+        assert!(state.live && !state.silent, "it has just connected");
+        relay.last_heard = Instant::now() - SILENT_AFTER;
+        relay.housekeeping();
+        let state = told.borrow().clone();
+        assert!(state.live && state.silent);
+    }
+
+    /// Anybody may open the player, and whoever has a connection can check its path from any number
+    /// of addresses. The library keeps every one of them and goes through them all at each check.
+    #[test]
+    fn one_connection_comes_from_few_addresses() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let offer = viewer_offer();
+        relay
+            .start_session(Role::Viewer, &offer, QualityChoice::High, None)
+            .unwrap();
+        let theirs = offer
+            .lines()
+            .find_map(|line| line.strip_prefix("a=ice-ufrag:"))
+            .unwrap()
+            .trim();
+        let ours = relay.sessions[0].rtc.direct_api().local_ice_credentials();
+        let hmac = str0m::crypto::from_feature_flags().sha1_hmac_provider;
+        let check = || {
+            let name = format!("{}:{theirs}", ours.ufrag);
+            let mut packet = vec![0; 300];
+            let length = StunMessage::binding_request(&name, TransId::new(), true, 7, 100, false)
+                .to_bytes(Some(ours.pass.as_bytes()), &mut packet, |key, parts| {
+                    hmac.sha1_hmac(key, parts)
+                })
+                .unwrap();
+            packet.truncate(length);
+            packet
+        };
+        let from = |port: u16| SocketAddr::from(([192, 0, 2, 1], port));
+        for port in 1000..21_000 {
+            relay.on_packet(&check(), from(port), Protocol::Udp);
+        }
+        assert_eq!(relay.routes.len(), MOST_ADDRESSES);
+        assert_eq!(relay.sessions[0].addresses.len(), MOST_ADDRESSES);
+        // Another connection took the first address for a while; this one comes back to it all the same.
+        relay.routes.insert(from(1000), 99);
+        relay.on_packet(&check(), from(1000), Protocol::Udp);
+        assert_eq!(relay.routes[&from(1000)], relay.sessions[0].id);
+    }
+
+    /// On a long way Chromium names the path it picked a second after it began the handshake. The
+    /// answer must not wait for that: here the browser never names a path at all.
+    #[test]
+    fn the_handshake_is_answered_before_the_browser_picks_a_path() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let relay_address = socket.local_addr().unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: relay_address,
+            announce: relay_address,
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let browser = UdpSocket::bind("127.0.0.1:0").unwrap();
+        browser
+            .set_read_timeout(Some(Duration::from_millis(5)))
+            .unwrap();
+        let address = browser.local_addr().unwrap();
+        let mut client = Rtc::builder()
+            .clear_codecs()
+            .enable_h264(true)
+            .build(Instant::now());
+        client.add_local_candidate(Candidate::host(address, "udp").unwrap());
+        let mut change = client.sdp_api();
+        change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let (offer, pending) = change.apply().unwrap();
+        let started = relay
+            .start_session(
+                Role::Viewer,
+                &offer.to_sdp_string(),
+                QualityChoice::High,
+                None,
+            )
+            .unwrap();
+        let answer = str0m::change::SdpAnswer::from_sdp_string(&started.answer).unwrap();
+        client.sdp_api().accept_answer(pending, answer).unwrap();
+
+        let (mut connected, mut withheld) = (false, 0);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !connected && Instant::now() < end {
+            loop {
+                match client.poll_output().unwrap() {
+                    Output::Transmit(packet) => {
+                        let picks = StunMessage::parse(&packet.contents)
+                            .is_ok_and(|message| message.use_candidate());
+                        if picks {
+                            withheld += 1;
+                        } else {
+                            relay.on_packet(&packet.contents, address, Protocol::Udp);
+                        }
+                    }
+                    Output::Event(event) => connected |= matches!(event, Event::Connected),
+                    Output::Timeout(_) => break,
+                }
+            }
+            let mut packet = [0; 2000];
+            let now = Instant::now();
+            match browser.recv_from(&mut packet) {
+                Ok((length, source)) => {
+                    let contents = packet[..length].try_into().unwrap();
+                    client
+                        .handle_input(Input::Receive(
+                            now,
+                            Receive {
+                                proto: Protocol::Udp,
+                                source,
+                                destination: address,
+                                contents,
+                            },
+                        ))
+                        .unwrap();
+                }
+                Err(_) => client.handle_input(Input::Timeout(Instant::now())).unwrap(),
+            }
+            relay.tick(Instant::now());
+        }
+        assert!(connected, "the handshake waited for the browser's choice");
+        assert!(withheld > 0, "the browser did pick a path, unheard");
+        assert!(relay.sessions[0].connected);
     }
 
     /// A real offer damaged at random: lines dropped, doubled or swapped, numbers made huge,

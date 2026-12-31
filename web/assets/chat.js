@@ -594,8 +594,8 @@ export class Chat {
   }
 
   async start() {
-    await this.loadEmotes();
-    // The history loads once the connection listens (see `connect`), not before it.
+    // The history loads once the connection listens (see `connect`) and is drawn once the emotes are known.
+    this.emotesKnown = this.loadEmotes();
     this.connect();
     this.loadPoints();
     this.loadVotes();
@@ -607,6 +607,7 @@ export class Chat {
       setInterval(refresh, POINTS_REFRESH_MS);
       document.addEventListener('visibilitychange', refresh);
     }
+    await this.emotesKnown;
   }
 
   /** Shows the points button when the channel has rewards; for signed-in viewers it carries the balance. */
@@ -654,7 +655,7 @@ export class Chat {
   async loadHistory() {
     const waiting = [];
     this.waiting = waiting;
-    const messages = await api('/api/v1/chat/history?limit=100').catch(() => null);
+    const [messages] = await Promise.all([api('/api/v1/chat/history?limit=100').catch(() => null), this.emotesKnown]);
     // After a reconnect a newer load draws instead; the frames it waits for are its own.
     if (this.waiting !== waiting) return;
     this.waiting = null;

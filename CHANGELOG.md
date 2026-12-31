@@ -10,6 +10,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 [README](README.md) describes. Added most recently:
 
 - **A short break in OBS** no longer splits the stream: the site waits and goes on with the same broadcast.
+  When the streamer's internet goes away, viewers learn of it in 3 seconds instead of 14 seconds of a still picture.
 - **Donatello donations:** the video of a donation plays through the queue of requests, and a subscription payment is
   called monthly.
 - **Backups** every day and before an update that changes the database, with a way back from the panel. Recordings and the
@@ -42,7 +43,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Badges in the site's chat:** the same constructor as for the chat in OBS moves, resizes and turns them.
 - **Cards under the stream** go anywhere: a constructor gives every card and panel a width, a column and room above.
 - **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
-  Each of them joining the video no longer holds it up for those who already watch.
+  Each of them joining the video no longer holds it up for those who already watch. With 500 viewers the site takes a
+  megabit less of the connection.
 - **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
 - **A viewer's bad network:** when it loses data, the quality no longer falls for nothing, the picture hardly stops and
   lost sound comes a second time. On a narrow connection the stops every half a minute are gone.
@@ -52,9 +54,11 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A busy chat** no longer slows a viewer's weak computer or phone down, and the logos of Twitch and YouTube in the
   messages are not asked of the server each time anew. A phone's keyboard no longer hides the last messages, and
   a message that came by two ways is shown once.
+- **The first picture** comes sooner to a viewer who is far from the server or on a mobile network: 2.4 seconds after
+  the page is opened instead of 4 with 150 ms to the server and back, 1.4 instead of 3.1 when the page is opened again.
 - **A changing home address:** the domain follows a new address within a minute or two instead of up to ten.
 - **A connection that dies without a word** (the router reconnected, the phone slept) no longer leaves the chat standing: it
-  comes back by itself, and what was written and did not get through stays in the box. The chat and the alerts in OBS
+  comes back by itself within seconds, together with the video, and what was written and did not get through stays in the box. The chat and the alerts in OBS
   show what they missed in the last 10 minutes. The server's connection to the YouTube chat comes back the same way:
   before, it stayed silent after such a break until a restart.
 - **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
@@ -63,3 +67,4 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   is no room to keep them.
 - **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
 - **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.
+  A viewer who overloads the server on purpose from their connection does not slow the video down for the rest either.
