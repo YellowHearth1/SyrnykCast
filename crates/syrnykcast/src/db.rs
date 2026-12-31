@@ -91,12 +91,12 @@ pub enum DbError {
     Worker,
 }
 
-/// Only the account running the server may read the database. SQLite gives its `-wal` and `-shm`
-/// files the mode of the main file, so protecting that one first covers new companions too.
 /// How many statements each connection keeps compiled (`prepare_cached`): the ones every page, message
 /// and donation runs. Compiling one takes longer than reading a row by its key.
 const KEPT_STATEMENTS: usize = 64;
 
+/// Only the account running the server may read the database. SQLite gives its `-wal` and `-shm`
+/// files the mode of the main file, so protecting that one first covers new companions too.
 const PRIVATE_FILE_MODE: u32 = 0o600;
 
 fn protect_files(path: &Path) -> std::io::Result<()> {

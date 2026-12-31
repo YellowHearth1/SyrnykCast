@@ -177,6 +177,17 @@ Every sum on numbers and every cut of a text that the compiler cannot check by i
 - **Numbers from other services.** The lifetime of a key and the dates in answers from Twitch, YouTube and sign-in servers
   do not overflow either.
 
+## Check of 31 December 2026
+
+- **Rights on every address.** The test `every_address_refuses_those_without_the_right`
+  (`crates/syrnykcast/tests/rights.rs`) takes the addresses from the server's code and asks each one that changes
+  something or stands under `/api/v1/admin/` or `/api/v1/mod/` as a guest, as a viewer without roles and from the owner's
+  browser on another site. Only the addresses listed in the test itself do not refuse, and beside each the list says what
+  guards it instead of a sign-in. A new address without a check of rights stops the tests. No gaps were found.
+- **Broken requests.** 573 real requests from the tests (203 addresses) were sent 39 thousand times as the owner with
+  something wrong in the body: another type, huge numbers, control characters, thousands of characters, extra and missing
+  fields. There were no server errors, the site starts after them, and the pages and every section of the panel open.
+
 ## What remains a risk
 
 - The home IP address is visible through DNS and WebRTC. Only a VPS can hide it.
