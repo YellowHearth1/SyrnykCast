@@ -70,7 +70,8 @@ impl BroadcastState {
 pub struct PublicStatus {
     /// Broadcasting now.
     pub live: bool,
-    /// The connection with OBS broke and the broadcast waits for it to come back.
+    /// The connection with OBS broke and the broadcast waits for it to come back. Together with `live`,
+    /// OBS still counts as connected, but nothing comes from it and the picture stands still.
     pub returning: bool,
     /// Title.
     pub title: String,
@@ -114,8 +115,11 @@ pub fn public_status(app: &App) -> PublicStatus {
     let started = now.and_then(|(started, _)| u64::try_from(started).ok());
     PublicStatus {
         live: relay.live,
-        returning: !relay.live
-            && waits_for_obs(now, app.broadcast.stopped_lately(), reconnect_wait(app)),
+        returning: if relay.live {
+            relay.silent
+        } else {
+            waits_for_obs(now, app.broadcast.stopped_lately(), reconnect_wait(app))
+        },
         title: site.stream_title.clone(),
         game: site.game_title.clone(),
         game_url: site.game_url.clone(),

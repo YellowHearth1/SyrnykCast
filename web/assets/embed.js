@@ -43,7 +43,7 @@ function setupFullscreen() {
 async function refresh(carried) {
   const status = carried || await api('/api/v1/status').catch(() => null);
   if (status) {
-    $('#live-pill').hidden = !status.live;
+    $('#live-pill').hidden = !status.live || status.returning;
     $('#live-pill').textContent = t('live');
     site.textContent = status.live && status.title ? status.title : t('embedOpenSite');
     site.title = t('embedOpenSite');

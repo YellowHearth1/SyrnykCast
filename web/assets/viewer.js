@@ -225,14 +225,16 @@ function showQualities(status) {
 
 function showStatus(status) {
   const live = $('#live');
-  live.textContent = status.live ? t('live') : t(status.returning ? 'reconnecting' : 'offline');
-  live.classList.toggle('on', status.live);
+  // OBS may still count as connected while nothing comes from it (`returning` together with `live`).
+  const onAir = status.live && !status.returning;
+  live.textContent = t(status.returning ? 'reconnecting' : status.live ? 'live' : 'offline');
+  live.classList.toggle('on', onAir);
   $('.channel-avatar-wrap').classList.toggle('is-live', status.live);
   const viewers = count(status.viewers, 'viewers');
   $('#viewers').textContent = viewers;
   $('#viewers-stat').hidden = !status.live;
   $('#live-pill').textContent = t('live');
-  $('#live-pill').hidden = !status.live;
+  $('#live-pill').hidden = !onAir;
   $('#viewer-pill-count').textContent = String(status.viewers);
   $('#viewer-pill').hidden = !status.live;
   $('#viewer-pill').title = viewers;
@@ -247,7 +249,7 @@ function showStatus(status) {
   showGame(status);
   const next = $('#next-stream');
   next.hidden = status.live || status.returning || !next.dataset.ready;
-  if (status.live) player.setLive(true);
+  if (status.live) player.setLive(true, status.returning);
   showRewind(status.live);
 }
 

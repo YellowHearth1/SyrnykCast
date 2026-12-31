@@ -10,6 +10,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 [README](README.md) describes. Added most recently:
 
 - **A short break in OBS** no longer splits the stream: the site waits and goes on with the same broadcast.
+  When the streamer's internet goes away, viewers learn of it in 3 seconds instead of 14 seconds of a still picture.
 - **Donatello donations:** the video of a donation plays through the queue of requests, and a subscription payment is
   called monthly.
 - **Backups** every day and before an update that changes the database, with a way back from the panel. Recordings and the
