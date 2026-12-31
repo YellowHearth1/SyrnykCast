@@ -73,11 +73,14 @@ export class Player {
     if ('ResizeObserver' in window) new ResizeObserver(() => this.fitScreen()).observe(video);
   }
 
-  setLive(live, returning = false) {
+  setLive(live, returning = false, run = '') {
     this.frame?.classList.toggle('offline', !live);
     // The connection stays while OBS is silent, so the picture goes on the moment OBS is heard again.
     const silent = live && returning;
     if (silent !== this.silent) { this.silent = silent; this.show(this.said); }
+    // The server was started anew and OBS is back already. The connection with the old one looks open for
+    // some seconds more, and nothing comes through it.
+    if (live && this.wanted && this.run && run && this.run !== run) { this.stop(); this.connect(); }
     if (live && !this.wanted) { this.wanted = true; this.failures = 0; this.fellBack = false; this.forgetDecoder(); this.connect(); }
     if (!live) { this.wanted = false; this.fellBack = false; this.stop(); this.show(t(returning ? 'returning' : 'waiting')); }
   }
@@ -123,6 +126,7 @@ export class Player {
     clearInterval(this.statsTimer);
     if (this.resource) fetch(this.resource, { method: 'DELETE', signal: AbortSignal.timeout?.(ANSWER_MS) }).catch(() => {});
     this.resource = null;
+    this.run = '';
     this.sentQuality = '';
     this.attempt = null;
     this.pc?.close();
@@ -207,6 +211,7 @@ export class Player {
       if (response.status === 401) { this.stop(); this.locked = true; this.show(t('signInToWatch')); return; }
       if (!response.ok) throw new Error('whep');
       this.resource = response.headers.get('Location');
+      this.run = response.headers.get('X-Server-Run') || '';
       await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
       this.sendQuality();
     } catch {

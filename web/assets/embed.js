@@ -51,7 +51,7 @@ async function refresh(carried) {
     const { layers, reason } = playableLayers(status);
     player.setUnplayable(reason);
     if (status.live) player.setLayers(layers);
-    player.setLive(status.live, status.returning);
+    player.setLive(status.live, status.returning, status.run);
   }
   setTimeout(() => refresh(), STATUS_MS * (0.75 + Math.random() * 0.5));
 }

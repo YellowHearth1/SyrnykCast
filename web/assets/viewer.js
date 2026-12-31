@@ -249,7 +249,7 @@ function showStatus(status) {
   showGame(status);
   const next = $('#next-stream');
   next.hidden = status.live || status.returning || !next.dataset.ready;
-  if (status.live) player.setLive(true, status.returning);
+  if (status.live) player.setLive(true, status.returning, status.run);
   showRewind(status.live);
 }
 
