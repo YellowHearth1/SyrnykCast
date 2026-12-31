@@ -8461,6 +8461,18 @@ async fn a_page_learns_that_the_site_is_there_and_that_its_message_was_taken() {
         answer["t"], "error",
         "a refused message is not said to be sent"
     );
+    // A page that doubts its connection asks, and anybody gets the answer, signed in or not.
+    let mut guest = Browser::new(&h.base).socket().await;
+    expect(&mut guest, |frame| frame["t"] == "beat").await;
+    guest
+        .send(Message::Text(json!({ "t": "beat" }).to_string().into()))
+        .await
+        .unwrap();
+    let answer = expect(&mut guest, |frame| {
+        frame["t"] == "beat" || frame["t"] == "error"
+    })
+    .await;
+    assert_eq!(answer["t"], "beat");
 }
 
 /// No message breaks the server or a page (В-700, В-701): the site's own setting decides how long a

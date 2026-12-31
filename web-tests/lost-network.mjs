@@ -18,6 +18,8 @@ import { check, publishTestVideo, removeFolder, startProcess, until } from './su
  * the page connects anew.
  */
 const BREAKS = [[3, 8], [10, 15]];
+/** The chat's connection dies with the network too, and its own silence would show only after a minute. */
+const CHAT_BACK_MS = 20_000;
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.env.PORT || 18870);
@@ -76,6 +78,16 @@ videoDoor.on('message', (packet, from) => {
   one.out.send(packet, videoPort, address);
 });
 
+/** The streamer writes into the chat from a network that is well. */
+function say(headers, text) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${sitePort}/api/v1/ws`, { headers: { Cookie: headers.Cookie, Origin: base } });
+    socket.onopen = () => socket.send(JSON.stringify({ t: 'send', text }));
+    socket.onmessage = ({ data }) => { if (JSON.parse(data).t === 'sent') { socket.close(); resolve(); } };
+    socket.onerror = () => reject(new Error('the message was not written'));
+  });
+}
+
 const frames = (page) => page.evaluate(() => document.querySelector('#video').getVideoPlaybackQuality().totalVideoFrames);
 /** Waits until the picture moves and says how long that took, in seconds. */
 async function moves(page, limit) {
@@ -119,6 +131,11 @@ try {
     console.log(`Мережі не було ${seconds} с: картинка вернулася за ${took.toFixed(1)} с.`);
     check(took <= limit, `after ${seconds} s without a network the picture took ${took.toFixed(1)} s to come back`);
     check(await page.locator('[data-fallback]:visible').count() === 0, 'the direct way is taken again, not the backup one');
+    const word = `Після ${seconds} с без мережі`;
+    await say(headers, word);
+    const asked = Date.now();
+    await page.waitForSelector(`.messages .msg:has-text("${word}")`, { timeout: CHAT_BACK_MS });
+    console.log(`Чат показав нове повідомлення за ${((Date.now() - asked) / 1000).toFixed(1)} с.`);
   }
 
   // The streamer's side: the connection stays, so the picture goes on as soon as something comes again.
