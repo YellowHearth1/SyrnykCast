@@ -36,3 +36,25 @@ test('a site that is not there is told as one, however many ask', async () => {
   assert.deepEqual(await Promise.all([siteAnswers(), siteAnswers()]), [false, false]);
   assert.equal(asked, 1);
 });
+
+test('pictures on their way let their connections go and are asked for again once the site answers', async () => {
+  site(0);
+  const picture = (complete, attributes) => ({
+    complete, attributes,
+    hasAttribute: (name) => name in attributes,
+    getAttribute: (name) => attributes[name],
+    setAttribute: (name, value) => { attributes[name] = value; },
+    removeAttribute: (name) => { delete attributes[name]; },
+  });
+  const [there, coming, changed] = [
+    picture(true, { src: '/a.png' }), picture(false, { src: '/b.png', srcset: '/b.png 1x, /b@2x.png 2x' }), picture(false, { src: '/c.png' })];
+  globalThis.document = { images: [there, coming, changed] };
+  died();
+  assert.deepEqual([there, coming, changed].map((one) => one.attributes), [{ src: '/a.png' }, {}, {}]);
+  changed.setAttribute('src', '/d.png');
+  assert.equal(await siteAnswers(), true);
+  await new Promise((resolve) => { setTimeout(resolve); });
+  assert.deepEqual(coming.attributes, { srcset: '/b.png 1x, /b@2x.png 2x', src: '/b.png' });
+  assert.deepEqual(changed.attributes, { src: '/d.png' });
+  delete globalThis.document;
+});

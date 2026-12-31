@@ -32,10 +32,18 @@ let browser = null;
 /** How long an answer of the server is on its way. */
 const WAY_MS = 150;
 
+/** Six pictures that hang hold every connection a browser keeps to a site. */
+let picturesAsked = null;
+const sixPictures = new Promise((resolve) => { picturesAsked = resolve; });
+
 const door = createServer((from) => {
   const to = connect(serverPort, '127.0.0.1');
-  const way = { from, to, dead: false };
+  const way = { from, to, dead: false, picture: false };
   passing.add(way);
+  from.on('data', (data) => {
+    way.picture = data.includes('?on-its-way');
+    if ([...passing].filter((one) => one.picture && !one.dead).length === 6) picturesAsked();
+  });
   const pass = (one, other, wayMs = 0) => {
     const go = (data) => { if (!way.dead) other.write(data); };
     one.on('data', (data) => { if (wayMs) setTimeout(go, wayMs, data); else go(data); });
@@ -77,6 +85,14 @@ try {
   const overlay = await context.newPage();
   await overlay.clock.install();
   await overlay.goto(`${base}/chat-overlay`);
+  // A page with pictures on their way, as in a chat full of emotes, and with no service worker to end them.
+  const plain = await browser.newContext({ locale: 'uk-UA', serviceWorkers: 'block' });
+  await plain.addCookies([cookie]);
+  const pictures = await plain.newPage();
+  watchConsole(pictures, engineName, problems);
+  await pictures.goto(base);
+  await pictures.locator('[data-connected=true]').first().waitFor();
+  await pictures.waitForLoadState('networkidle');
   await page.goto(base);
   await page.locator('[data-connected=true]').first().waitFor();
   const input = page.locator('.composer input').first();
@@ -84,8 +100,19 @@ try {
   await write('Перше');
   await until('the first message', async () => (await said(page)).join() === 'Перше');
   await until('the first message in OBS', async () => (await overlay.content()).includes('Перше'));
+  await pictures.evaluate(() => {
+    const box = document.createElement('div');
+    box.style.position = 'fixed';
+    for (const name of ['owner', 'owner@2x', 'moderator', 'moderator@2x', 'bot', 'bot@2x']) {
+      box.append(Object.assign(document.createElement('img'), { src: `/assets/badges/${name}.png?on-its-way` }));
+    }
+    document.body.append(box);
+  });
+  await sixPictures;
   // Answered messages are forgotten: none of them comes back later.
   killConnections();
+  await pictures.locator('.composer input').first().fill('Третє');
+  await pictures.locator('.composer input').first().press('Enter');
   await write('Друге');
   check((await input.inputValue()) === '', 'the box empties at once');
   await until('the message back in the box', async () => (await input.inputValue()) === 'Друге', 40_000);
@@ -93,6 +120,9 @@ try {
   check(note.includes('не дійшло'), `the page says what happened: ${note}`);
   await page.locator('[data-connected=true]').first().waitFor();
   check((await said(page)).join() === 'Перше', 'nothing is shown that was not said');
+  await until('the message back beside the pictures', async () => (await pictures.locator('.composer input').first().inputValue()) === 'Третє', 20_000);
+  await until('the pictures that were on their way', () => pictures.evaluate(() => [...document.querySelectorAll('img[src$=on-its-way]')]
+    .filter((picture) => picture.complete && picture.naturalWidth).length === 6));
   await input.press('Enter');
   await until('the second message', async () => (await said(page)).join() === 'Перше,Друге');
 
