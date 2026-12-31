@@ -432,7 +432,12 @@ export class Chat {
     // A phone's keyboard, a quoted message or a strip above the box takes room from the list, and a
     // picture or a font that comes late makes a message taller: the newest one stays in view, as
     // long as the viewer follows it.
-    this.sizes = new ResizeObserver(() => { if (this.pinned) this.scrollDown(); });
+    // The next frame scrolls: messages that come into view here would have to be measured again,
+    // and the browser reports such a circle as an error of the page.
+    this.sizes = new ResizeObserver(() => {
+      cancelAnimationFrame(this.scrolling);
+      this.scrolling = requestAnimationFrame(() => { if (this.pinned) this.scrollDown(); });
+    });
     this.sizes.observe(this.list);
     this.errorBox = $('.chat-error', root);
     this.replyBox = $('.replying', root);
@@ -858,7 +863,15 @@ export class Chat {
     // The newest are laid out whole at once, so the bottom is right already in this frame; those
     // before them do not fit in view and are left to the browser (`content-visibility`).
     for (const node of this.fresh) node.classList.remove('fresh');
-    const nodes = messages.map((message) => this.render(message));
+    // A message may come twice: with the history, when that is quicker than the chat's own
+    // connection, and by itself. The second one takes the place of the first.
+    const drawn = new Map();
+    for (const message of messages) drawn.set(message.id, this.render(message));
+    const nodes = [];
+    for (const node of drawn.values()) {
+      const before = document.getElementById(node.id);
+      if (before) before.replaceWith(node); else nodes.push(node);
+    }
     this.fresh = nodes.slice(-FRESH);
     for (const node of this.fresh) node.classList.add('fresh');
     this.list.append(...nodes);
@@ -867,7 +880,7 @@ export class Chat {
     if (!this.list.style.getPropertyValue('--cap-h')) fitCapHeight(this.list);
     while (this.list.children.length > MAX_RENDERED) this.list.firstElementChild.remove();
     if (stick) this.settleDown(0);
-    else {
+    else if (nodes.length) {
       const reply = messages.findLast((message) => this.answersMe(message));
       this.below.textContent = reply ? fill(t('replyFrom'), { name: reply.author }) : t('newMessages');
       this.below.hidden = false;
