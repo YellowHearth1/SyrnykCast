@@ -1,7 +1,7 @@
 //! Who may ask what: every address of the site is asked by a guest, by a viewer without roles and by
 //! the owner's browser from another site. The addresses are read from the source, so a new one
 //! cannot be forgotten: it refuses strangers, or stands in a list here with the reason.
-#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
