@@ -34,6 +34,8 @@ const WAIT: Duration = Duration::from_secs(15);
 #[derive(Default)]
 struct Mock {
     twitch_sent: Vec<Value>,
+    /// What Donatello's `/subscribers` answers; `None` for an unknown address.
+    donatello_subscribers: Option<Value>,
     /// Open EventSub connections: two for a linked channel.
     twitch_connections: usize,
     /// What Twitch's follower list answers, newest first.
@@ -453,7 +455,8 @@ async fn donatello_me(headers: HeaderMap) -> axum::response::Response {
         return refusal;
     }
     Json(json!({
-        "nickname": "Тестова сторінка", "pubId": "U1", "page": "test-channel", "isActive": true,
+        // The whole address of the page; some accounts get the name alone.
+        "nickname": "Тестова сторінка", "pubId": "U1", "page": "https://donatello.to/test-channel", "isActive": true,
         "isPublic": true, "donates": {"totalAmount": 300, "totalCount": 1}, "createdAt": "2024-01-01 10:00:00"
     }))
     .into_response()
@@ -475,6 +478,20 @@ async fn donatello_donates(
     let last = (page + 1) * size >= total;
     Json(json!({"content": content, "page": page, "size": size, "num": content.len(), "first": page == 0, "last": last, "total": total}))
         .into_response()
+}
+
+/// The subscribers a test put there, or 404 as for an address Donatello does not have.
+async fn donatello_subscribers(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if let Some(refusal) = donatello_refusal(&headers) {
+        return refusal;
+    }
+    match mock.lock().unwrap().donatello_subscribers.clone() {
+        Some(answer) => Json(answer).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn donatello_clients(headers: HeaderMap) -> axum::response::Response {
@@ -635,6 +652,35 @@ fn open_push(body: &[u8], browser: &aws_lc_rs::agreement::PrivateKey, auth: &[u8
         .unwrap();
     assert_eq!(opened.last(), Some(&2), "a single, last record");
     serde_json::from_slice(&opened[..opened.len() - 1]).unwrap()
+}
+
+/// Turns Donatello's callbacks on and returns a way to send one, which answers with the status.
+async fn donatello_callbacks(
+    h: &Harness,
+    owner: &Browser,
+) -> impl Fn(Value) -> std::pin::Pin<Box<dyn Future<Output = u16> + Send>> {
+    let setup = owner
+        .post("/api/v1/admin/donatello/callback", json!({}))
+        .await
+        .1;
+    let key = setup["key"].as_str().unwrap().to_owned();
+    let url = format!("{}/api/v1/donatello/callback", h.base);
+    move |body| {
+        let request = reqwest::Client::new()
+            .post(&url)
+            .header("X-Key", &key)
+            .json(&body);
+        Box::pin(async move { request.send().await.unwrap().status().as_u16() })
+    }
+}
+
+/// A callback as Donatello's own page describes it (В-543), with nothing out of the ordinary.
+fn donatello_callback_body(id: &str, name: &str, message: &str) -> Value {
+    json!({
+        "pubId": id, "clientName": name, "message": message, "amount": "100", "currency": "UAH",
+        "source": "donatello", "goal": "", "interactionMedia": "", "interactionMediaStartTime": "0",
+        "isPaidFee": false, "isSubscription": false, "show": true, "createdAt": "1796126400"
+    })
 }
 
 fn donation(id: &str, name: &str, message: &str, amount: u32, published: bool) -> Value {
@@ -1108,6 +1154,17 @@ async fn harness_blocking(
     local_instances: bool,
     blocked_sites: Option<syrnyk_core::blocked_sites::BlockedSites>,
 ) -> Harness {
+    harness_configured(public_site, catalog, local_instances, blocked_sites, "").await
+}
+
+/// `settings` are more lines of the settings file, before its sections.
+async fn harness_configured(
+    public_site: Option<&str>,
+    catalog: Option<&str>,
+    local_instances: bool,
+    blocked_sites: Option<syrnyk_core::blocked_sites::BlockedSites>,
+    settings: &str,
+) -> Harness {
     let (twitch_events, events) = mpsc::unbounded_channel();
     let mock = Arc::new(Mutex::new(Mock {
         events: Some(events),
@@ -1132,6 +1189,7 @@ async fn harness_blocking(
         .route("/kitsu/anime/{id}", get(kitsu_one))
         .route("/donatello/donates", get(donatello_donates))
         .route("/donatello/clients", get(donatello_clients))
+        .route("/donatello/subscribers", get(donatello_subscribers))
         .route("/twitch/validate", get(twitch_validate))
         .route("/google/userinfo", get(google_user))
         .route("/relay", any(nostr_relay))
@@ -1206,7 +1264,7 @@ async fn harness_blocking(
     ));
     let udp = free_udp();
     let text = format!(
-        "base_url = '{}'\ndata_dir = '{}'\ntrusted_proxy = false\nlanguage = 'uk'\n[media]\nudp_bind = '{udp}'\nannounce = '{udp}'\n[geo]\ncountry_header = 'x-country'\n",
+        "base_url = '{}'\ndata_dir = '{}'\ntrusted_proxy = false\nlanguage = 'uk'\n{settings}\n[media]\nudp_bind = '{udp}'\nannounce = '{udp}'\n[geo]\ncountry_header = 'x-country'\n",
         public_site.map_or_else(
             || format!("http://127.0.0.1:{}", address.port()),
             str::to_owned
@@ -1232,6 +1290,7 @@ async fn harness_blocking(
         donatello_poll: Duration::from_millis(200),
         monobank_api: format!("{mock_base}/monobank"),
         monobank_poll: Duration::from_millis(200),
+        monobank_file_poll: Duration::from_millis(50),
         monobank_hook_anywhere: true,
         fluxer_api: format!("{mock_base}/fluxer"),
         fluxer_invite: "https://fluxer.example".to_owned(),
@@ -1266,6 +1325,16 @@ async fn harness_blocking(
         twitch_events,
         app,
         data_dir,
+    }
+}
+
+/// Every test has a folder of its own of some 2 MB, and there are many tests. The folder of a failed
+/// one stays, to look into.
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.data_dir);
+        }
     }
 }
 
@@ -2361,7 +2430,7 @@ async fn donatello_donations_become_support_notices_once() {
     {
         let mut mock = h.mock.lock().unwrap();
         mock.donations
-            .insert(0, donation("NEW1", "Оля", "Дякую за етер!", 150, true));
+            .insert(0, donation("NEW1", "Оля", "На мікрофон!", 150, true));
         mock.donations
             .insert(0, donation("NEW2", "Справжнє ім'я", "особисте", 20, false));
     }
@@ -2370,7 +2439,7 @@ async fn donatello_donations_become_support_notices_once() {
     })
     .await;
     assert_eq!(shown["message"]["author"], "Оля");
-    assert_eq!(shown["message"]["text"], "Дякую за етер!");
+    assert_eq!(shown["message"]["text"], "На мікрофон!");
     assert_eq!(shown["message"]["notice"]["amount"], "150\u{a0}₴");
     assert_eq!(shown["message"]["notice"]["detail"], "Donatello");
     let hidden = expect(&mut staff, |frame| {
@@ -2380,14 +2449,30 @@ async fn donatello_donations_become_support_notices_once() {
     assert_eq!(hidden["message"]["author"], "Анонім");
     assert_eq!(hidden["message"]["text"], "");
 
+    // Donations without a number are not taken for one another.
+    for message in ["перший без номера", "другий без номера"] {
+        h.mock
+            .lock()
+            .unwrap()
+            .donations
+            .insert(0, donation("", "Марко", message, 10, true));
+        let shown = expect(&mut staff, |frame| {
+            frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+        })
+        .await;
+        assert_eq!(shown["message"]["text"], message);
+    }
+
     // Later checks announce nothing twice, and the old donation never appears.
     tokio::time::sleep(Duration::from_millis(700)).await;
     let messages = owner.get("/api/v1/chat/history").await.1.to_string();
-    assert_eq!(messages.matches("Дякую за етер!").count(), 1, "{messages}");
+    assert_eq!(messages.matches("На мікрофон!").count(), 1, "{messages}");
+    assert_eq!(messages.matches("без номера").count(), 2, "{messages}");
     assert!(!messages.contains("давній донат"));
 
     let (_, state) = owner.get("/api/v1/admin/donatello").await;
     assert_eq!(state["connected"], true);
+    assert_eq!(state["page"], "test-channel", "the panel builds the link");
 
     // The QR codes for the stream screen (В-580): the Donatello page once it is connected.
     let codes = stranger.get("/api/v1/qr").await.1;
@@ -2411,6 +2496,9 @@ async fn donatello_donations_become_support_notices_once() {
     let settings = owner.get("/api/v1/admin/donatello/board").await.1;
     assert_eq!(settings["shown"], false);
     assert_eq!(settings["donors"][0]["name"], "Колишній");
+    // Donatello lists only the most generous, so the rest are named from the latest donations.
+    assert_eq!(settings["donors"].as_array().unwrap().len(), 3);
+    assert!(!settings.to_string().contains("Справжнє"), "{settings}");
     let turn_on = json!({"shown": true, "hidden": ["  КОЛИШНІЙ "]});
     assert_eq!(
         stranger
@@ -2485,6 +2573,13 @@ async fn youtube_requests_take_minutes_play_in_order_and_give_back_what_did_not_
     assert_eq!(status, 200, "{preview}");
     assert_eq!(preview["title"], "Пісня для етеру");
     assert_eq!(preview["start_hint"], 30);
+    // A number too large for a moment is no moment.
+    let huge = "https://youtu.be/dQw4w9WgXcQ?t=9999999999999999h";
+    let (status, preview) = viewer
+        .post("/api/v1/requests/preview", json!({"url": huge}))
+        .await;
+    assert_eq!(status, 200, "{preview}");
+    assert_eq!(preview["start_hint"], Value::Null);
     for bad in [
         "https://evil.example/watch?v=dQw4w9WgXcQ",
         "https://youtu.be/aaaaaaaaaaa",
@@ -4599,6 +4694,80 @@ fn public_browser(h: &Harness) -> Browser {
     browser
 }
 
+/// В-753: a site that starts at another address lists the services it uses that know the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_address_lists_what_still_knows_the_old_one() {
+    const PATH: &str = "/api/v1/admin/address-change";
+    let h = harness_at(Some(PUBLIC_SITE)).await;
+    let code = std::fs::read_to_string(h.data_dir.join("setup-code")).unwrap();
+    let owner = Browser::new(&h.local);
+    let setup = json!({"code": code, "display_name": "Стример", "password": OWNER_PASSWORD});
+    assert_eq!(owner.post("/api/v1/setup", setup).await.0, 200);
+    configure_provider(&owner, "twitch").await;
+    let token = json!({"token": "00000000-0000-4000-8000-000000000000"});
+    assert_eq!(owner.put("/api/v1/admin/kofi", token).await.0, 200);
+
+    // The first start only remembers the address.
+    assert_eq!(owner.get(PATH).await.1["change"], Value::Null);
+    let summary = owner.get("/api/v1/admin/summary").await.1;
+    assert_eq!(summary["address_changed"], false);
+
+    // As if the last start had been at another domain.
+    let old = "https://old.example.ua";
+    h.app.save_setting("site_address", &old).await.unwrap();
+    syrnykcast::address_change::note(&h.app).await.unwrap();
+    let summary = owner.get("/api/v1/admin/summary").await.1;
+    assert_eq!(summary["address_changed"], true);
+    let change = owner.get(PATH).await.1["change"].clone();
+    assert_eq!(
+        (&change["from"], &change["to"]),
+        (&json!(old), &json!(PUBLIC_SITE))
+    );
+    let places: Vec<(&str, &str)> = change["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["id"].as_str().unwrap(),
+                item["address"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    // Only what this site uses: no GitHub, no Donatello, no programs, no other sites.
+    assert_eq!(
+        places,
+        [
+            (
+                "sign-in-twitch",
+                "https://stream.example.ua/auth/callback/twitch"
+            ),
+            (
+                "webhook-kofi",
+                "https://stream.example.ua/api/v1/kofi/webhook"
+            ),
+            ("obs", "https://stream.example.ua/whip"),
+            ("overlays", "https://stream.example.ua/scene"),
+        ]
+    );
+
+    // A tick stays over a restart; an unknown name changes nothing.
+    let (status, ticked) = owner.post(PATH, json!({"id": "obs", "done": true})).await;
+    assert_eq!(
+        (status, &ticked["change"]["items"][2]["done"]),
+        (200, &json!(true))
+    );
+    let unknown = json!({"id": "no-such-place", "done": true});
+    assert_eq!(owner.post(PATH, unknown).await.1, ticked);
+    syrnykcast::address_change::note(&h.app).await.unwrap();
+    assert_eq!(owner.get(PATH).await.1, ticked);
+
+    assert_eq!(public_browser(&h).get(PATH).await.0, 401);
+    let closed = owner.raw(reqwest::Method::DELETE, PATH, None).await;
+    assert_eq!(closed.status(), 200);
+    assert_eq!(owner.get(PATH).await.1["change"], Value::Null);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_public_site_is_set_up_only_from_this_computer() {
     let h = harness_at(Some(PUBLIC_SITE)).await;
@@ -5003,6 +5172,14 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
     settings["layout"] =
         json!({"font": "serif", "text_scale": 500, "chat_side": "left", "radius": 6});
     settings["custom_css"] = json!(".topbar { outline: 1px solid red; }");
+    // Badges of the site's chat placed in the constructor (В-705): kept inside their ranges, and a
+    // name that is not a badge is refused rather than written into the style sheet.
+    settings["own_look"]["marks"] =
+        json!({"owner": {"dx": 900, "dy": -50, "scale": 150}, "vip": {"scale": 100}});
+    let mut unknown_mark = settings.clone();
+    unknown_mark["own_look"]["marks"] = json!({"x} body{display:none": {"dx": 1}});
+    let (status, _) = owner.put("/api/v1/admin/settings", unknown_mark).await;
+    assert!(matches!(status, 400 | 422), "{status}");
     let (status, body) = owner.put("/api/v1/admin/settings", settings.clone()).await;
     assert_eq!(status, 200, "{body}");
     let theme = text("/theme.css").await;
@@ -5012,6 +5189,7 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
         "--ui-scale: 1.6;",
         "--radius: 6px;",
         "ui-serif",
+        "> .badge.owner { transform: translate(calc(var(--cap-h, var(--cap-default)) * 1), calc(var(--cap-h, var(--cap-default)) * -0.5)) rotate(0deg) scale(1.5); }",
     ] {
         assert!(theme.contains(expected), "{expected} in {theme}");
     }
@@ -5019,6 +5197,7 @@ async fn the_streamer_look_is_served_checked_and_optional_for_viewers() {
         !theme.contains("outline"),
         "the custom CSS lives in its own file"
     );
+    assert!(!theme.contains(".badge.vip"), "{theme}");
     assert!(
         text("/").await.contains("data-chat=\"left\""),
         "the chosen chat position reaches the page"
@@ -6792,6 +6971,54 @@ async fn the_owner_gets_a_recording_as_one_file() {
     assert_eq!(names, ["8.mp4"]);
 }
 
+/// The page names the modules of the visitor's language and says whether the channel is live, so the
+/// picture does not wait for another question to the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_with_the_player_brings_the_state_of_the_broadcast_along() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let visitor = Browser::new(&h.base);
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["embed_sites"] = json!(["https://blog.example.ua"]);
+    assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    let title = "«Етер» \"o'clock\" </main><script>alert(1)</script> &amp; {{LOCALE}}";
+    let form = json!({"title": title, "game": "", "game_url": ""});
+    assert_eq!(owner.put(STREAM_FORM, form).await.0, 200);
+
+    for path in ["/", "/embed"] {
+        let page = visitor.raw(reqwest::Method::GET, path, None).await;
+        let html = page.text().await.unwrap();
+        let (_, carried) = html.split_once(" data-status=\"").unwrap();
+        let (carried, _) = carried.split_once("\">").unwrap();
+        assert!(!carried.contains(['<', '>', '\'', '"']), "{carried}");
+        let carried = carried
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+        let carried: Value = serde_json::from_str(&carried).unwrap();
+        assert_eq!(carried, visitor.get("/api/v1/status").await.1);
+        assert_eq!(carried["title"], title);
+    }
+    for (languages, file) in [
+        ("uk-UA,uk;q=0.9", "uk"),
+        ("be-tarask, en;q=0.5", "uk"),
+        ("de-DE, en;q=0.8, uk;q=0.5", "en"),
+        ("ja", "en"),
+    ] {
+        let page = reqwest::Client::new()
+            .get(&h.base)
+            .header("accept-language", languages)
+            .send()
+            .await
+            .unwrap();
+        let html = page.text().await.unwrap();
+        let named = format!("rel=\"modulepreload\" href=\"/assets/locales/{file}.js\"");
+        assert!(html.contains(&named), "{languages}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recording_has_a_cover_and_a_card_for_its_link() {
     let h = harness().await;
@@ -7682,6 +7909,38 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
         .unwrap();
     assert_eq!(lines, 2, "the other account and the repeats add nothing");
 
+    // A choice by a code (В-578) next to the wallet's code: both work, the chat shows neither. The
+    // jar's address is known from monobank.
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    let mut settings = panel["settings"].clone();
+    settings["enabled"] = json!(true);
+    let saved = owner.put("/api/v1/admin/jar/choices", settings).await;
+    assert_eq!(saved.0, 200, "{}", saved.1);
+    let bell = json!({"title": "Дзвін", "sound": {"type": "chime"}});
+    let bell = owner.post("/api/v1/admin/jar/sounds", bell).await.1;
+    let offer = stranger.get("/api/v1/jar/choices").await.1;
+    assert_eq!(offer["url"], "https://send.monobank.ua/jar/abc", "{offer}");
+    assert_eq!(offer["sound"]["items"][0]["code"], bell["code"], "{offer}");
+    let comment = format!(
+        "{} {} ура",
+        bell["code"].as_str().unwrap(),
+        code.to_lowercase()
+    );
+    let chosen = json!({"type": "StatementItem", "data": {"account": "jar-drone", "statementItem": {
+        "id": "m3", "time": now_s, "amount": 5000, "currencyCode": 980, "comment": comment}}});
+    assert_eq!(stranger.post(&path, chosen).await.0, 200);
+    let third = expect(&mut staff, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["detail"] == "monobank"
+    })
+    .await;
+    assert_eq!(third["message"]["text"], "ура", "{third}");
+    assert_eq!(
+        third["message"]["notice"]["choice"],
+        json!({"sound": {"type": "chime"}}),
+        "{third}"
+    );
+    assert_eq!(olena.get("/api/v1/me/subscription").await.1["balance"], 200);
+
     assert_eq!(
         owner
             .json(reqwest::Method::DELETE, "/api/v1/admin/monobank", None)
@@ -7690,6 +7949,446 @@ async fn a_monobank_jar_brings_its_top_ups_into_the_chat_wallets_and_the_goal() 
         200
     );
     assert_eq!(owner.get("/api/v1/admin/monobank").await.1, Value::Null);
+}
+
+/// A donation written into the file by the other program reaches the pages for OBS exactly once,
+/// and with a file named in the settings the site takes no monobank token (В-626).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monobank_file_brings_each_donation_to_the_alerts_once() {
+    let folder = std::env::temp_dir().join(format!(
+        "syrnyk-jar-{}",
+        syrnykcast::crypto::random_id().unwrap()
+    ));
+    let file = folder.join("own/donations.json");
+    std::fs::create_dir_all(folder.join("own")).unwrap();
+    let write = |rows: &[Value]| {
+        let next = file.with_extension("next");
+        let content = json!({"account": "ПОТАЄМНЕ", "rows": rows}).to_string();
+        std::fs::write(&next, content).unwrap();
+        std::fs::rename(&next, &file).unwrap();
+    };
+    let settings = format!("monobank_file = '{}'", file.display());
+    let h = harness_configured(None, None, true, None, &settings).await;
+    let owner = owner(&h).await;
+    let state = async |wanted: &str| {
+        for _ in 0..100 {
+            let state = owner.get("/api/v1/admin/monobank").await.1;
+            if state.to_string().contains(wanted) {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the panel never said {wanted}");
+    };
+
+    // No file yet: the panel says so, and the site works.
+    let missing = state("ще немає").await;
+    assert_eq!(missing["connected"], false, "{missing}");
+    assert_eq!(missing["file"]["name"], "donations.json");
+    let viewer = Browser::new(&h.base);
+    assert_eq!(viewer.get("/api/v1/goal").await.0, 200);
+    assert_eq!(viewer.get("/api/v1/admin/monobank").await.0, 401);
+
+    // No token is taken, and only the settings file turns this way off.
+    let token = json!({"token": MONO_TOKEN, "jar_id": "jar-drone"});
+    for (status, answer) in [
+        owner
+            .post("/api/v1/admin/monobank/jars", token.clone())
+            .await,
+        owner.put("/api/v1/admin/monobank", token).await,
+        owner
+            .json(reqwest::Method::DELETE, "/api/v1/admin/monobank", None)
+            .await,
+    ] {
+        assert_eq!(status, 400, "{answer}");
+        assert!(answer.to_string().contains("monobank_file"), "{answer}");
+    }
+
+    // The page for OBS listens without signing in. The donation is made after the site started.
+    let mut obs = viewer.socket().await;
+    let now_s = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let old = json!({"id": "00000000000a", "at": now_s - 86_400, "sum": 100_000, "text": "давно"});
+    let fresh = json!({"id": "5f0c1a2b3d4e", "at": now_s, "sum": 5_050,
+        "text": "<img src=x onerror=alert(1)> дякую"});
+    let broken = json!({"id": "5f0c1a2b3d4e", "at": "зараз", "sum": 5_000, "text": "ПОТАЄМНЕ"});
+    write(&[old.clone(), broken.clone(), fresh.clone()]);
+    let line = expect(&mut obs, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+    })
+    .await;
+    assert_eq!(line["message"]["id"], "mono-5f0c1a2b3d4e", "{line}");
+    assert_eq!(line["message"]["author"], "Анонім");
+    assert_eq!(
+        line["message"]["text"],
+        "<img src=x onerror=alert(1)> дякую"
+    );
+    assert_eq!(line["message"]["notice"]["amount"], "50,50\u{a0}₴");
+    assert_eq!(line["message"]["notice"]["detail"], "monobank");
+
+    // The same rows in new files, a damaged file in between and a restart of the reader: whatever
+    // the page for OBS hears next is the next donation.
+    for _ in 0..3 {
+        write(&[old.clone(), broken.clone(), fresh.clone()]);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    std::fs::write(&file, "{\"rows\": [ПОТАЄМНЕ").unwrap();
+    let damaged = state("пошкоджено").await;
+    assert!(!damaged.to_string().contains("ПОТАЄМНЕ"), "{damaged}");
+    write(&[old.clone(), broken.clone(), fresh.clone()]);
+    let working = state("\"connected\":true").await;
+    assert_eq!(working["file"]["skipped"], 1, "{working}");
+    assert!(working["checked_at"].as_i64().unwrap() >= now_s * 1000);
+    assert!(working["file"]["written_at"].as_i64().unwrap() >= now_s * 1000 - 2000);
+    assert!(!working.to_string().contains("own/"), "{working}");
+    syrnykcast::monobank::resume(&h.app).await.unwrap();
+    let next = json!({"id": "5f0c1a2b3d4f", "at": now_s, "sum": 100, "text": "ще"});
+    write(&[old, broken, fresh, next]);
+    let line = expect(&mut obs, |frame| {
+        frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+    })
+    .await;
+    assert_eq!(line["message"]["id"], "mono-5f0c1a2b3d4f", "{line}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Codes in the comments of a jar's top-ups (В-578, В-629): a GIF, a sound, a vote and a video start
+/// only for a code the site gave out, from the streamer's least sum, once, and the code itself is
+/// shown nowhere. Whatever is wrong with a code, the donation stays an ordinary one.
+#[tokio::test(flavor = "multi_thread")]
+async fn codes_in_jar_comments_start_what_the_viewer_chose() {
+    let folder = std::env::temp_dir().join(format!(
+        "syrnyk-jar-{}",
+        syrnykcast::crypto::random_id().unwrap()
+    ));
+    let file = folder.join("own/donations.json");
+    std::fs::create_dir_all(folder.join("own")).unwrap();
+    let settings = format!("monobank_file = '{}'", file.display());
+    let h = harness_configured(None, None, true, None, &settings).await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let guest = Browser::new(&h.base);
+    let (olena, _) = signed_in_viewer(&h, "olena").await;
+    let mut obs = guest.socket().await;
+    let now_s = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let rows = std::sync::Mutex::new(Vec::new());
+    let donate = |sum: i64, text: String, at: i64| {
+        let mut rows = rows.lock().unwrap();
+        let id = format!("5f0c1a2b{:04x}", rows.len());
+        rows.push(json!({"id": id, "at": at, "sum": sum * 100, "text": text}));
+        let next = file.with_extension("next");
+        std::fs::write(&next, json!({"rows": *rows}).to_string()).unwrap();
+        std::fs::rename(&next, &file).unwrap();
+    };
+    // The next donation as the page for OBS hears it.
+    async fn heard(obs: &mut Socket) -> Value {
+        let line = expect(obs, |frame| {
+            frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+        })
+        .await;
+        line["message"].clone()
+    }
+    let last = async || owner.get("/api/v1/admin/jar/choices").await.1["last"][0].clone();
+
+    // Off on a new site: no window, and the words of a donation stay as they are.
+    assert_eq!(guest.get("/api/v1/jar/choices").await.0, 404);
+    assert_eq!(guest.get("/api/v1/goal").await.1["jar_choice"], Value::Null);
+    donate(50, "zmgwkwyq гарного етеру".into(), now_s);
+    assert_eq!(heard(&mut obs).await["text"], "zmgwkwyq гарного етеру");
+
+    // The settings are the owner's, and the button leads only to monobank.
+    assert_eq!(guest.get("/api/v1/admin/jar/choices").await.0, 401);
+    assert_eq!(olena.get("/api/v1/admin/jar/choices").await.0, 403);
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    assert_eq!(panel["settings"]["enabled"], false, "{panel}");
+    assert_eq!(panel["jar"]["connected"], true, "{panel}");
+    assert_eq!(panel["alert"]["on"], true, "{panel}");
+    let mut wanted = panel["settings"].clone();
+    wanted["enabled"] = json!(true);
+    wanted["video"] = json!({"on": true, "least": 100});
+    wanted["vote"]["least"] = json!(10);
+    assert_eq!(
+        olena
+            .put("/api/v1/admin/jar/choices", wanted.clone())
+            .await
+            .0,
+        403
+    );
+    wanted["jar_url"] = json!("https://example.com/jar/abc");
+    let (status, refused) = owner.put("/api/v1/admin/jar/choices", wanted.clone()).await;
+    assert_eq!(status, 400, "{refused}");
+    wanted["jar_url"] = json!("send.monobank.ua/jar/abc?utm=1");
+    let (status, panel) = owner.put("/api/v1/admin/jar/choices", wanted.clone()).await;
+    assert_eq!((status, &panel["open"]), (200, &json!(true)), "{panel}");
+    assert_eq!(
+        guest.get("/api/v1/goal").await.1["jar_choice"],
+        json!({"title": "", "url": "https://send.monobank.ua/jar/abc"})
+    );
+    let empty = guest.get("/api/v1/jar/choices").await.1;
+    for kind in ["gif", "sound", "vote", "video"] {
+        assert_eq!(empty[kind], Value::Null, "{empty}");
+    }
+
+    // A GIF, a sound, a poll and open requests: now there is something to choose.
+    let upload = owner
+        .client
+        .post(format!(
+            "{}/api/v1/admin/stickers/kotyk?mode=manual",
+            h.base
+        ))
+        .header("Origin", &h.base)
+        .header("Cookie", owner.cookie_header())
+        .body(png_file(200, 200))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upload.status(), 200);
+    let steel = json!({"title": " Оплески  залу ", "sound": {"type": "library", "id": "steel-04"}});
+    assert_eq!(
+        olena
+            .post("/api/v1/admin/jar/sounds", steel.clone())
+            .await
+            .0,
+        403
+    );
+    for wrong in [
+        json!({"title": " ", "sound": {"type": "chime"}}),
+        json!({"title": "Тиша", "sound": {"type": "none"}}),
+        json!({"title": "Чуже", "sound": {"type": "library", "id": "../steel-04"}}),
+        json!({"title": "Чуже", "sound": {"type": "file", "name": "../../secret"}}),
+    ] {
+        let (status, answer) = owner.post("/api/v1/admin/jar/sounds", wrong).await;
+        assert_eq!(status, 400, "{answer}");
+    }
+    let sound = owner.post("/api/v1/admin/jar/sounds", steel).await.1;
+    assert_eq!(sound["title"], "Оплески залу", "{sound}");
+    let poll =
+        json!({"question": "Куди далі?", "options": ["Ліс", "Море"], "duration_seconds": 300});
+    assert_eq!(owner.post("/api/v1/votes/poll", poll).await.0, 200);
+    let mut requests = owner.get("/api/v1/admin/requests").await.1["settings"].clone();
+    requests["enabled"] = json!(true);
+    requests["only_live"] = json!(false);
+    assert_eq!(
+        owner
+            .put("/api/v1/admin/requests", requests.clone())
+            .await
+            .0,
+        200
+    );
+    let offer = guest.get("/api/v1/jar/choices").await.1;
+    assert_eq!(offer["signed_in"], false, "{offer}");
+    assert_eq!(offer["comment_chars"], 160);
+    assert_eq!(offer["gif"]["items"][0]["name"], "kotyk", "{offer}");
+    assert_eq!(offer["sound"]["items"][0]["code"], sound["code"]);
+    assert_eq!(offer["vote"]["items"][1]["text"], "Море", "{offer}");
+    assert_eq!(offer["video"]["max_s"], 60);
+    // The codes stay the same for everybody.
+    let again = olena.get("/api/v1/jar/choices").await.1;
+    assert_eq!(again["signed_in"], true);
+    for kind in ["gif", "sound", "vote"] {
+        assert_eq!(again[kind], offer[kind]);
+    }
+    let code = |value: &Value| value["code"].as_str().unwrap().to_owned();
+    let gif = code(&offer["gif"]["items"][0]);
+    let clap = code(&sound);
+    let sea = code(&offer["vote"]["items"][1]);
+    let hash = offer["gif"]["items"][0]["hash"].clone();
+
+    // A GIF and a sound with words: the alert gets both, nobody sees the codes.
+    donate(
+        20,
+        format!("{gif} {} гарного етеру", clap.to_uppercase()),
+        now_s,
+    );
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "гарного етеру", "{line}");
+    assert_eq!(line["notice"]["choice"]["picture"], hash);
+    assert_eq!(
+        line["notice"]["choice"]["sound"],
+        json!({"type": "library", "id": "steel-04"})
+    );
+    assert!(!line.to_string().contains(&gif), "{line}");
+    let outcome = last().await;
+    assert_eq!(
+        (&outcome["ok"], &outcome["title"]),
+        (&json!(true), &json!("Оплески залу")),
+        "{outcome}"
+    );
+
+    // A typo, a code nobody gave out and a sum below the least one: an ordinary donation.
+    let mut typo: Vec<char> = gif.chars().collect();
+    typo[7] = if typo[7] == '7' { '8' } else { '7' };
+    donate(
+        20,
+        format!("{} ура", typo.iter().collect::<String>()),
+        now_s,
+    );
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "ура", "{line}");
+    assert_eq!(line["notice"]["choice"], Value::Null, "{line}");
+    assert_eq!(last().await["reason"], "код із помилкою");
+    donate(19, gif.clone(), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(
+        (&line["text"], &line["notice"]["choice"]),
+        (&json!(""), &Value::Null)
+    );
+    assert_eq!(last().await["reason"], "сума менша за 20 ₴");
+
+    // One donation is one vote whatever its sum; it is told apart from the free ones.
+    let vote = json!({"option": 1, "count": 1});
+    assert_eq!(olena.post("/api/v1/votes/poll/vote", vote).await.0, 200);
+    donate(500, format!("{sea} {sea}"), now_s);
+    assert_eq!(heard(&mut obs).await["text"], "");
+    let answer = guest.get("/api/v1/votes").await.1["poll"]["answers"][1].clone();
+    assert_eq!(
+        (&answer["votes"], &answer["donated"]),
+        (&json!(2), &json!(1)),
+        "{answer}"
+    );
+    assert_eq!(answer["percent"], 100);
+
+    // A video is for people who signed in: a code of their own, the same for the same piece.
+    let piece = json!({"url": "https://youtu.be/dQw4w9WgXcQ", "start_s": 30, "end_s": 60});
+    assert_eq!(guest.post("/api/v1/jar/video", piece.clone()).await.0, 401);
+    let long = json!({"url": "https://youtu.be/dQw4w9WgXcQ", "start_s": 0, "end_s": 61});
+    let (status, refused) = olena.post("/api/v1/jar/video", long).await;
+    assert_eq!(status, 400, "{refused}");
+    let strange = json!({"url": "https://example.com/v", "start_s": 0, "end_s": 30});
+    assert_eq!(olena.post("/api/v1/jar/video", strange).await.0, 400);
+    let video = olena.post("/api/v1/jar/video", piece.clone()).await.1;
+    assert_eq!(video["title"], "Пісня для етеру", "{video}");
+    assert_eq!(
+        olena.post("/api/v1/jar/video", piece.clone()).await.1,
+        video
+    );
+    let tried = json!({"comment": format!("{} {clap}", code(&video)), "sum": 100});
+    assert_eq!(
+        olena.post("/api/v1/admin/jar/check", tried.clone()).await.0,
+        403
+    );
+    let tried = owner.post("/api/v1/admin/jar/check", tried).await.1;
+    assert_eq!(tried["outcomes"][0]["ok"], true, "{tried}");
+    assert_eq!(tried["outcomes"][1]["ok"], false, "{tried}");
+    let queue = async || {
+        owner.get("/api/v1/requests").await.1["queue"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(queue().await.len(), 0, "a check starts nothing");
+    donate(100, format!("{} {clap} на вечір", code(&video)), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "на вечір", "{line}");
+    assert_eq!(
+        line["notice"]["choice"],
+        Value::Null,
+        "a video has its own sound"
+    );
+    let waiting = queue().await;
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["person_name"], "Олена", "{waiting:?}");
+    assert_eq!(
+        (&waiting[0]["start_s"], &waiting[0]["end_s"]),
+        (&json!(30), &json!(60))
+    );
+    // The code is used up; the same piece may be chosen anew.
+    donate(100, format!("{} {clap}", code(&video)), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(
+        line["notice"]["choice"]["sound"]["id"], "steel-04",
+        "{line}"
+    );
+    assert_eq!(queue().await.len(), 1);
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    assert!(
+        panel["last"].to_string().contains("уже спрацював"),
+        "{panel}"
+    );
+    let second = olena.post("/api/v1/jar/video", piece.clone()).await.1;
+    assert_ne!(second["code"], video["code"]);
+
+    // A refusal by the queue gives the code back, and a donation read late still orders its video.
+    requests["enabled"] = json!(false);
+    owner.put("/api/v1/admin/requests", requests.clone()).await;
+    assert_eq!(
+        guest.get("/api/v1/jar/choices").await.1["video"],
+        Value::Null
+    );
+    donate(100, code(&second), now_s);
+    heard(&mut obs).await;
+    assert_eq!(queue().await.len(), 1);
+    assert!(
+        last().await["reason"]
+            .as_str()
+            .unwrap()
+            .contains("вимкнено")
+    );
+    requests["enabled"] = json!(true);
+    owner.put("/api/v1/admin/requests", requests).await;
+    donate(100, code(&second), now_s);
+    heard(&mut obs).await;
+    assert_eq!(queue().await.len(), 2);
+
+    // The poll is over, the sticker and the sound are gone: their codes start nothing.
+    assert_eq!(owner.post("/api/v1/votes/poll/end", json!({})).await.0, 200);
+    assert_eq!(
+        guest.get("/api/v1/jar/choices").await.1["vote"],
+        Value::Null
+    );
+    for path in [
+        format!("/api/v1/admin/jar/sounds/{clap}"),
+        "/api/v1/admin/stickers/kotyk".to_owned(),
+    ] {
+        let removed = owner.json(reqwest::Method::DELETE, &path, None).await;
+        assert_eq!(removed.0, 200, "{path}");
+    }
+    donate(500, format!("{gif} {clap} {sea} дякую"), now_s);
+    let line = heard(&mut obs).await;
+    assert_eq!(line["text"], "дякую");
+    assert_eq!(line["notice"]["choice"], Value::Null, "{line}");
+    let panel = owner.get("/api/v1/admin/jar/choices").await.1;
+    for index in 0..3 {
+        assert_eq!(panel["last"][index]["ok"], false, "{panel}");
+    }
+    let answer = guest.get("/api/v1/votes").await.1["poll"]["answers"][1].clone();
+    assert_eq!(answer["donated"], 1, "{answer}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Naming a file forgets the token saved before, and its secret address stops working.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monobank_file_replaces_the_saved_token() {
+    let folder = std::env::temp_dir().join(format!(
+        "syrnyk-jar-{}",
+        syrnykcast::crypto::random_id().unwrap()
+    ));
+    std::fs::create_dir_all(folder.join("own")).unwrap();
+    let settings = format!("monobank_file = '{}/own/donations.json'", folder.display());
+    let h = harness_configured(None, None, true, None, &settings).await;
+    let owner = owner(&h).await;
+    let secret = json!({"token": MONO_TOKEN, "jar_id": "jar-drone", "jar_title": "На дрон", "hook": "address"});
+    h.app.save_secret("monobank".into(), &secret).await.unwrap();
+    syrnykcast::monobank::resume(&h.app).await.unwrap();
+    let kept: Option<Value> = h.app.load_secret("monobank".into()).await.unwrap();
+    assert_eq!(kept, None);
+    let bank = Browser::new(&h.base);
+    assert_eq!(bank.get("/api/v1/monobank/hook/address").await.0, 404);
+    assert_eq!(h.mock.lock().unwrap().mono_info_calls, 0);
+    let state = owner.get("/api/v1/admin/monobank").await.1;
+    assert_eq!(state["file"]["name"], "donations.json", "{state}");
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -8034,6 +8733,44 @@ async fn a_flooding_socket_is_closed_and_the_chat_goes_on() {
     })
     .await;
     assert_eq!(viewer.get("/healthz").await.0, 200);
+}
+
+#[tokio::test]
+async fn a_page_learns_that_the_site_is_there_and_that_its_message_was_taken() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut socket = owner.socket().await;
+    // The page counts from it when it stopped hearing the site.
+    let beat = expect(&mut socket, |frame| frame["t"] == "beat").await;
+    let at = beat["at"].as_i64().unwrap();
+    assert!((at - syrnyk_bridge::now_ms()).abs() < 60_000, "{beat}");
+    say(&mut socket, "привіт", None).await;
+    let answer = expect(&mut socket, |frame| {
+        frame["t"] == "sent" || frame["t"] == "error"
+    })
+    .await;
+    assert_eq!(answer, json!({ "t": "sent" }));
+    say(&mut socket, "", None).await;
+    let answer = expect(&mut socket, |frame| {
+        frame["t"] == "sent" || frame["t"] == "error"
+    })
+    .await;
+    assert_eq!(
+        answer["t"], "error",
+        "a refused message is not said to be sent"
+    );
+    // A page that doubts its connection asks, and anybody gets the answer, signed in or not.
+    let mut guest = Browser::new(&h.base).socket().await;
+    expect(&mut guest, |frame| frame["t"] == "beat").await;
+    guest
+        .send(Message::Text(json!({ "t": "beat" }).to_string().into()))
+        .await
+        .unwrap();
+    let answer = expect(&mut guest, |frame| {
+        frame["t"] == "beat" || frame["t"] == "error"
+    })
+    .await;
+    assert_eq!(answer["t"], "beat");
 }
 
 /// No message breaks the server or a page (В-700, В-701): the site's own setting decides how long a
@@ -8937,6 +9674,61 @@ async fn achievements_are_earned_given_and_shown_next_to_the_name() {
     );
 }
 
+/// gzip is spent once on each text file and never on what is packed already: a crowd that opens the page
+/// when a broadcast starts must not cost the streamer's computer the same work again and again.
+#[tokio::test(flavor = "multi_thread")]
+async fn packed_files_are_not_compressed_again_for_every_visitor() {
+    let h = harness().await;
+    let http = reqwest::Client::new();
+    let coding = async |path: &str| {
+        let answer = http
+            .get(format!("{}{path}", h.base))
+            .header("accept-encoding", "gzip, deflate, br")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200, "{path}");
+        let coding = answer.headers().get("content-encoding").cloned();
+        // The packed length is known in advance only for what was packed beforehand.
+        (
+            coding.is_some(),
+            answer.headers().contains_key("content-length"),
+        )
+    };
+    for path in [
+        "/assets/chat.js",
+        "/assets/icons.svg",
+        "/assets/app.css",
+        "/themes.css",
+    ] {
+        assert_eq!(coding(path).await, (true, true), "{path}");
+    }
+    for path in [
+        "/assets/fonts/FixelText-Regular.woff2",
+        "/assets/sounds/steel-04.ogg",
+        "/assets/syrnyk-64.png",
+    ] {
+        assert_eq!(coding(path).await, (false, true), "{path}");
+    }
+    // The themes come with the program too: a browser that has them is told so, without the text.
+    let themes = format!("{}/themes.css", h.base);
+    let first = http.get(&themes).send().await.unwrap();
+    let tag = first.headers()["etag"].clone();
+    assert!(first.text().await.unwrap().contains("data-theme="));
+    let again = http
+        .get(&themes)
+        .header("if-none-match", tag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), 304);
+    assert!(again.bytes().await.unwrap().is_empty());
+    // Pages and lists change, so they are packed as they go.
+    for path in ["/", "/api/v1/about"] {
+        assert!(coding(path).await.0, "{path}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
     let h = harness().await;
@@ -8967,6 +9759,8 @@ async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
     changed["kinds"]["raid"]["variants"] =
         json!([{"label": "  Великий рейд ", "min_count": 50, "particles": "fireworks"}]);
     changed["custom_css"] = json!(".alert-title { letter-spacing: .1em; }");
+    // A place on the scene for raids alone, and numbers no scene has (В-705).
+    changed["kinds"]["raid"]["place"] = json!({"x": 1888, "y": 5000, "hold_x": "end", "hold_y": "end", "scale": 1000, "rotate": -15});
     assert_eq!(
         viewer.put("/api/v1/admin/alerts", changed.clone()).await.0,
         403
@@ -8975,6 +9769,10 @@ async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
     let mut sneaky = changed.clone();
     sneaky["look"]["font"] = json!("x\"; } body { display: none");
     assert_eq!(owner.put("/api/v1/admin/alerts", sneaky).await.0, 400);
+    // A side that does not exist is no place.
+    let mut nowhere = changed.clone();
+    nowhere["place"] = json!({"x": 0, "y": 0, "hold_x": "left", "hold_y": "top", "scale": 100});
+    assert_eq!(owner.put("/api/v1/admin/alerts", nowhere).await.0, 422);
     let mut broken = changed.clone();
     broken["kinds"]["gift"]["template"] = json!("{name} дарує {подарунки}");
     let (status, refusal) = owner.put("/api/v1/admin/alerts", broken).await;
@@ -8993,6 +9791,11 @@ async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
         "Великий рейд"
     );
     assert_eq!(saved["look"]["font"], "JetBrains Mono");
+    assert_eq!(
+        saved["kinds"]["raid"]["place"],
+        json!({"x": 1888, "y": 1080, "hold_x": "end", "hold_y": "end", "scale": 300, "rotate": -15})
+    );
+    assert!(saved["place"].is_null() && saved["film_place"].is_null());
     expect(&mut overlay, |frame| frame["t"] == "alerts_changed").await;
     // The own CSS is a style sheet of this site, so the strict CSP stays as it is.
     let style = anonymous
@@ -9343,6 +10146,76 @@ async fn the_channel_joins_the_shared_list_with_a_signed_note() {
     );
 }
 
+/// The scene for OBS (В-705): one page holds the chat, the goals, the poll and the alerts. Its places
+/// are public like the page, only the staff who manage the site change them, numbers are kept in
+/// range, and open pages hear of a change.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_page_for_obs_holds_the_whole_scene() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let anonymous = Browser::new(&h.base);
+    let first = anonymous.get("/api/v1/scene/settings").await.1;
+    assert_eq!(first["alerts"], true, "{first}");
+    assert_eq!(first["emotes"], false, "{first}");
+    assert_eq!(first["widgets"]["chat"]["height"], 600, "{first}");
+    assert_eq!(first["widgets"]["votes"]["place"]["hold_x"], "end");
+
+    let mut changed = first.clone();
+    changed["widgets"]["chat"] = json!({"on": true, "width": 9000, "height": 1,
+        "place": {"x": -7, "y": 5000, "hold_x": "start", "hold_y": "end", "scale": 1000, "rotate": 10}});
+    changed["widgets"]["votes"]["on"] = json!(false);
+    changed["widgets"].as_object_mut().unwrap().remove("goals");
+    let path = "/api/v1/admin/scene";
+    assert_eq!(anonymous.put(path, changed.clone()).await.0, 401);
+    let mut unknown = changed.clone();
+    unknown["widgets"]["camera"] = changed["widgets"]["chat"].clone();
+    let (status, _) = owner.put(path, unknown).await;
+    assert!(matches!(status, 400 | 422), "{status}");
+    let mut listener = anonymous.socket().await;
+    let (status, saved) = owner.put(path, changed).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(
+        saved["widgets"]["chat"],
+        json!({"on": true, "width": 1920, "height": 120,
+            "place": {"x": 0, "y": 1080, "hold_x": "start", "hold_y": "end", "scale": 300, "rotate": 10}})
+    );
+    assert_eq!(
+        saved["widgets"]["goals"], first["widgets"]["goals"],
+        "a part left out of the request keeps its first place"
+    );
+    expect(&mut listener, |frame| frame["t"] == "scene_changed").await;
+    assert_eq!(
+        anonymous.get("/api/v1/scene/settings").await.1,
+        saved,
+        "the page reads what was saved"
+    );
+    assert_eq!(
+        anonymous.get("/api/v1/scene/settings?defaults=1").await.1,
+        first,
+        "the first places for the constructor"
+    );
+
+    // The page itself: every element its parts draw into, and nothing that starts them all.
+    let page = anonymous
+        .raw(reqwest::Method::GET, "/scene", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    for part in [
+        "id=\"scene\"",
+        "id=\"alerts\"",
+        "id=\"wall\"",
+        "/assets/scene.js",
+    ] {
+        assert!(page.contains(part), "{part}");
+    }
+    assert!(
+        !page.contains("/assets/alerts.js"),
+        "a part loads by itself"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
     let h = harness().await;
@@ -9416,7 +10289,8 @@ async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
     changed["custom_css"] = json!(".co-name { letter-spacing: .05em; }");
     // A badge placed in the constructor (В-705) is kept inside its ranges; one that changes
     // nothing is forgotten, so the aligned look stays the default.
-    changed["marks"] = json!({"logo": {"dx": 500, "rotate": 30}, "vip": {"scale": 100}});
+    changed["marks"] =
+        json!({"logo": {"dx": 500, "rotate": 30}, "vip": {"scale": 100}, "follower": {"dy": -20}});
     assert_eq!(
         anonymous
             .put("/api/v1/admin/chat-overlay", changed.clone())
@@ -9440,7 +10314,10 @@ async fn the_bot_keeps_one_name_and_the_chat_overlay_is_set_up_safely() {
     assert_eq!(saved["hidden_names"], json!(["Nightbot"]));
     assert_eq!(
         saved["marks"],
-        json!({"logo": {"dx": 100, "dy": 0, "scale": 100, "rotate": 30}})
+        json!({
+            "logo": {"dx": 100, "dy": 0, "scale": 100, "rotate": 30},
+            "follower": {"dx": 0, "dy": -20, "scale": 100, "rotate": 0}
+        })
     );
     expect(&mut listener, |frame| frame["t"] == "chat_overlay_changed").await;
     assert_eq!(
@@ -13310,6 +14187,32 @@ async fn donatello_callbacks_bring_donations_at_once_and_only_once() {
         .unwrap();
     assert_eq!(junk.status(), 400);
 
+    // A donation without a number shows once too, however often it is sent; an empty object is none.
+    let send = async |body: Value| {
+        donatello
+            .post(&callback)
+            .header("X-Key", &key)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let unnumbered = |message: &str| json!({"pubId": "", "clientName": "Ірина", "message": message, "amount": "30", "currency": "UAH", "show": true, "createdAt": "1795359100"});
+    assert_eq!(send(json!({})).await, 400);
+    for message in ["без номера", "без номера", "ще один без номера"]
+    {
+        assert_eq!(send(unnumbered(message)).await, 200);
+    }
+    for message in ["без номера", "ще один без номера"] {
+        let shown = expect(&mut staff, |frame| {
+            frame["t"] == "message" && frame["message"]["notice"]["kind"] == "support"
+        })
+        .await;
+        assert_eq!(shown["message"]["text"], message, "{shown}");
+    }
+
     // The same donation again, by callback and by the regular check, is not shown twice.
     assert_eq!(
         donatello
@@ -13335,6 +14238,35 @@ async fn donatello_callbacks_bring_donations_at_once_and_only_once() {
     assert_eq!(messages.matches("Крутий стрім").count(), 1, "{messages}");
     let setup = owner.get("/api/v1/admin/donatello/callback").await.1;
     assert!(setup["last_at"].as_i64().unwrap() > 0, "{setup}");
+    // With the regular check on, a donation without a number waits for the check, which is the only
+    // one to show it: the two write its time in different ways.
+    assert_eq!(send(unnumbered("через перевірку")).await, 200);
+    let mut listed = donation("", "Ірина", "через перевірку", 30, true);
+    listed["pubId"] = Value::Null;
+    h.mock.lock().unwrap().donations.insert(0, listed);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let messages = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert_eq!(messages.matches("через перевірку").count(), 1, "{messages}");
+
+    // Nor when the chat has already dropped the line: it keeps a day by default, and Donatello may
+    // repeat a callback later than that.
+    let dropped = h
+        .app
+        .db
+        .run(|db| db.execute("DELETE FROM messages WHERE id = 'dn-CB1'", []))
+        .await
+        .unwrap();
+    assert_eq!(dropped, 1);
+    let late = donatello
+        .post(&callback)
+        .header("X-Key", &key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(late.status(), 200);
+    let messages = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert_eq!(messages.matches("Крутий стрім").count(), 0, "{messages}");
 
     // Turned off, the address answers as if it were not there.
     assert_eq!(
@@ -13356,6 +14288,348 @@ async fn donatello_callbacks_bring_donations_at_once_and_only_once() {
         .await
         .unwrap();
     assert_eq!(gone.status(), 404);
+}
+
+/// A payment of a Donatello subscription (`isSubscription`, В-543) is called monthly in chat and is
+/// still one «Підтримка» for the alerts and for programs; an ordinary donation is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_donatello_subscription_payment_is_called_monthly() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let send = donatello_callbacks(&h, &owner).await;
+    for (id, name, mark) in [
+        ("MS1", "Соломія", json!(true)),
+        ("MS2", "Юрко", json!("1")),
+        ("MS3", "Богдан", json!(false)),
+        ("MS4", "Ярина", Value::Null),
+    ] {
+        let mut body = donatello_callback_body(id, name, "Дякую за етер");
+        body["isSubscription"] = mark;
+        assert_eq!(send(body).await, 200, "{id}");
+    }
+    let history = owner.get("/api/v1/chat/history").await.1;
+    let rows = history.as_array().unwrap();
+    for (name, monthly) in [("Соломія", 1), ("Юрко", 1), ("Богдан", 0), ("Ярина", 0)]
+    {
+        let row = rows
+            .iter()
+            .find(|row| row["author"] == name)
+            .unwrap_or_else(|| panic!("{name}: {history}"));
+        assert_eq!(row["notice"]["kind"], "support", "{row}");
+        assert_eq!(row["notice"]["count"], monthly, "{row}");
+        assert_eq!(row["notice"]["detail"], "Donatello", "{row}");
+    }
+}
+
+/// Waits until the panel's «last video» satisfies `done` and returns it.
+async fn last_donation_video(owner: &Browser, done: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..100 {
+        let last = owner.get("/api/v1/admin/donatello/video").await.1["last"].clone();
+        if done(&last) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the last video did not change in time");
+}
+
+/// The video of a Donatello donation (`interactionMedia`, В-543, В-578) joins the queue of requests:
+/// only when the streamer wants it, once for a donation, with the queue's own checks, and without
+/// showing a stranger's link anywhere. A refused video never costs the donation its chat line.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_of_a_donatello_donation_joins_the_queue_of_requests() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let send = donatello_callbacks(&h, &owner).await;
+    let with_video = |id: &str, name: &str, words: &str, link: &str, start: Value| {
+        let mut body = donatello_callback_body(id, name, words);
+        body["interactionMedia"] = json!(link);
+        body["interactionMediaStartTime"] = start;
+        body
+    };
+    let song = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30";
+    let queue = async || {
+        owner.get("/api/v1/requests").await.1["queue"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+
+    // Off on a new site: the donation shows, its video does not wait anywhere.
+    assert_eq!(
+        send(with_video("V1", "Соломія", "Привіт", song, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let state = owner.get("/api/v1/admin/donatello/video").await.1;
+    assert_eq!(
+        state["settings"],
+        json!({"enabled": false, "max_s": 60}),
+        "{state}"
+    );
+    assert_eq!(state["last"]["at"], 0, "{state}");
+    assert_eq!(state["requests_open"], false, "{state}");
+
+    // Only the owner turns it on, within sane bounds.
+    let (viewer, person) = signed_in_viewer(&h, "olena").await;
+    let on = json!({"enabled": true, "max_s": 45});
+    assert_eq!(
+        viewer.get("/api/v1/admin/donatello/video").await.0,
+        403,
+        "the panel is the owner's"
+    );
+    assert_eq!(
+        viewer
+            .put("/api/v1/admin/donatello/video", on.clone())
+            .await
+            .0,
+        403
+    );
+    for wrong in [4, 601, -1] {
+        let (status, _) = owner
+            .put(
+                "/api/v1/admin/donatello/video",
+                json!({"enabled": true, "max_s": wrong}),
+            )
+            .await;
+        assert_eq!(status, 400, "{wrong}");
+    }
+    let (status, saved) = owner.put("/api/v1/admin/donatello/video", on.clone()).await;
+    assert_eq!((status, &saved), (200, &on));
+
+    // Requests themselves are closed: the panel says why nothing plays.
+    assert_eq!(
+        send(with_video("V2", "Юрко", "", song, json!("0"))).await,
+        200
+    );
+    let last = last_donation_video(&owner, |last| last["at"] != 0).await;
+    assert_eq!(last["queued"], false, "{last}");
+    assert!(
+        last["reason"].as_str().unwrap().contains("вимкнено"),
+        "{last}"
+    );
+
+    // Open: the fragment starts where Donatello says, or else where the link says, and lasts as
+    // long as the streamer allows. Nobody's minutes are touched.
+    let open = json!({"enabled": true, "only_live": false, "max_queue": 3, "max_per_person": 1,
+        "block_minutes": 10, "block_price": 20, "announce": true});
+    assert_eq!(owner.put("/api/v1/admin/requests", open).await.0, 200);
+    assert_eq!(
+        send(with_video("V3", "Богдан", "", song, json!("0"))).await,
+        200
+    );
+    last_donation_video(&owner, |last| last["queued"] == true).await;
+    let waiting = queue().await;
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["title"], "Пісня для етеру");
+    assert_eq!(waiting[0]["person_name"], "Богдан");
+    assert_eq!(
+        (&waiting[0]["start_s"], &waiting[0]["end_s"]),
+        (&json!(30), &json!(75))
+    );
+
+    // The same donation again orders nothing more.
+    assert_eq!(
+        send(with_video("V3", "Богдан", "", song, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(queue().await.len(), 1);
+
+    // A name that does not pass the word filter waits as «Анонім».
+    let mut rules: Value = owner.get("/api/v1/admin/rules").await.1;
+    rules.as_array_mut().unwrap().push(json!({
+        "id": "site-spam", "patterns": ["реклама"], "exceptions": [],
+        "twitch": {"kind": "allow"}, "youtube": {"kind": "allow"}, "syrnykcast": {"kind": "drop"},
+    }));
+    assert_eq!(owner.put("/api/v1/admin/rules", rules).await.0, 200);
+    assert_eq!(
+        send(with_video("V4", "реклама", "", song, json!(12))).await,
+        200
+    );
+    for _ in 0..100 {
+        if queue().await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let waiting = queue().await;
+    assert_eq!(waiting[1]["person_name"], "Анонім", "{waiting:?}");
+    assert_eq!(waiting[1]["start_s"], 12);
+
+    // Refused ones leave a reason and nothing else: a page that is not YouTube, a video YouTube
+    // does not let out, a donation that may not be shown, a blocked person.
+    let code = viewer.get("/api/v1/me/subscription").await.1["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ban = json!({"target": {"type": "person", "id": person}, "kind": "ban", "reason": "x"});
+    assert_eq!(owner.post("/api/v1/mod/sanctions", ban).await.0, 200);
+    let mut hidden = with_video("V7", "Таємниця", "", song, json!("0"));
+    hidden["show"] = json!(false);
+    for (body, reason) in [
+        (
+            with_video(
+                "V5",
+                "Ярина",
+                "",
+                "https://evil.example/watch?v=dQw4w9WgXcQ",
+                json!("0"),
+            ),
+            "не відео з YouTube",
+        ),
+        (
+            with_video(
+                "V6",
+                "Ярина",
+                "",
+                "https://youtu.be/aaaaaaaaaaa",
+                json!("0"),
+            ),
+            "не знайшов відео",
+        ),
+        (hidden, "не показується"),
+        (
+            with_video("V8", "Ярина", &format!("Це вам {code}"), song, json!("0")),
+            "заблоковано",
+        ),
+    ] {
+        assert_eq!(send(body).await, 200, "{reason}");
+        last_donation_video(&owner, |last| {
+            last["queued"] == false && last["reason"].as_str().unwrap().contains(reason)
+        })
+        .await;
+    }
+    // A link that is no text, or far too long, is a refusal too, never a failure.
+    let mut odd = with_video("V9", "Ярина", "", "", json!("0"));
+    odd["interactionMedia"] = json!({"url": song});
+    assert_eq!(send(odd).await, 200);
+    let long = format!("{song}&x={}", "a".repeat(2_000));
+    assert_eq!(
+        send(with_video("V10", "Ярина", "", &long, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(queue().await.len(), 2);
+
+    // The queue has its limit, whoever pays.
+    assert_eq!(
+        send(with_video("V11", "Остап", "", song, json!("0"))).await,
+        200
+    );
+    last_donation_video(&owner, |last| last["queued"] == true).await;
+    assert_eq!(
+        send(with_video("V12", "Остап", "", song, json!("0"))).await,
+        200
+    );
+    last_donation_video(&owner, |last| {
+        last["reason"].as_str().unwrap().contains("заповнена")
+    })
+    .await;
+
+    // Every donation has its chat line, and no link reached the chat or the panel.
+    let history = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert_eq!(history.matches("\"Donatello\"").count(), 12, "{history}");
+    let panel = owner
+        .get("/api/v1/admin/donatello/video")
+        .await
+        .1
+        .to_string();
+    for text in [&history, &panel] {
+        assert!(
+            !text.contains("youtu") && !text.contains("evil.example"),
+            "{text}"
+        );
+    }
+
+    // The player plays them one after another; nothing is owed to anybody afterwards.
+    let player_url = owner.get("/api/v1/admin/requests").await.1["player_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let key = player_url.split("key=").nth(1).unwrap().to_owned();
+    let player = Browser::new(&h.base);
+    for expected in ["Богдан", "Анонім", "Остап"] {
+        let next = player
+            .post("/api/v1/requests/player/next", json!({"key": key}))
+            .await
+            .1;
+        assert_eq!(next["item"]["person_name"], expected, "{next}");
+        let (status, _) = player
+            .post(
+                "/api/v1/requests/player/report",
+                json!({"key": key, "id": next["item"]["id"], "ending": "ended", "played_s": 20}),
+            )
+            .await;
+        assert_eq!(status, 200);
+    }
+    assert!(queue().await.is_empty());
+    // The donors never signed in and could not ask to be forgotten, so their names are gone already.
+    let names: Vec<String> = h
+        .app
+        .db
+        .run(|db| {
+            db.prepare("SELECT person_name FROM media_requests WHERE state = 'done'")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .await
+        .unwrap();
+    assert_eq!(names, ["", "", ""]);
+    // Sent once more after it played, the donation does not play again.
+    assert_eq!(
+        send(with_video("V3", "Богдан", "", song, json!("0"))).await,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(queue().await.is_empty());
+}
+
+/// The subscribers of the Donatello page (`/subscribers`, В-543) are read for the owner on demand;
+/// an answer nobody understands gives the names of its fields and none of its values.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_reads_donatello_subscribers_on_demand() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let path = "/api/v1/admin/donatello/subscribers";
+    assert_eq!(owner.get(path).await, (200, Value::Null), "no key yet");
+    let (status, _) = owner
+        .put("/api/v1/admin/donatello", json!({"token": DONATELLO_KEY}))
+        .await;
+    assert_eq!(status, 200);
+    let stranger = Browser::new(&h.base);
+    assert_eq!(stranger.get(path).await.0, 401);
+    let (viewer, _) = signed_in_viewer(&h, "olena").await;
+    assert_eq!(viewer.get(path).await.0, 403);
+
+    h.mock.lock().unwrap().donatello_subscribers = Some(json!({"subscribers": [
+        {"clientName": "Оля", "tier": "Сирник", "twitchName": "olia_live", "discordName": ""},
+        {"clientName": "<b>Тарас</b>", "tier": "Вареник", "twitchName": null}
+    ]}));
+    let (status, list) = owner.get(path).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(
+        list,
+        json!({"people": [
+            {"name": "Оля", "tier": "Сирник", "twitch": "olia_live", "discord": ""},
+            {"name": "<b>Тарас</b>", "tier": "Вареник", "twitch": "", "discord": ""}
+        ], "more": false, "unknown": []})
+    );
+
+    h.mock.lock().unwrap().donatello_subscribers =
+        Some(json!({"subscribers": [{"fullName": "Таємна Людина", "since": "2026-01-01"}]}));
+    let (_, list) = owner.get(path).await;
+    assert_eq!(list["people"], json!([]));
+    assert_eq!(list["unknown"], json!(["fullName", "since"]));
+    assert!(!list.to_string().contains("Таємна"), "{list}");
+
+    // Donatello does not know the request: the owner reads it in words.
+    h.mock.lock().unwrap().donatello_subscribers = None;
+    let (status, refused) = owner.get(path).await;
+    assert_eq!(status, 400);
+    assert!(refused.to_string().contains("subscribers"), "{refused}");
 }
 
 /// Ko-fi's webhook (В-691): with the owner's verification token a donation shows in chat at once,
@@ -15207,6 +16481,7 @@ async fn support_notices_reach_the_other_platforms_unless_the_streamer_keeps_the
         amount: "100 ₴".to_owned(),
         message: words.to_owned(),
         source: "Donatello",
+        choice: None,
     };
     syrnykcast::chat::announce_donation(&h.app, donation("d1", "На каву"))
         .await
@@ -16829,6 +18104,104 @@ async fn chat_reaches_many_viewers_quickly() {
     );
 }
 
+/// What a viewer's page asks for when it opens: the biggest files and every list.
+const PAGE_REQUESTS: [&str; 32] = [
+    "/",
+    "/themes.css",
+    "/theme.css",
+    "/custom.css",
+    "/assets/app.css",
+    "/assets/look.js",
+    "/assets/common.js",
+    "/assets/viewer.js",
+    "/assets/player.js",
+    "/assets/chat.js",
+    "/assets/locales/uk.js",
+    "/assets/icons.svg",
+    "/assets/fonts/UbuntuSans-latin.woff2",
+    "/assets/fonts/UbuntuSans-cyrillic.woff2",
+    "/api/v1/me",
+    "/api/v1/channel",
+    "/api/v1/recordings",
+    "/api/v1/kept-clips",
+    "/api/v1/subscriptions",
+    "/api/v1/requests",
+    "/api/v1/cinema",
+    "/api/v1/tomatoes",
+    "/api/v1/chat/limits",
+    "/api/v1/chat/history?limit=100",
+    "/api/v1/stickers",
+    "/api/v1/emotes",
+    "/api/v1/achievements",
+    "/api/v1/rewards",
+    "/api/v1/votes",
+    "/api/v1/channel-goals",
+    "/api/v1/about",
+    "/api/v1/ratings?period=month",
+];
+
+/// Load check of the page (В-689): everybody comes at the same moment, as after «the broadcast has begun».
+/// Run by hand: `cargo test -p syrnykcast --release --test full_path -- --ignored --nocapture many_viewers_open`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "load check, run by hand"]
+async fn many_viewers_open_the_page_at_once() {
+    use futures_util::StreamExt;
+    let viewers: usize = std::env::var("SYRNYK_LOAD_VIEWERS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(100);
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut writer = owner.socket().await;
+    for number in 0..10 {
+        say(&mut writer, &format!("перед етером {number}"), None).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+
+    let (cpu_before, _) = process_use();
+    let started = std::time::Instant::now();
+    let pages: Vec<_> = (0..viewers)
+        .map(|_| {
+            let base = h.base.clone();
+            tokio::spawn(async move {
+                // A connection of one's own for each, as browsers have, and six requests at a time.
+                let http = reqwest::Client::new();
+                futures_util::stream::iter(PAGE_REQUESTS)
+                    .for_each_concurrent(6, |path| {
+                        let request = http
+                            .get(format!("{base}{path}"))
+                            .header("accept-encoding", "gzip");
+                        async move {
+                            let answer = request.send().await.unwrap();
+                            assert_eq!(answer.status(), 200, "{path}");
+                            answer.bytes().await.unwrap();
+                        }
+                    })
+                    .await;
+                started.elapsed()
+            })
+        })
+        .collect();
+    let mut waits = Vec::with_capacity(viewers);
+    for page in pages {
+        waits.push(page.await.unwrap());
+    }
+    waits.sort();
+    let (cpu_after, memory_kib) = process_use();
+    eprintln!(
+        "page load: {viewers} viewers at once; the page is there after {} ms for half of them, {} ms for the last",
+        waits[viewers / 2].as_millis(),
+        waits[viewers - 1].as_millis()
+    );
+    // The test viewers are in the same process, so this is an upper bound too.
+    eprintln!(
+        "process while pages opened: {:.1} s of processor time, {:.0} ms a viewer, {} MiB of memory",
+        cpu_after - cpu_before,
+        (cpu_after - cpu_before) * 1000.0 / viewers as f64,
+        memory_kib / 1024
+    );
+}
+
 /// Processor seconds this process used so far and its resident memory in KiB, from `/proc`.
 fn process_use() -> (f64, u64) {
     let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
@@ -17020,6 +18393,7 @@ async fn the_chat_is_read_aloud_only_as_the_streamer_chose_and_a_moderator_stops
         amount: "100 ₴".into(),
         message: "дякую за етер".into(),
         source: "Donatello",
+        choice: None,
     };
     syrnykcast::chat::announce_donation(&h.app, donation)
         .await
@@ -17113,6 +18487,47 @@ async fn the_streamer_orders_the_cards_under_the_stream() {
         syrnykcast::about_order::CARDS.len()
     );
     assert!(!order.to_string().contains("bogus"), "{order}");
+
+    // The constructor gives panels and cards a width, a column and room above.
+    let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
+    settings["panels"] = json!([{"title": "Розклад", "text": "Щовечора"}, {"title": "Обладнання", "text": "Мікрофон"}]);
+    let (status, saved) = owner.put("/api/v1/admin/settings", settings.clone()).await;
+    assert_eq!(status, 200, "{saved}");
+    let visitor = Browser::new(&h.base);
+    let panels = visitor.get("/api/v1/channel").await.1["panels"].clone();
+    assert_eq!(panels[1]["id"], "p2", "{panels}");
+    let (status, saved) = owner
+        .put(
+            "/api/v1/admin/about-order",
+            json!({
+                "order": ["panel:p2", "site_qr", "panel:p9"],
+                "tiles": {"panel:p2": {"width": 8, "start": 3, "above": 40}, "site_qr": {"width": 99}, "panel:p9": {"width": 6}},
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    let placed = visitor.get("/api/v1/about").await.1["order"].clone();
+    let wanted = json!({"panel:p2": {"width": 8, "start": 3, "above": 40}, "site_qr": {"width": 12, "start": 0, "above": 0}});
+    assert_eq!(placed["tiles"], wanted);
+    assert!(
+        placed["order"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("panel:p2"))
+    );
+    // The plain list changes only the order, and a panel that is gone takes its place with it.
+    let (status, saved) = owner
+        .put(
+            "/api/v1/admin/about-order",
+            json!({"order": ["site_qr", "panel:p2"]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["tiles"], wanted);
+    settings["panels"] = json!([]);
+    owner.put("/api/v1/admin/settings", settings).await;
+    let placed = visitor.get("/api/v1/about-order").await.1;
+    assert!(!placed.to_string().contains("panel:"), "{placed}");
 }
 
 /// FFmpeg sending a few seconds of picture and sound over RTMP, as OBS set up the old way would.

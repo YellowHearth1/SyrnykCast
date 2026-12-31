@@ -52,6 +52,12 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
 - **Banner:** 1600×400, shown when there is no stream and above the channel description.
 - **Panels under the stream:** a heading, text and a link. The buttons over the text make the selected words bold or a link, and the line with the cursor larger or smaller; «Емоджі» (Emoji) puts in the channel's emoji, as in the chat. «Вище» and «Нижче» (Up, Down) change the panels' order, and «На всю ширину» (Full width) stretches a panel across the whole row. A panel can have a picture with a description for screen readers; pressing the picture opens the panel's link.
 - **«Порядок карток під етером» (Order of the cards under the stream):** where the site's own cards (the cinema, support, goals, subscribers, your site, the site's QR code) stand around your panels, top to bottom. A card shows only when it is on in its own section; «Підтримайте оборону України» keeps its own first-or-last choice under «Сайт».
+  The **«Відкрити конструктор»** (Open the constructor) button shows all the cards and your panels on a grid of twelve
+  columns. Drag a card with the mouse or a finger to any column; its right edge changes the width (from three columns to
+  the whole row) and its top edge the empty room above it, up to 600 pixels. Fields, buttons and keys do the same: the
+  arrows move a card, and with Shift they change its width and the room above. On a narrow page two cards stand in a row,
+  on a phone one, in the same order. While no card has a size or a place of its own, the cards fill the row by
+  themselves. «Скинути все» (Reset all) brings that look back.
 
 The «Стиснути автоматично» (Compress automatically) mode shrinks the file with FFmpeg itself. «Мій файл уже
 оптимізовано» (My file is already optimized) keeps the file as it is if it fits the limits.
@@ -163,6 +169,13 @@ with «Запропонувати стримеру» (Offer to the streamer) in 
 «Відхилити» (Turn down) removes it. Nothing reaches other viewers before your choice; each viewer can have three offers
 waiting.
 
+**«Значки в чаті сайту» (Badges in the site's chat):** the platform logo and each role badge before a name can be moved to
+the pixel, resized and rotated. The card → **«Відкрити конструктор»** (Open the editor); it works like the
+[badge editor of the chat for OBS](chat-overlay.md#the-badge-editor), but each chat has places of its own. After
+**«Зберегти»** (Save) viewers see the new places once they reload the page; **«Скинути»** (Reset) puts the badges back on
+their level places. A viewer who switched off “Streamer's font, sizes, chat position and badge places” in the «Appearance»
+window sees the badges level.
+
 ## «Сайт» (Site)
 
 - **The shared SyrnykCast feed:** the apps show all SyrnykCast streamers and, separately, newcomers. The site itself
@@ -230,6 +243,8 @@ waiting.
   into the page's HTML. The frame holds only the player (the `/embed` address): the picture, the sound and a link to your
   site. On sites that are not listed the browser shows no frame, and the chat, sign-in and panel open in no frame
   anywhere. An empty list turns the page off. A stream only for people who signed in does not play in the frame.
+  When the stream has several qualities, the frame takes the lightest one that is enough for its size, so a small frame
+  hardly loads your internet.
 - **«Версія»** (Version): which version of SyrnykCast runs on the server. Once a day the server asks GitHub whether a
   newer one is out and tells you on the panel's home page and by a webhook with the «Нагадування безпеки» (Security
   reminder) event. It updates nothing by itself: see [updating](update.md). The same card switches the look off.

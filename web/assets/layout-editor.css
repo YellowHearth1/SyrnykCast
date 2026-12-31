@@ -61,7 +61,7 @@
 .le-keys kbd { white-space: nowrap; }
 
 /* The open constructor takes the whole window, like a photo editor (admin-chat-overlay.js). */
-.le-full { position: fixed; inset: 0; z-index: 1000; margin: 0; border-radius: 0; overflow: auto; overscroll-behavior: contain; background: var(--panel, #15131b); color: var(--text, #f2f0f7); }
+.le-full { position: fixed; inset: 0; z-index: 1000; align-content: start; margin: 0; border-radius: 0; overflow: auto; overscroll-behavior: contain; background: var(--panel, #15131b); color: var(--text, #f2f0f7); }
 .le-sheet-head h2 { flex: 1 1 auto; margin: 0; }
 .le-full .le-viewport { max-height: 70vh; }
 html.le-locked { overflow: hidden; }

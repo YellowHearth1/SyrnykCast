@@ -1,14 +1,14 @@
 // Stream recordings (requirements В-708, В-711) through the real path: FFmpeg publishes over WHIP
-// for about 20 s, the server records the stream in parts of 4 s, and the recordings page plays
+// for about 18 s, the server records the stream in parts of 4 s, and the recordings page plays
 // the parts on one timeline, jumps across them and moves on to the next part by itself, at
 // phone and desktop width. The owner's card shows the estimate and the list. One engine per run:
 // `FIREFOX=<path> node recordings.mjs` for Firefox, Chromium otherwise.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from 'playwright-core';
-import { check, until, startProcess, watchConsole, publishTestVideo } from './support.mjs';
+import { check, until, startProcess, watchConsole, publishTestVideo, removeFolder } from './support.mjs';
 
 const engineName = process.env.FIREFOX ? 'firefox' : 'chromium';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -17,10 +17,12 @@ const port = Number(process.env.PORT || (engineName === 'firefox' ? 18790 : 1878
 const base = `http://localhost:${port}`;
 const password = 'довгий пароль для перевірки';
 const PART_SECONDS = 4;
-const PUBLISH_MS = 20_000;
+// Not a whole number of parts: at 20 s the last one could hold a single picture, and the jump into it
+// ended in the part before.
+const PUBLISH_MS = 18_000;
 
 mkdirSync(results, { recursive: true });
-// A 20-second recording at 2.5 Mbit/s is about 6 MB, small enough for the memory-backed /tmp.
+// An 18-second recording at 2.5 Mbit/s is about 6 MB, small enough for the memory-backed /tmp.
 const dataDir = mkdtempSync(join(tmpdir(), 'syrnyk-recordings-'));
 const configPath = join(dataDir, 'config.toml');
 writeFileSync(configPath, `base_url = "${base}"\nbind = "127.0.0.1:${port}"\ndata_dir = "${join(dataDir, 'data')}"\ntrusted_proxy = false\n[media]\nudp_bind = "127.0.0.1:${port + 109}"\n`);
@@ -46,7 +48,7 @@ async function call(cookie, method, path, body) {
   return text ? JSON.parse(text) : null;
 }
 
-/** Records one stream of about 20 s and returns the recording and its parts. */
+/** Records one stream of about 18 s and returns the recording and its parts. */
 async function recordOneStream(cookie) {
   const view = await call(cookie, 'GET', '/api/v1/admin/recordings');
   check(view.settings.enabled === false, 'recordings must start switched off');
@@ -65,7 +67,7 @@ async function recordOneStream(cookie) {
   const recording = recordings[0];
   const { parts, duration } = await call(cookie, 'GET', `/api/v1/recordings/${recording.id}/parts`);
   check(parts.length >= 4, `parts of ${PART_SECONDS} s: ${JSON.stringify(parts)}`);
-  check(duration > 15 && duration < 25, `the recording lasts ${duration} s`);
+  check(duration > 13 && duration < 23, `the recording lasts ${duration} s`);
   for (let i = 1; i < parts.length; i += 1) check(Math.abs(parts[i].start - parts[i - 1].end) < 0.01, `a gap between parts ${i - 1} and ${i}`);
   return { recording, parts, duration };
 }
@@ -192,5 +194,5 @@ try {
 } finally {
   await openBrowser?.close().catch(() => {});
   for (const child of children) child.kill('SIGKILL');
-  rmSync(dataDir, { recursive: true, force: true });
+  await removeFolder(dataDir);
 }

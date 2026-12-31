@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use syrnyk_media::clip::{
     ClipError, MAX_CLIP_SECONDS, MIN_CLIP_SECONDS, UPSCALE_HEIGHTS, ffmpeg_args, from_chunks,
-    low_priority, prepare,
+    prepare,
 };
 use syrnyk_media::clip_buffer::BufferedClip;
 
@@ -301,19 +301,9 @@ async fn make(
         }
     };
     let args = ffmpeg_args(&input, upscale, &output);
-    let mut command = match low_priority() {
-        Some(nice) => {
-            let mut command = tokio::process::Command::new(nice);
-            command.args(["-n", "19"]).arg(&ffmpeg).args(&args);
-            command
-        }
-        None => {
-            let mut command = tokio::process::Command::new(&ffmpeg);
-            command.args(&args);
-            command
-        }
-    };
+    let mut command = crate::aside::command(&ffmpeg, crate::aside::LAST);
     command
+        .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

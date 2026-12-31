@@ -20,9 +20,28 @@
 <script type="module" src="/assets/viewer.js"></script>
 <link rel="modulepreload" href="/assets/common.js">
 <link rel="modulepreload" href="/assets/i18n.js">
-<link rel="modulepreload" href="/assets/chat.js">
+<link rel="modulepreload" href="/assets/locales/{{LOCALE}}.js">
+<link rel="modulepreload" href="/assets/region-gate.js">
 <link rel="modulepreload" href="/assets/player.js">
+<link rel="modulepreload" href="/assets/player-keys.js">
+<link rel="modulepreload" href="/assets/quality-steps.js">
+<link rel="modulepreload" href="/assets/codecs.js">
 <link rel="modulepreload" href="/assets/background-play.js">
+<link rel="modulepreload" href="/assets/chat.js">
+<link rel="modulepreload" href="/assets/badges.js">
+<link rel="modulepreload" href="/assets/blocked-people.js">
+<link rel="modulepreload" href="/assets/cap-height.js">
+<link rel="modulepreload" href="/assets/hidden-packs.js">
+<link rel="modulepreload" href="/assets/link-safety.js">
+<link rel="modulepreload" href="/assets/message-length.js">
+<link rel="modulepreload" href="/assets/name-colors.js">
+<link rel="modulepreload" href="/assets/name-plate.js">
+<link rel="modulepreload" href="/assets/own-emoji.js">
+<link rel="modulepreload" href="/assets/panel-text.js">
+<link rel="modulepreload" href="/assets/set-marks.js">
+<link rel="modulepreload" href="/assets/steady-socket.js">
+<link rel="modulepreload" href="/assets/sub-steps.js">
+<link rel="modulepreload" href="/assets/trusted-domains.js">
 </head>
 <body class="viewer">
 <!-- Focus styles live in /assets/app.css (:focus-visible). avoid-ai-design-ignore: K7 -->
@@ -35,7 +54,7 @@
 <div class="custom-slot">{{HEADER_HTML}}</div>
 <main class="stage">
   <section class="watch" aria-label="Трансляція">
-    <div class="player offline" id="player">
+    <div class="player offline" id="player" data-status="{{STATUS}}">
       <video id="video" autoplay playsinline muted></video>
       <video class="rewind-video" id="rewind-video" playsinline hidden></video>
       <canvas class="upscale-canvas" id="upscale-canvas" hidden></canvas>

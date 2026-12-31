@@ -103,7 +103,8 @@ impl Peer {
             .unwrap();
     }
 
-    fn pump(&mut self) {
+    /// Does everything the library asks for now.
+    fn answer(&mut self) {
         loop {
             match self.rtc.poll_output().unwrap() {
                 Output::Timeout(_) => break,
@@ -130,6 +131,10 @@ impl Peer {
                 Output::Event(_) => {}
             }
         }
+    }
+
+    fn pump(&mut self) {
+        self.answer();
         for (proto, source, packet) in self.read() {
             let Ok(contents) = packet.as_slice().try_into() else {
                 continue;
@@ -143,6 +148,9 @@ impl Peer {
             self.rtc
                 .handle_input(Input::Receive(Instant::now(), receive))
                 .unwrap();
+            // After every packet: the end of the handshake and the first picture may come together,
+            // and without this the library had no keys for the picture yet and dropped it.
+            self.answer();
         }
         self.rtc
             .handle_input(Input::Timeout(Instant::now()))
@@ -203,11 +211,21 @@ impl Peer {
     }
 }
 
+/// An address whose port is free for both UDP and TCP: the relay listens on both. A port free for
+/// UDP alone may hold another test's TCP connection, and then the relay goes without TCP.
+fn free_media_address() -> SocketAddr {
+    (0..100)
+        .find_map(|_| {
+            let tcp = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+            let address = tcp.local_addr().ok()?;
+            UdpSocket::bind(address).ok().map(|_| address)
+        })
+        .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn viewer_receives_what_the_broadcaster_sends() {
-    let port_probe = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let address = port_probe.local_addr().unwrap();
-    drop(port_probe);
+    let address = free_media_address();
     let relay = MediaRelay::start(RelayConfig {
         bind: address,
         announce: address,
@@ -270,9 +288,7 @@ async fn viewer_receives_what_the_broadcaster_sends() {
 /// A viewer whose network blocks UDP gets the broadcast over TCP on the same media port.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_viewer_without_udp_receives_over_tcp() {
-    let port_probe = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let address = port_probe.local_addr().unwrap();
-    drop(port_probe);
+    let address = free_media_address();
     let relay = MediaRelay::start(RelayConfig {
         bind: address,
         announce: address,
@@ -311,6 +327,57 @@ async fn a_viewer_without_udp_receives_over_tcp() {
         }
         tokio::task::yield_now().await;
     }
+    relay.close(watching.id);
+    relay.close(started.id);
+}
+
+/// A home router may forget a viewer's place and give the next packets another port; the viewer's
+/// browser knows nothing of it. The picture goes on to the new address, without a new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_whose_router_changes_the_port_goes_on_watching() {
+    let address = free_media_address();
+    let relay = MediaRelay::start(RelayConfig {
+        bind: address,
+        announce: address,
+        announce_local: None,
+        max_viewers: 1,
+    })
+    .unwrap();
+    let (mut publisher, offer) = Peer::new(Direction::SendOnly);
+    let started = relay.publish(offer).await.unwrap();
+    publisher.accept(&started.answer);
+    let (mut viewer, offer) = Peer::new(Direction::RecvOnly);
+    let watching = relay.watch(offer, QualityChoice::High).await.unwrap();
+    viewer.accept(&watching.answer);
+
+    let mut frame = 0;
+    let mut next = Instant::now();
+    let mut watch = async |publisher: &mut Peer, viewer: &mut Peer, frames: usize| {
+        viewer.received = 0;
+        let asked = Instant::now();
+        while viewer.received < frames {
+            assert!(
+                asked.elapsed() < Duration::from_secs(15),
+                "publisher connected: {}, viewer connected: {}, frames: {}",
+                publisher.connected,
+                viewer.connected,
+                viewer.received
+            );
+            publisher.pump();
+            viewer.pump();
+            if publisher.connected && viewer.connected && Instant::now() >= next {
+                next = Instant::now() + Duration::from_millis(33);
+                frame += 1;
+                publisher.send_keyframe(frame);
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    watch(&mut publisher, &mut viewer, 30).await;
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    viewer.wire = Wire::Udp(socket);
+    watch(&mut publisher, &mut viewer, 30).await;
     relay.close(watching.id);
     relay.close(started.id);
 }
@@ -379,9 +446,7 @@ async fn video_reaches_many_viewers() {
     keyframe.resize(frame_bytes.max(KEYFRAME.len()), 0x5A);
     let mut delta = DELTA_FRAME.to_vec();
     delta.resize(frame_bytes.max(DELTA_FRAME.len()), 0x5A);
-    let port_probe = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let address = port_probe.local_addr().unwrap();
-    drop(port_probe);
+    let address = free_media_address();
     let relay = MediaRelay::start(RelayConfig {
         bind: address,
         announce: address,

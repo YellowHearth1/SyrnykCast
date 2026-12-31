@@ -12,7 +12,7 @@ Files in the home folder, browser cookies and passwords, platform keys, the owne
 
 | Threat | Protection |
 |---|---|
-| A server break-in gives access to files | Landlock allows reading only system folders and the data folder |
+| A server break-in gives access to files | Landlock allows reading only system folders, the data folder and the folders named in the server's settings file |
 | GPU drivers need wider access | A separate helper without a TCP network and without access to home folders accepts only three checked requests |
 | Phishing links in the chat (look-alike domains, punycode, IP, a name and password in the address, shorteners, `javascript:`) | The server itself checks every link from the site, Twitch and YouTube (`syrnyk_core::link_safety`, no outside services); a suspicious one does not become a link but goes to the staff queue; the rest open only through the big `/go` warning, which takes the address from the stored message by id or only from the channel's texts (`?u=`, not an open redirect), with `rel="noopener noreferrer nofollow"`; the owner's «Allowed» and «Blocked» domains (В-712); a person's «Trusted domains» only in their browser, not for suspicious ones (В-735); the list of blocked sites built into the program, stronger than «Allowed» (В-736) |
 | A malicious file posing as a picture (a polyglot with HTML in the tail, metadata, SVG with a script, a compression «bomb») | The server rebuilds every picture (owner and viewer uploads, emoji import, avatars from other sites) from its own parts (`image_clean`, our own parser without `unsafe` and without outside crates): only the needed PNG, GIF, WebP and JPEG blocks, without the tail, text, EXIF, XMP, profiles and unknown blocks, at most 1000 frames, an animation frame (GIF, APNG, WebP) no bigger than the picture itself. The type is by content; SVG and documents are not accepted. Before decoding, FFmpeg in an isolated helper has a limit of 40 Mpx per frame and 400 Mpx in total. Served with an exact `Content-Type`, `nosniff` and the CSP `default-src 'none'` (В-713, in part) |
@@ -45,6 +45,7 @@ Files in the home folder, browser cookies and passwords, platform keys, the owne
 | A fake channel in the shared feed | Records are signed with BIP-340, the app accepts a record only when the site itself confirms the key through `/api/v1/directory`; addresses only `https://`, pictures only from the same site |
 | Channel pages in the app | Remote pages have no access to the app's commands; only channels from the list open |
 | Memory exhaustion by video sessions | The session list is limited, old entries are forgotten |
+| A mistake of the program in one request ends the stream for everybody | Such a mistake ends only its own request (a 500 answer) or its own chat or program connection, and the database transaction rolls back (`one_request`). A mistake in one viewer's or OBS's connection to the video ends only that connection: the relay is one thread for everybody, and large libraries read the packets (`syrnyk_media::one_session`). A mistake in the server's background work still stops it, and the service starts it again: a server that half works is worse than a short break. The log gets the place in the code, and only fixed words of the error, as the rest may hold somebody's message or a key |
 
 ## Threat model by feature (В-714)
 
@@ -63,12 +64,16 @@ inputs.
 | Alert sounds | OGG, MP3, WAV, FLAC up to 20 MiB | a person with the right to manage the site | type by signature, a size limit; FFmpeg with a forced format, only local files and a time limit (in the isolated helper, if there is one) re-encodes the first audio track to Opus without covers, tags, chapters and the tail, no longer than 20 min; served with an exact type and `nosniff` | parsing of containers and codecs by FFmpeg itself (a vulnerability in it is held back by the helper's isolation) |
 | Fonts for alerts and the OBS chat | WOFF2, WOFF, TTF, OTF up to 4 MiB | a person with the right to manage the site: a polyglot with HTML in the tail, a damaged font | type by content; `font_check` reads the file's structure (the table directory, the bounds of each table, glyph outlines, the declared length in WOFF and WOFF2), the tail after TTF and OTF is dropped, WOFF and WOFF2 with a tail or private data and TTC collections are not accepted; served with an exact type and `nosniff` (В-713) | the outlines and tables themselves are checked by the browser before drawing |
 | Link previews | HTML and pictures of outside sites | the owner of the linked site: SSRF, a «bomb», XSS | `GuardedClient`, a page up to 1 MiB, a picture up to 8 MiB and through `image_clean` and the nudity filter, text only through `textContent`; the page headers are read by `links::page_info` | proptest and the `page_info` fuzzing target (В-714) |
-| WHIP and WHEP video | SDP, RTP and RTCP packets over UDP, and over TCP on the same port for networks without UDP | anyone: hijack the stream, exhaust memory | WHIP only with the stream key, the session list is limited; TCP: at most 1 024 connections and 16 from one address, packets up to 4 KiB, a silent connection closes after 30 s, a slow reader loses whole packets instead of growing a queue | Landlock does not limit the helper's UDP; packets are parsed by the WebRTC library |
+| WHIP and WHEP video | SDP, RTP and RTCP packets over UDP, and over TCP on the same port for networks without UDP | anyone: hijack the stream, exhaust memory | WHIP only with the stream key, the session list is limited; TCP: at most 1 024 connections and 16 from one address, packets up to 4 KiB, a silent connection closes after 30 s, and all of them are looked at once in 2 ms, however many packets arrive; a packet from an unknown address is dropped unless it calls a session by its ICE name, without asking every session; one session comes from at most 64 addresses, and an offer has at most 8 tracks, because the library goes through all of them on the thread that sends the video; a slow reader loses whole packets instead of growing a queue | Landlock does not limit the helper's UDP; packets are parsed by the WebRTC library |
 | Stream recordings | the `Range` header | a viewer: read outside the file | range bounds are checked, otherwise a 416 answer; numbers only from digits | proptest and the `http_range` fuzzing target (В-714) |
 | The program API `/api/v1/app/…` (RustTheater, the app) | a token, JSON | whoever found the token | a token per program, `no-store`, only the token's name and number in the log | a token works until it is revoked |
 | OBS widgets | — | anyone with the widget's address | widgets only read events without names or personal data | — |
 | Webhooks and outgoing notifications | addresses from the owner | SSRF | `GuardedClient`; only the owner allows a private address with a separate box | — |
-| The Donatello callback | the donation JSON | anyone: forge a donation | accepted only with the secret `X-Key` header | — |
+| The Donatello callback | the donation JSON | anyone: forge a donation; the same donation sent again | accepted only with the secret `X-Key` header; a donation shows once even when the chat has already dropped its line: the ids of the last 500 shown donations are remembered apart from the chat, for the other services too | — |
+| Donations to a monobank jar from a file (`monobank_file`) | a JSON file another program on the server's computer writes: ids, times, sums, comments | whoever can write the file or that program itself: forge donations, exhaust memory, slip HTML or a link into the chat | the path is only in the server's settings, never in the panel; Landlock lets the server read the files of that one folder, not list or change them, and a home or system folder is refused; at most 16 MiB, a pipe or a device is not opened; types, lengths, sums and times are checked row by row; each donation counts once by its id and a stored moment; a comment goes through the word filter and shows only as text; the log gets neither comments nor any part of the file | whoever can write the file can forge a donation; other files in the same folder can be read by the server, so the token must lie elsewhere |
+| Codes of choices in a jar's comment (`zm…`) | the donor's words, up to 160 characters; from a signed-in viewer also a link and the ends of a piece | the donor: show something unwanted on stream, start somebody else's choice, stuff the poll, fill the queue; a viewer: send the server to an address of theirs, pile up codes | off by default; a code only points at a row in the site's own database: a GIF comes from the channel's stickers (never one the moderators banned), a sound from the owner's list, and viewers give no files; the check character catches typos, and an unknown, expired or used code starts nothing; one donation is one vote, and the same donation sent again adds nothing; a video is for signed-in people, at most 10 unused codes for a person and 10 requests a minute from an address, only the 11 characters of a YouTube video go further, and the queue's checks run twice; the button leads only to `send.monobank.ua/jar/…`; the code is cut out before the message is stored, and the log gets no comments | the site does not see what a video shows: it can be stopped with «Пропустити» (Skip); whoever can forge donations (see the row above) can also vote; proptest and the fuzz target `donation_text` (В-714) |
+| The video of a Donatello donation | a link and the second to start from | the donor: show something unwanted on stream, send the server to an address of theirs, fill the queue | off until the owner turns it on; only the 11 characters of a YouTube video go further, and the address asked is fixed; the same checks as for requests, a length limit, one video for a donation; the link reaches neither the chat, the panel nor the log | the site does not see what the video shows: the owner and moderators can stop it with «Пропустити» (Skip) |
+| Donatello subscribers | a list in JSON | a stranger's name: HTML, a forged shape | for the owner only and only on a press, up to 1 MiB and 500 people, text through `textContent`, nothing is stored; an unknown answer gives only the names of its fields | the subscriber types the Twitch name themselves, so it gives no rights |
 | The Ko-fi webhook | a form with JSON in the `data` field | anyone: forge a donation | accepted only with the owner's token from Ko-fi (`verification_token`), constant-time comparison; the amount only digits, the number only letters, digits and a hyphen | Ko-fi does not sign the request: whoever knows the token can forge a donation |
 | The Buy Me a Coffee webhook | the event JSON | anyone: forge a donation | an HMAC-SHA256 signature of the whole body with the owner's key (`X-Signature-Sha256`), constant-time comparison; the amount only digits | — |
 | The setup wizard and the local door | requests to 127.0.0.1 | another site in the owner's browser | only 127.0.0.1, a `Host` check, a random token, the code after `#`, constant-time comparison | — |
@@ -147,6 +152,31 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
 - **Checks.** ESLint (when installed) and WebKit now also look for failing code in every panel card and on every page.
   A card in the emoji section did not open because of such an error, and is fixed.
 
+## Audit of 29 December 2026
+
+Every sum on numbers and every cut of a text that the compiler cannot check by itself was reviewed
+(`clippy::arithmetic_side_effects`, `string_slice`, `indexing_slicing`). Each fix has a test.
+
+- **The moment in links to videos.** It was read with no check of the limits; a number that is too large is now no moment.
+- **A mistake in one request.** A release build stopped the whole server after any mistake of the program. A mistake now
+  ends only its own request or its own connection (the row in the table above).
+- **Records of the shared feed from the future.** The time in a channel's record is set by whoever signed it. A record from
+  the far future stayed «live» and first in the list until its time came, and a record with the smallest possible number
+  stopped a debug build of the app. A record may now be at most an hour ahead, and a start or joining time outside the
+  limits is not taken.
+- **A crowd of requests to the database.** Every request that waited for the database held a thread of its own, up to 512
+  together. A few hundred visitors, or one program that floods the site with requests, took them all, and work with files
+  or passwords waited behind them. Now at most three threads stand at each connection to the database, and the other
+  requests wait without a thread.
+- **One address that floods the site with requests.** The limit of connections from one address does not see the visitor
+  behind Caddy, and one HTTP/2 connection carries hundreds of requests. The database does one thing at a time, so 1500
+  requests of a stranger's program stood in front of everybody else's. Now one address (for IPv6, a /64) has at most 32
+  reading requests in work at the same time, and the next ones wait for their turn (`http/turns.rs`). Only an address that
+  already has 4000 waiting is refused: a whole mobile network can stand behind one address. A home network and this
+  computer have no limit.
+- **Numbers from other services.** The lifetime of a key and the dates in answers from Twitch, YouTube and sign-in servers
+  do not overflow either.
+
 ## What remains a risk
 
 - The home IP address is visible through DNS and WebRTC. Only a VPS can hide it.
@@ -206,6 +236,21 @@ limits of bytes, lines and marks per letter, without control characters, and tam
 a preview is a whole word of the message with `http(s)://`; the text of a `!name` command is limited. `page_info` is the
 head of an outside page for a link preview (В-461): the title, description and site name are always one line within their
 limits. `scripts/check.sh` checks the same properties with proptest (`chat_guard`, `links`, `commands`).
+
+The target `donation_text` reads what a donor or a viewer writes around a donation: a jar's comment with codes of choices
+(`donation_codes`, В-578), the personal wallet code, a YouTube link with a moment in it, a sum the way another service
+shows it, and a jar's address. Codes taken out of a comment read back to themselves, no codes are left in the remaining
+words, a moment is never below zero, and a sum is always finite. `scripts/check.sh` checks the same properties with
+proptest every time (`donation_codes`, `media_requests`, `amount`), and the file of monobank donations with five thousand
+random damages.
+The run of 29 December 2026: 12.2 million inputs in 5 minutes, no crashes and no broken properties.
+
+Two targets knock at the doors of the video, which anybody can reach. `rtmp_door` is the RTMP port: the handshake, the
+commands before the key, the pictures and sound after it, and then the same bytes on their own as AMF0, the set-up of
+H.264 and AAC, an Opus packet and an FLV stream. The door does not crash, always ends with the connection, and hands on no
+more than it got. `viewer_door` is a viewer's way in over WebRTC: the offer of a browser (SDP; the first samples were made
+by Chromium) and damaged packets of a real connection (ICE, DTLS) as the str0m library reads them. The run of 29 December
+2026, 10 minutes each: 14.6 million and 277 thousand inputs, no crashes.
 
 The run of 18 December 2026, 170 s per target: `http_range` 173.8 million inputs, `page_info` 4.6 million, `chat_text` 2.5
 million, no crashes. Before it, proptest found a way around the line limit: a mark or a joiner (ZWJ) next to a line break

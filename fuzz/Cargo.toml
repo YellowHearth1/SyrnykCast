@@ -13,11 +13,22 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 syrnyk-core = { path = "../crates/syrnyk-core" }
+syrnyk-media = { path = "../crates/syrnyk-media" }
 syrnyk-msg = { path = "../crates/syrnyk-msg" }
+# The same version and features as in crates/syrnyk-media.
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+tokio = { version = "1.47", features = ["io-util", "rt", "time"] }
 
 [[bin]]
 name = "chat_text"
 path = "fuzz_targets/chat_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "donation_text"
+path = "fuzz_targets/donation_text.rs"
 test = false
 doc = false
 bench = false
@@ -67,3 +78,17 @@ bench = false
 # Its own workspace: the fuzz targets are never part of the server's build.
 [workspace]
 members = ["."]
+
+[[bin]]
+name = "rtmp_door"
+path = "fuzz_targets/rtmp_door.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "viewer_door"
+path = "fuzz_targets/viewer_door.rs"
+test = false
+doc = false
+bench = false

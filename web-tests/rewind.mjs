@@ -17,12 +17,12 @@
 // Playwright's own build in CHROMIUM (check.sh sets it): Artix's Chromium keeps WebRTC off UDP,
 // so the live picture never arrives in it.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from 'playwright-core';
-import { check, until, startProcess, watchConsole, publishTestVideo } from './support.mjs';
+import { check, until, startProcess, watchConsole, publishTestVideo, removeFolder, livePicture, skip, withoutDecoder } from './support.mjs';
 
 const engineName = process.env.FIREFOX ? 'firefox' : 'chromium';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -76,8 +76,10 @@ async function checkServer() {
   const pieces = state.window.pieces;
   for (let i = 1; i < pieces.length; i += 1) check(Math.abs(pieces[i].start - pieces[i - 1].end) < 0.01, 'pieces follow each other');
   const lastPart = state.parts[state.parts.length - 1];
-  // No gap between the complete parts and the window (a part may close together with a piece).
-  check(pieces[0].start <= lastPart.end && pieces[pieces.length - 1].end >= lastPart.end - 0.05, `the window joins the complete parts: ${JSON.stringify({ parts: lastPart, first: pieces[0], last: pieces[pieces.length - 1] })}`);
+  // No gap between the complete parts and the window. A part may close together with a piece, and the
+  // parts count from the first sound while the pieces count from the first picture, on a busy computer
+  // some tenths of a second later.
+  check(pieces[0].start <= lastPart.end && pieces[pieces.length - 1].end >= lastPart.end - 1, `the window joins the complete parts: ${JSON.stringify({ parts: lastPart, first: pieces[0], last: pieces[pieces.length - 1] })}`);
   check(pieces[0].start <= lastPart.end, 'the window and the parts meet');
   const init = await fetch(`${base}/api/v1/rewind/window/init.mp4`);
   check(init.ok && init.headers.get('content-type') === 'video/mp4', `init piece: ${init.status}`);
@@ -216,11 +218,13 @@ async function checkGoneCard(browser) {
 async function checkAuthorDeletes(cookie) {
   const message = (await call(cookie, 'GET', '/api/v1/chat/history')).find((item) => item.clip?.title === 'Перший кліп');
   check(message, 'the first card in the chat');
+  const kept = async () => (await call(cookie, 'GET', '/api/v1/admin/recordings')).kept_clips.count;
+  const before = await kept();
   await call(cookie, 'DELETE', `/api/v1/kept-clips/${message.clip.id}`);
   check((await fetch(`${base}/api/v1/kept-clips/${message.clip.id}/video`)).status === 404, 'the author deleted the video');
   check(!(await call(cookie, 'GET', '/api/v1/chat/history')).some((item) => item.id === message.id), 'the message left the chat with its clip');
-  // The clip of the alert check stays.
-  check((await call(cookie, 'GET', '/api/v1/admin/recordings')).kept_clips.count === 1, 'one kept clip is left');
+  // The clip of the alert check stays, when there was one.
+  check(await kept() === before - 1, 'only one kept clip is gone');
 }
 
 /** A ready clip kept on the site and shown in the chat as a card (В-121), once, by its author. */
@@ -384,10 +388,24 @@ async function goBack(browser, label, { checkExtras = false, ...options }) {
     return found;
   });
   check(overlaps.length === 0, `player buttons overlap: ${overlaps.join(', ')}`);
-  // Pause in the complete part, then move to minutes no complete part holds yet: the live window
-  // through the media source. A paused recording stays paused where it is moved to.
-  await page.locator('#rewind-play').click();
-  await until('the pause', async () => (await playerState(page)).paused);
+  // Pause while a complete part is still on its way, as over a slow network: it comes and stays paused.
+  let send = null;
+  const held = new Promise((resolve) => { send = resolve; });
+  const part = '**/api/v1/rewind/parts/0';
+  await page.route(part, async (route) => { await held; await route.continue(); });
+  await seekTo(page, 2);
+  await page.locator('#player').hover();
+  const button = page.locator('#rewind-play');
+  check(await button.getAttribute('aria-label') === 'Пауза', `the button while the part is on its way: ${await button.getAttribute('aria-label')}`);
+  await button.click();
+  check(await button.getAttribute('aria-label') !== 'Пауза', 'the pause is seen at once');
+  send();
+  await untilSeen('the part that came paused', async () => { const seen = await playerState(page); return [seen.ready >= 2 && Math.abs(seen.at - 2) < 0.5, seen]; });
+  await page.waitForTimeout(500);
+  check((await playerState(page)).paused, 'the part began to play though it was paused on its way');
+  await page.unroute(part);
+  // Then move to minutes no complete part holds yet: the live window through the media source. A paused
+  // recording stays paused where it is moved to.
   let target = 0;
   await untilSeen('minutes only the window holds', async () => {
     const fresh = await rewindState();
@@ -470,6 +488,15 @@ async function checkBuffer(browser, cookie, options) {
   watchConsole(page, `${engineName} buffer`, problems);
   await page.goto(base);
   await until('the live picture', async () => page.evaluate(() => document.querySelector('#video').readyState >= 2), 30_000);
+  // Nobody touches the player: the page asks nothing about rewinding. The controls ask at once.
+  let asked = 0;
+  page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/v1/rewind') asked += 1; });
+  await page.waitForTimeout(500);
+  asked = 0;
+  await page.waitForTimeout(8000);
+  check(asked === 0, `a page nobody touches asked about rewinding ${asked} times in 8 s`);
+  await page.locator('#player').hover();
+  await until('the question about rewinding when the controls show', async () => asked > 0, 2000);
   await page.locator('#rewind-back').click();
   await untilSeen('the buffer at the broadcast\'s quality', async () => {
     const now = await playerState(page);
@@ -642,6 +669,73 @@ async function explainWithoutRecordings(browser, cookie) {
   await context.close();
 }
 
+/**
+ * A browser that receives the video and has no decoder for it, as Firefox in its first minutes: the
+ * sound plays, no picture comes, and the page takes the backup way.
+ */
+async function checkNoDecoder(browser, withBackup, how) {
+  const context = await browser.newContext({ locale: 'uk-UA', viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  watchConsole(page, 'no decoder', problems);
+  await withoutDecoder(page, how);
+  if (!withBackup) await page.addInitScript(() => { window.MediaSource.isTypeSupported = () => false; });
+  await page.goto(base);
+  const seen = () => page.evaluate(() => {
+    const backup = document.getElementById('rewind-video');
+    return { time: backup?.currentTime || 0, width: backup?.videoWidth || 0, note: document.getElementById('rewind-note')?.textContent || '',
+      message: document.querySelector('#player-message:not([hidden])')?.textContent || '' };
+  });
+  if (withBackup) {
+    await until('the picture by the backup way', async () => { const { time, width, note } = await seen(); return time > 1 && width === 1280 && /H\.264.*запасним шляхом/.test(note); }, 40_000)
+      .catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await seen())}`); });
+  } else {
+    await until('the words about the missing decoder', async () => (await seen()).message.includes('H.264'), 40_000)
+      .catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await seen())}`); });
+  }
+  await page.screenshot({ path: join(results, `rewind-${engineName}-no-${how || 'decoder'}-${withBackup ? 'backup' : 'words'}.png`) });
+  await context.close();
+}
+
+/**
+ * A format this browser does not take over WebRTC (a Firefox viewer and H.264 High): the page says so,
+ * goes the backup way, and returns when the server's own qualities, which everybody plays, are there.
+ */
+async function checkWayBack(browser) {
+  const context = await browser.newContext({ locale: 'uk-UA' });
+  const page = await context.newPage();
+  await page.goto(base);
+  const { words, note, hidden, calls } = await page.evaluate(async () => {
+    const { Player } = await import('/assets/player.js');
+    const seen = [];
+    const parts = Object.fromEntries(['video', 'message', 'latency'].map((name) => [name, document.createElement(name === 'video' ? 'video' : 'p')]));
+    const player = new Player({ ...parts, onFallback: () => seen.push('backup'), onDirect: () => seen.push('direct') });
+    player.connect = () => seen.push('connect');
+    Object.assign(player, { wanted: true, pc: { close() {} } });
+    player.setUnplayable({ codec: 'H.264 High', lacking: false });
+    const said = player.message.textContent;
+    for (let look = 0; look < 6; look += 1) await player.readStats();
+    const during = { note: player.fallbackWords(), hidden: player.message.hidden };
+    player.setUnplayable({ codec: 'H.264 High', lacking: false });
+    player.setUnplayable(null);
+    return { words: said, ...during, calls: seen };
+  });
+  check(/не відтворює.*H\.264 High/.test(words) && /H\.264 High.*запасним шляхом/.test(note) && hidden, `the words about a format: ${JSON.stringify([words, note, hidden])}`);
+  check(calls.join() === 'backup,direct,connect', `the way there and back: ${calls}`);
+  await context.close();
+}
+
+/** Whether this browser shows the broadcast itself; one without H.264 for WebRTC takes the backup way. */
+async function showsDirectly(browser) {
+  const context = await browser.newContext({ locale: 'uk-UA' });
+  if (process.env.NO_DECODER) await withoutDecoder(context);
+  const page = await context.newPage();
+  await page.goto(base);
+  const way = await livePicture(page);
+  await context.close();
+  if (way === 'backup') skip(`перемотування прямого етеру в ${engineName}: браузер не має H.264 для WebRTC, картинка йде запасним шляхом`);
+  return way === 'direct';
+}
+
 async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -669,15 +763,19 @@ async function main() {
     : { executablePath: process.env.CHROMIUM || '/usr/bin/chromium', ignoreDefaultArgs: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
       args: ['--autoplay-policy=no-user-gesture-required', '--force-webrtc-ip-handling-policy=default'] });
   const phone = engineName === 'firefox' ? { viewport: { width: 390, height: 844 } } : { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
-  await goBack(browser, 'phone', phone);
-  // Twice the pixels: the 720p recording is enlarged on this screen.
-  await goBack(browser, 'desktop', { viewport: { width: 1366, height: 900 }, deviceScaleFactor: 2, checkExtras: true });
-  const bufferClip = await checkBuffer(browser, cookie, phone);
-  await checkClipEvent(browser, cookie, bufferClip);
-  await explainWithoutRecordings(browser, cookie);
+  const direct = await showsDirectly(browser);
+  if (direct) {
+    await goBack(browser, 'phone', phone);
+    // Twice the pixels: the 720p recording is enlarged on this screen.
+    await goBack(browser, 'desktop', { viewport: { width: 1366, height: 900 }, deviceScaleFactor: 2, checkExtras: true });
+    await checkClipEvent(browser, cookie, await checkBuffer(browser, cookie, phone));
+  }
+  if (engineName !== 'firefox' && direct) await Promise.all([checkNoDecoder(browser, true), checkNoDecoder(browser, false), checkNoDecoder(browser, true, 'codec'), checkNoDecoder(browser, false, 'codec'), checkWayBack(browser)]);
+  if (direct) await explainWithoutRecordings(browser, cookie);
+  else await call(cookie, 'PUT', '/api/v1/admin/recordings', { ...view.settings, min_free_gb: 1, enabled: false, buffer_seconds: 0 });
   // Switching the buffer on and recordings off completed two recordings: they are now on the
   // recordings page.
-  await until('the completed recordings', async () => (await call(cookie, 'GET', '/api/v1/recordings')).recordings.length === 2, 30_000);
+  await until('the completed recordings', async () => (await call(cookie, 'GET', '/api/v1/recordings')).recordings.length === (direct ? 2 : 1), 30_000);
   await checkRecordingPage(browser, cookie, 'desktop', { viewport: { width: 1366, height: 900 }, deviceScaleFactor: 2 });
   await checkRecordingPage(browser, cookie, 'phone', phone);
   await checkGoneCard(browser);
@@ -698,5 +796,5 @@ try {
 } finally {
   await openBrowser?.close().catch(() => {});
   for (const child of children) child.kill('SIGKILL');
-  rmSync(dataDir, { recursive: true, force: true });
+  await removeFolder(dataDir);
 }

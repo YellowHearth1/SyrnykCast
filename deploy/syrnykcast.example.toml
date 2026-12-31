@@ -10,6 +10,9 @@ data_dir = "/var/lib/syrnykcast"
 # clips_dir = "/srv/stream-disk/syrnykcast-clips"
 # Backups the site makes by itself go here, best on another disk; by default data_dir/backups.
 # backup_dir = "/srv/backup-disk/syrnykcast"
+# Donations to a monobank jar from a file another program writes, instead of a token
+# (docs/guide/monobank.md). The server may read the whole folder, so keep nothing else in it.
+# monobank_file = "/var/lib/jar-reader/public/donations.json"
 trusted_proxy = true
 
 [media]

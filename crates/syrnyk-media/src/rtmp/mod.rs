@@ -546,6 +546,13 @@ async fn open(
     let tcp = tcp.ok_or(last)?;
     // Small messages such as answers to pings must not wait for more data.
     let _ = tcp.set_nodelay(true);
+    // What the other side has not confirmed for this long means that the connection died without a
+    // word. The system by itself goes on trying for a quarter of an hour.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let _ = rustix::net::sockopt::set_tcp_user_timeout(
+        &tcp,
+        u32::try_from(WRITE_TIMEOUT.as_millis()).unwrap_or(u32::MAX),
+    );
     if !endpoint.tls {
         return Ok(Box::new(tcp));
     }

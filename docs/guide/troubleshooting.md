@@ -19,6 +19,13 @@ sudo -u syrnykcast syrnykcast reset-password --config /etc/syrnykcast/config.tom
 The command shows a new random password and ends all the owner's sessions. Sign in with it at
 <http://localhost:8081/admin> and change it in the «Безпека» (Security) section.
 
+## The server does not start after going back to an old version
+
+The log says that a newer version has already changed the database. Nothing is broken: the old program knows nothing of the
+new tables and leaves the database alone so as not to spoil it. Install the newer version again, or run the command from
+the log that brings back the backup made before the update. In detail:
+[Updating and rolling back](update.md#rolling-back-in-docker).
+
 ## Lost the phone with the codes
 
 First try a recovery code. If you don't have those either:
@@ -71,21 +78,41 @@ Open `/check` from a phone without Wi-Fi.
   tries the page shows the stream the backup way, through the site's own address, a few seconds later, with a line
   about it over the video. The backup way takes the newest pieces of the clip buffer, so it works while the buffer is
   not switched off in «Записи» (Recordings), 90 seconds by default.
+- **One viewer hears the sound and sees no picture:** their browser has no H.264 decoder, or does not take the format of
+  your stream live (Firefox: the main and high profiles). Firefox downloads the decoder by itself a few minutes after its
+  first start. The site notices this within 8 seconds and shows the stream the backup way, a few
+  seconds later; if the browser cannot do that either, a line over the video says what to do. Reloading the page a
+  little later helps, and on Linux so does FFmpeg from the system's packages. For everybody to see the direct stream,
+  choose the **baseline** profile in OBS or let the server make the qualities ([how](obs.md)).
 - **The video stopped for everybody after an update, while the chat works:** since 27 December 2026 the server hands a
   viewer's packets to the system in batches (UDP GSO) where the system says it can. A network card that cannot split
   them is noticed and gets them one by one, but if the picture still does not come, start the server with the
   environment variable `SYRNYK_MEDIA_NO_GSO=1` (for systemd: `Environment=SYRNYK_MEDIA_NO_GSO=1` in the service, then
   restart it), and tell us which network card the computer has.
+- **The picture falls apart for a moment or the sound crackles for all viewers at once:** data is lost between OBS and
+  the server. The server asks OBS for what was lost, but when a lot is lost that is not enough: connect the computer with
+  OBS by cable instead of Wi-Fi and lower the bitrate in OBS (the bottom of the OBS window shows how many frames were
+  dropped because of the network).
 
 If the address on the router's page differs from the one an outside service shows, the provider probably uses CGNAT. Ask
 for a separate public address or rent a VPS.
 
 ## A viewer has slow internet
 
+At first nothing needs doing: the «Auto» quality adapts by itself to a narrow connection and to a network that loses
+data ([how](obs.md#several-qualities-who-makes-them)). If the picture still stops often:
+
 The viewer opens Look (the palette icon at the top of the page) → Page → Economy mode. The automatic quality then stays
 at the lightest (a higher one can still be picked in the quality menu), and chat avatars, link pictures and animations
 are not loaded. When the browser or the phone saves data, economy mode turns on by itself until the viewer chooses
 otherwise.
+
+## A viewer's internet was gone
+
+Nothing needs doing. The page notices by itself that the connection has died, even when nobody said so: the router
+reconnected, the phone slept, the network changed from Wi-Fi to mobile. The video returns a few seconds after the network
+does, also when the viewer has another address now. The chat comes back and reads what it missed. A message that did not
+get through stays in the box with an explanation, so it can be sent again.
 
 ## A service does not accept the keys
 

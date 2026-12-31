@@ -58,8 +58,11 @@ export default {
   waiting: 'Offline right now. This page connects by itself when the stream starts.',
   // Shown in: chat, player, points menu.
   connecting: 'Connecting…',
+  messageReturned: 'The connection broke and the message did not get through. It is back in the box: send it again.',
+  messageLost: 'The connection broke and this did not get through: {text}',
   signInToWatch: 'Only signed-in people can watch this stream. Sign in to see it.',
   noWebrtc: 'This browser has no WebRTC, so the live stream cannot play here. Open the page in Firefox, Chrome or Safari. Stream recordings work here too.',
+  noDecoder: 'The browser receives the video but has nothing to show it with (H.264), so only the sound plays. Firefox downloads the needed part by itself a few minutes after its first start: wait and reload the page, or open it in Chrome or Safari.',
   // Shown in: the player on other sites (/embed).
   embedOpenSite: 'Watch on the channel\'s site',
   // Shown in: player, viewer page.
@@ -243,6 +246,35 @@ export default {
   jarProgress: '{raised} ₴ of {goal} ₴ raised',
   jarRaised: '{raised} ₴ raised',
   jarButton: 'Top up the jar',
+  // Shown in: «Top up the jar» window.
+  jarIntro: 'Choose what happens on stream and copy the comment. Paste it when you top up the jar: the site knows your choice by the short code. You can also choose nothing and just write a few words.',
+  // {sum}: smallest top-up in hryvnias, such as 20.
+  jarLeast: 'from {sum} ₴',
+  jarSound: 'Sound',
+  // Button: at most 9 characters.
+  jarListen: 'Listen',
+  jarVote: 'A vote in the poll',
+  // {time}: a time, such as 21:30.
+  jarVoteUntil: 'Runs until {time}.',
+  jarVideo: 'A YouTube video',
+  jarVideoSignIn: 'Sign in to choose a video: the queue of requests counts them by person.',
+  // {min}, {max}: lengths, such as 0:05 and 1:00.
+  jarVideoHint: 'A piece lasts from {min} to {max}. The site checks it now and once more when the donation comes.',
+  // Button: at most 16 characters.
+  jarVideoPick: 'Choose the piece',
+  // {title}: the video. {from}, {to}: moments, such as 0:30 and 1:00. {until}: a day and a time.
+  jarVideoPicked: 'Chosen: {title}, {from}–{to}. The code works once, until {until}.',
+  jarVideoSound: 'The video plays with its own sound, so the sound you chose will not play.',
+  jarWords: 'Your words for the alert',
+  // {n}: characters left, {max}: 160.
+  jarLeft: 'Characters left: {n} of {max}',
+  // {sum}: hryvnias.
+  jarNeeded: 'For your choice to work, top up the jar with at least {sum} ₴.',
+  // Button: at most 19 characters.
+  jarCopy: 'Copy the comment',
+  // Button: at most 14 characters.
+  jarOpen: 'Open the jar',
+  jarNoRefund: 'The site cannot return money from the jar. If the code has a typo, the sum is too small or the video no longer passes the check, the donation counts as an ordinary one.',
   // Plural forms of one word: viewersOne, viewersFew, viewersMany (see «Plural forms» at the top). The number stands before the word.
   viewersOne: 'viewer',
   viewersFew: 'viewers',
@@ -305,6 +337,8 @@ export default {
   rewindSeek: 'Stream timeline',
   // Button: at most 6 characters.
   fallbackNote: 'The direct connection to the stream did not work, so the video comes the backup way through the site, a few seconds later.',
+  fallbackUnplayable: 'The live stream comes as {codec}, which this browser does not show live, so the video comes the backup way, a few seconds later.',
+  fallbackNoDecoder: 'The browser has nothing to show the direct stream with (H.264), so the video comes the backup way, a few seconds later. Firefox downloads the needed part by itself: reload the page in a few minutes.',
   fallbackQuality: 'Backup way: {h}p',
   fallbackQualityUnknown: 'Backup way',
   rewindLive: 'Live',
@@ -702,6 +736,7 @@ export default {
   notice_support: 'Support from {name}',
   // {name} is the person's name; {amount} is the amount with its currency, such as «100 UAH».
   notice_support_more: 'Support from {name}: {amount}',
+  notice_support_monthly: 'Monthly support from {name}: {amount}',
   // {name} is the person's name; {level} is the subscription tier in brackets with a space before it, such as « (Tier 2)», or nothing; put it right after the word, without a space.
   notice_membership: 'New channel member: {name}{level}',
   // {name} is the person's name; {level} is the subscription tier in brackets with a space before it, such as « (Tier 2)», or nothing; put it right after the word, without a space.
@@ -959,6 +994,8 @@ export default {
   votesOne: 'vote',
   votesFew: 'votes',
   votesMany: 'votes',
+  // Shown after the number of votes. {n}: how many of them came with donations.
+  votesDonated: '{n} by donations',
   // Plural forms of one word: peopleOne, peopleFew, peopleMany (see «Plural forms» at the top). The number stands before the word.
   peopleOne: 'person',
   peopleFew: 'people',
@@ -1254,8 +1291,8 @@ export default {
   // {address} is this connection's external address.
   netDyndnsAddress: 'External address: {address}.',
   // {domain} is the site's domain, {minutes} a number, {when} a date and time.
-  netDyndnsChecked: 'The A record of {domain} is checked every {minutes} minutes; last check {when}.',
-  netDyndnsRestart: 'When the address changes, nothing needs a restart: whoever connects after the change gets the video from the new address at once.',
+  netDyndnsChecked: 'The address for the A record of {domain} is checked every {minutes} minutes, and at once after the internet was away; last check {when}.',
+  netDyndnsVideo: 'Video follows the new address by itself, without a restart. Viewers who were watching connect again.',
   netExternalAddress: 'External address',
   netDyndnsService: 'DNS service',
   netDyndnsRecord: 'Record',

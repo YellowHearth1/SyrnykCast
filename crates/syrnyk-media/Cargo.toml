@@ -13,7 +13,9 @@ serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio.workspace = true
-str0m = { version = "0.25", default-features = false, features = ["aws-lc-rs"] }
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+# The handshake library of str0m, for one configuration shared by all connections (`dtls.rs`).
+dimpl = { version = "0.9", default-features = false, features = ["aws-lc-rs", "rcgen"] }
 subtle = "2"
 # Named pipes between the relay and FFmpeg for server-made quality layers (`transcode`), and the
 # media socket's buffer sizes for 4K and 8K broadcasts (`relay`).

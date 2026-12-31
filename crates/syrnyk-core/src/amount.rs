@@ -91,6 +91,7 @@ fn number_of(display: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn amount(value: f64, currency: &str) -> Option<Amount> {
         Some(Amount {
@@ -123,6 +124,32 @@ mod tests {
     fn text_without_a_number_or_a_currency_gives_nothing() {
         for display in ["", "€", "100", "Подарунок"] {
             assert_eq!(parse(display), None, "{display}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+
+        #[test]
+        fn any_text_gives_a_sum_or_nothing(text in any::<String>(), sum in "[0-9 .,'\u{a0}\u{202f}]{0,400}[₴$€a-zA-Z ]{0,5}") {
+            for text in [text, sum] {
+                if let Some(found) = parse(&text) {
+                    prop_assert!(found.value.is_finite() && found.value >= 0.0);
+                }
+            }
+        }
+
+        #[test]
+        fn a_sum_written_the_usual_way_is_read_exactly(whole in 0..10_000_000_u32, part in 0..100_u32) {
+            let exact = f64::from(whole) + f64::from(part) / 100.0;
+            for text in [
+                format!("{whole},{part:02} ₴"),
+                format!("UAH {whole}.{part:02}"),
+                format!("{} {:03},{part:02} грн", whole / 1000, whole % 1000),
+            ] {
+                let found = parse(&text).unwrap();
+                prop_assert!((found.value - exact).abs() < 0.001, "{} gave {}", text, found.value);
+            }
         }
     }
 }

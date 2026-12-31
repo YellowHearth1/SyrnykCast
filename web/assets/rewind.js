@@ -9,9 +9,11 @@ import { api, $, setIcon } from './common.js';
 import { t } from './i18n.js';
 import { partAt, clock } from './recording-player.js';
 
-// How often the state is read: while watching live, and while playing the newest minutes.
+// How often the state is read: while the controls are in sight or a recording plays, while playing
+// the newest minutes, and while nobody touches the player (В-706).
 const POLL_MS = 5000;
 const EDGE_POLL_MS = 2000;
+const REST_POLL_MS = 60_000;
 // «Back» jumps this far.
 const BACK_SECONDS = 10;
 // Closer than this to the newest recorded moment counts as live.
@@ -80,7 +82,12 @@ export class Rewind {
     this.partIndex = -1;
     // A new token stops the media source's loop of an earlier jump.
     this.token = null;
+    // The recording wanted is still on its way, and whether it stays paused once it has come.
+    this.coming = false;
+    this.paused = false;
     this.timer = null;
+    // When the state was read; a jump asks again when it is older than POLL_MS.
+    this.readAt = -Infinity;
     this.noteTimer = null;
     this.back.setAttribute('aria-label', t('rewindBack'));
     this.back.title = t('rewindBack');
@@ -99,13 +106,16 @@ export class Rewind {
     this.toLiveButton.addEventListener('click', () => this.toLive());
     this.seek.addEventListener('input', () => this.showTime(Number(this.seek.value)));
     // A paused recording stays paused where it is moved to, even next to the live edge.
-    this.seek.addEventListener('change', () => this.goTo(Number(this.seek.value), { paused: this.away && this.video.paused }));
+    this.seek.addEventListener('change', () => this.goTo(Number(this.seek.value), { paused: this.away && !this.plays() }));
     this.video.addEventListener('timeupdate', () => this.showPosition());
     this.video.addEventListener('play', () => this.drawPlay());
     this.video.addEventListener('pause', () => this.drawPlay());
     this.video.addEventListener('ended', () => this.partEnded());
     this.video.addEventListener('loadedmetadata', () => this.draw());
     window.addEventListener('resize', () => this.draw());
+    // The controls come into sight: what they show has to be of now.
+    for (const type of ['pointerenter', 'pointerdown', 'focusin']) frame.addEventListener(type, () => this.current(), { passive: true });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.current(); });
     // The sound buttons belong to the live picture; the recording follows them.
     liveVideo.addEventListener('volumechange', () => this.followSound());
   }
@@ -127,15 +137,32 @@ export class Rewind {
     this.refresh();
   }
 
+  /** Reads the state again when it is old. */
+  async current() {
+    if (this.live && performance.now() - this.readAt > POLL_MS) await this.refresh();
+  }
+
+  /** How long the state is good for. A page nobody sees asks for nothing until it is seen again. */
+  pause() {
+    if (this.away) return this.source === 'parts' ? POLL_MS : EDGE_POLL_MS;
+    if (this.fallback) return POLL_MS;
+    if (document.hidden) return Infinity;
+    if (!this.state || this.state.reason === 'waiting') return POLL_MS;
+    return this.frame.matches(':hover, :focus-within, .show-controls') ? POLL_MS : REST_POLL_MS;
+  }
+
   async refresh() {
     clearTimeout(this.timer);
+    this.readAt = performance.now();
     const before = this.state?.recording;
     this.state = await api('/api/v1/rewind').catch(() => this.state);
     // A new recording means the one being watched has ended: back to the broadcast.
     if (this.away && before && this.state?.recording !== before) this.toLive();
     this.startFallback();
     this.draw();
-    if (this.live) this.timer = setTimeout(() => this.refresh(), this.away && this.source !== 'parts' ? EDGE_POLL_MS : POLL_MS);
+    clearTimeout(this.timer);
+    const pause = this.pause();
+    if (this.live && pause < Infinity) this.timer = setTimeout(() => this.refresh(), pause);
   }
 
   /**
@@ -146,6 +173,15 @@ export class Rewind {
   useFallback() {
     this.fallback = true;
     this.refresh();
+  }
+
+  /** The direct way works again, so the backup one is over. */
+  endFallback() {
+    if (!this.fallback) return;
+    this.fallback = false;
+    clearInterval(this.fallbackTimer);
+    this.toLive();
+    this.draw();
   }
 
   /**
@@ -252,14 +288,25 @@ export class Rewind {
     this.toLiveButton.hidden = !this.away;
     this.frame.classList.toggle('rewound', this.away);
     this.video.dataset.fallback = this.fallback && this.away ? 'yes' : '';
-    if (this.fallback && this.away) { clearTimeout(this.noteTimer); this.note.textContent = t('fallbackNote'); this.note.hidden = false; }
-    else if (this.note.textContent === t('fallbackNote')) this.note.hidden = true;
+    if (this.fallback && this.away) { clearTimeout(this.noteTimer); this.note.textContent = this.player.fallbackWords(); this.note.dataset.fallback = 'yes'; this.note.hidden = false; }
+    else if (this.note.dataset.fallback) { delete this.note.dataset.fallback; this.note.hidden = true; }
     this.drawPlay();
     this.showPosition();
   }
 
+  /** Whether the recording plays, or will as soon as it has come: until then the browser calls it paused. */
+  plays() {
+    return this.coming ? !this.paused : !this.video.paused;
+  }
+
+  /** What was wanted has come: it plays, unless the viewer paused it meanwhile. */
+  come() {
+    this.coming = false;
+    if (this.paused) this.drawPlay(); else this.video.play().catch(() => {});
+  }
+
   drawPlay() {
-    const playing = this.away ? !this.video.paused : true;
+    const playing = this.away ? this.plays() : true;
     setIcon(this.play, playing ? 'pause' : 'play');
     const label = playing ? t('rewindPause') : t('rewindPlay');
     this.play.setAttribute('aria-label', label);
@@ -282,18 +329,25 @@ export class Rewind {
     const reason = this.state?.reason || (this.state ? 'unsupported' : 'waiting');
     const words = { off: 'rewindOff', waiting: 'rewindWaiting', stopped: 'rewindStopped', unsupported: 'rewindUnsupported' };
     this.note.textContent = t(words[reason] || 'rewindWaiting');
+    delete this.note.dataset.fallback;
     this.note.hidden = false;
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => { this.note.hidden = true; }, 8000);
   }
 
-  stepBack() {
+  async stepBack() {
+    await this.current();
     if (!this.available()) { this.explain(); this.refresh(); return; }
     this.goTo(this.position() - BACK_SECONDS);
   }
 
-  togglePlay() {
-    if (!this.away) { this.goTo(this.edge() - 1, { paused: true }); return; }
+  async togglePlay() {
+    if (!this.away) {
+      await this.current();
+      this.goTo(this.edge() - 1, { paused: true });
+      return;
+    }
+    if (this.coming) { this.paused = !this.paused; this.drawPlay(); return; }
     if (this.video.paused) this.video.play().catch(() => {});
     else this.video.pause();
   }
@@ -365,11 +419,12 @@ export class Rewind {
     // A later jump replaces this one before the part has loaded.
     const token = {};
     this.token = token;
+    this.coming = true;
     this.video.src = `/api/v1/rewind/parts/${index}`;
     this.video.addEventListener('loadedmetadata', () => {
       if (token !== this.token) return;
       this.video.currentTime = offset;
-      if (!this.paused) this.video.play().catch(() => {});
+      this.come();
     }, { once: true });
   }
 
@@ -384,10 +439,12 @@ export class Rewind {
     else if (buffer.length && end >= buffer[0].start) this.playMedia('buffer', end);
     else if (this.windowPlays()) this.playMedia('window', end);
     else this.toLive();
+    this.drawPlay();
   }
 
   stopWindow() {
     this.token = null;
+    this.coming = false;
     if (this.mediaUrl) URL.revokeObjectURL(this.mediaUrl);
     this.mediaUrl = '';
   }
@@ -401,6 +458,7 @@ export class Rewind {
     this.stopWindow();
     const token = {};
     this.token = token;
+    this.coming = true;
     this.source = kind;
     const listed = () => (kind === 'buffer' ? this.state?.buffer?.pieces : this.state?.window?.pieces) || [];
     const number = (piece) => (kind === 'buffer' ? piece.seq : sequence(piece.file));
@@ -442,7 +500,7 @@ export class Rewind {
         if (!started) {
           started = true;
           this.video.currentTime = Math.max(at, piece.start);
-          if (!this.paused) this.video.play().catch(() => {});
+          this.come();
         }
         await removeRange(buffer, 0, this.video.currentTime - BEHIND_SECONDS);
       }

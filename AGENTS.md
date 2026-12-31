@@ -13,12 +13,13 @@ cargo build -p syrnykcast                 # the server (debug)
 cargo test --workspace --locked           # unit and end-to-end server tests
 scripts/check.sh                          # formatter, Clippy with -D warnings, tests, scripts, audits
 scripts/check.sh --browser                # the same plus Playwright tests in Chromium and Firefox
+scripts/check-browser.sh                  # only the pages: WebKitGTK, Chromium and Firefox
 ```
 
-Rust 1.91 or newer. The browser tests need Node.js, FFmpeg and Firefox; `npm install` in
-`web-tests/` once, and Playwright's Chromium (`npx playwright install chromium`) for video in
-Chromium. WebRTC tests need UDP on the loopback address. `check.sh` lists every step it skipped
-because a tool is missing; a skipped step is not a passed one.
+Rust 1.91 or newer. The browser tests need Node.js 22, FFmpeg and Playwright's own browsers: once,
+in `web-tests/`, `npm ci --ignore-scripts` and `npx playwright-core install chromium firefox`. WebRTC
+tests need UDP on the loopback address. Both scripts list every step they skipped because a tool is
+missing; a skipped step is not a passed one. GitHub runs the page tests on every push too.
 
 Run a local server: `cargo run -p syrnykcast -- setup` opens the setup wizard in the browser.
 

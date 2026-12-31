@@ -5,16 +5,16 @@
 // Run after `cargo build -p syrnykcast` (and `cargo build -p syrnyk-media --example test_broadcaster`
 // for the checks during a stream; gstreamer1.0-libav and gstreamer1.0-plugins-bad for the backup way),
 // with a display: xvfb-run -a node webkit-smoke.mjs
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { check, until, startProcess, UNNAMED, LOW_CONTRAST } from './support.mjs';
+import { check, until, startProcess, liveFacts, UNNAMED, LOW_CONTRAST, startDriver, engineResults, ENGINE, ENGINE_NAME } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const results = join(root, 'web-tests', 'test-results');
+const results = engineResults(root);
 const port = Number(process.env.PORT || 18680);
 const driverPort = port + 1;
 const base = `http://localhost:${port}`;
@@ -36,10 +36,10 @@ async function wd(method, path, body) {
   return answer.value;
 }
 
-async function createOwner() {
-  const code = readFileSync(join(dataDir, 'data', 'setup-code'), 'utf8');
-  const headers = { 'Content-Type': 'application/json', Origin: base };
-  const setup = await fetch(`${base}/api/v1/setup`, { method: 'POST', headers, body: JSON.stringify({ code, display_name: 'Олена', password }) });
+async function createOwner(site = base, folder = dataDir) {
+  const code = readFileSync(join(folder, 'data', 'setup-code'), 'utf8');
+  const headers = { 'Content-Type': 'application/json', Origin: site };
+  const setup = await fetch(`${site}/api/v1/setup`, { method: 'POST', headers, body: JSON.stringify({ code, display_name: 'Олена', password }) });
   check(setup.ok, `setup failed: ${setup.status}`);
 }
 
@@ -62,7 +62,7 @@ const STRAY_WORDS = `const found = []; const walk = document.createTreeWalker(do
   return found;`;
 
 async function visit(session, path, selector, label) {
-  await wd('POST', `/session/${session}/url`, { url: `${base}${path}` });
+  await wd('POST', `/session/${session}/url`, { url: path.startsWith('http') ? path : `${base}${path}` });
   await wd('POST', `/session/${session}/execute/sync`, { script: WATCH, args: [] });
   await until(`${label}: ${selector}`, async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(arguments[0]);', args: [selector] }));
   // Lazy modules load after the first paint; give them a moment.
@@ -233,7 +233,7 @@ async function panelPicture(session) {
       await fetch('/api/v1/admin/emotes/syrnyk?mode=manual', { method: 'POST', body: emote });
       const overview = await (await fetch('/api/v1/admin/overview')).json();
       const settings = overview.settings;
-      settings.panels = [{ ...settings.panels[0], image: uploaded.hash, image_alt: 'Таблиця етерів', link_url: 'https://example.org/plan', text: 'Привіт :syrnyk: о 20:00' }, ...settings.panels.slice(1)];
+      settings.panels = [{ title: 'Розклад', link_title: '', ...settings.panels[0], image: uploaded.hash, image_alt: 'Таблиця етерів', link_url: 'https://example.org/plan', text: 'Привіт :syrnyk: о 20:00' }, ...settings.panels.slice(1)];
       const response = await fetch('/api/v1/admin/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
       done(response.status);
     }, 'image/png');`, []);
@@ -396,7 +396,7 @@ async function namedButtons(session) {
     if (fields.length) problems.push(`fields with no label on ${path}: ${JSON.stringify(fields)}`);
   }
   // Every other page, overlays for OBS included, opens without an error in its code.
-  for (const path of ['/setup', '/offline', '/privacy', '/recordings', '/clips', '/region', '/chat', '/emotes', '/alerts', '/chat-overlay', '/votes-overlay', '/goals-overlay', '/qr', '/check', '/requests/player', '/latency', '/latency/source']) {
+  for (const path of ['/setup', '/offline', '/privacy', '/recordings', '/clips', '/region', '/chat', '/emotes', '/alerts', '/scene', '/chat-overlay', '/votes-overlay', '/goals-overlay', '/qr', '/check', '/requests/player', '/latency', '/latency/source']) {
     const errors = await visit(session, path, 'body', `page-${path.slice(1).replaceAll('/', '-')}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
     const late = await js('return window.__errors || [];');
@@ -442,9 +442,11 @@ async function chatReadAloud(session) {
   // WebKitGTK here has no speech at all, so the page gets a stand-in voice that writes down what it says.
   await js(`window.__spoken = [];
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-    window.speechSynthesis = { getVoices: () => [{ name: 'Тест', lang: 'uk-UA', localService: true, voiceURI: 'test' }],
+    const synthesis = { getVoices: () => [{ name: 'Тест', lang: 'uk-UA', localService: true, voiceURI: 'test' }],
       speak(utterance) { window.__spoken.push({ text: utterance.text, volume: utterance.volume }); setTimeout(() => utterance.onend?.(), 10); },
-      cancel() {}, addEventListener() {} };`);
+      cancel() {}, addEventListener() {} };
+    // Chromium and Firefox have their own, which only a definition replaces.
+    Object.defineProperty(window, 'speechSynthesis', { value: synthesis, configurable: true });`);
   const say = (text) => js(`const input = document.querySelector('.composer-field input'); input.value = ${JSON.stringify(text)};
     input.closest('form').querySelector('button[type=submit]').click();`);
   await say('%привіт глядачам');
@@ -549,6 +551,63 @@ async function cardOrder(session) {
   if (errors.length) throw new Error(`card order: ${errors.join('; ')}`);
 }
 
+/**
+ * The constructor of the cards under the stream (В-575): the owner widens a panel with its right edge,
+ * moves another in front of it and leaves room above; the page shows the same on a wide window and
+ * one card in a row on a narrow one.
+ */
+async function freeTiles(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const send = (path, body) => inPage(session, `const [path, body, done] = arguments; fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).then((r) => done(r.status));`, [path, JSON.stringify(body)]);
+  let errors = await visit(session, '/admin#channel', '.card', 'admin-tiles');
+  const settings = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.settings));', []);
+  check(await send('/api/v1/admin/settings', { ...settings, panels: ['Розклад', 'Обладнання', 'Питання'].map((title, at) => ({ id: `t${at}`, title, text: 'Кілька слів про це.', link_url: '', link_title: '' })) }) === 200, 'panels for the constructor');
+  errors = errors.concat(await visit(session, '/admin?again#channel', '.card', 'admin-tiles-open'));
+  await until('the constructor button', async () => js(`const card = [...document.querySelectorAll('.card')].find((node) => node.querySelector('h2')?.textContent === 'Порядок карток під етером');
+    const open = card && [...card.querySelectorAll('button')].find((button) => button.textContent === 'Відкрити конструктор'); open?.click(); return !!open;`));
+  await until('the board', async () => js('const node = document.querySelector(".tb-tile[data-tile=\'panel:t0\']"); return !!node && node.getClientRects().length > 0 && getComputedStyle(node).position === "relative" && getComputedStyle(node.parentElement).gridTemplateColumns.split(" ").length === 12;'));
+  const box = (id) => js(`const node = document.querySelector('.tb-tile[data-tile="${id}"]'); node.scrollIntoView({ block: 'center' }); const r = node.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height };`);
+  const drag = (from, to) => wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'tiles', parameters: { pointerType: 'mouse' }, actions: [
+    { type: 'pointerMove', duration: 0, x: Math.round(from[0]), y: Math.round(from[1]) }, { type: 'pointerDown', button: 0 },
+    { type: 'pointerMove', duration: 80, x: Math.round((from[0] + to[0]) / 2), y: Math.round((from[1] + to[1]) / 2) },
+    { type: 'pointerMove', duration: 80, x: Math.round(to[0]), y: Math.round(to[1]) }, { type: 'pointerUp', button: 0 }] }] });
+  const said = (id) => js(`return document.querySelector('.tb-tile[data-tile="${id}"] p').textContent;`);
+  const button = (name) => js(`[...document.querySelectorAll('.le-full button')].find((node) => node.textContent === ${JSON.stringify(name)}).click();`);
+  // The first panel takes the whole row, then goes back with undo; the second one stands in its place.
+  await js('const picker = document.querySelector(".le-full .le-picker"); picker.value = "panel:t0"; picker.dispatchEvent(new Event("change", { bubbles: true }));');
+  await button('Увесь ряд');
+  check((await said('panel:t0')).startsWith('12 з 12'), `the whole row: ${await said('panel:t0')}`);
+  await button('↶');
+  check((await said('panel:t0')).startsWith('4 з 12'), `undone: ${await said('panel:t0')}`);
+  let first = await box('panel:t0');
+  await drag([first.x + first.w - 2, first.y + first.h / 2], [first.x + first.w * 1.5, first.y + first.h / 2]);
+  const wide = await said('panel:t0');
+  check(/^[56] з 12/.test(wide), `the right edge: ${wide}`);
+  const second = await box('panel:t1');
+  first = await box('panel:t0');
+  await drag([second.x + 30, second.y + 30], [first.x + 32, first.y + 32]);
+  const [a, b] = [await box('panel:t1'), await box('panel:t0')];
+  check(a.y <= b.y && a.x <= first.x + 4, `the second panel first: ${JSON.stringify([a, b])}`);
+  await js('const field = [...document.querySelectorAll(".le-field")].find((node) => node.textContent.startsWith("Відступ згори")).querySelector("input"); field.value = "40"; field.dispatchEvent(new Event("change", { bubbles: true }));');
+  check((await said('panel:t1')).includes('відступ 40 px'), `room above: ${await said('panel:t1')}`);
+  await button('Зберегти');
+  await until('the places saved', async () => js('return document.querySelector(".le-full [role=status]").textContent.startsWith("Збережено");'));
+  const placed = await inPage(session, 'fetch("/api/v1/about-order").then((r) => r.json()).then((body) => arguments[0](body));', []);
+  check(placed.tiles['panel:t1'].above === 40 && placed.order.indexOf('panel:t1') < placed.order.indexOf('panel:t0'), `stored: ${JSON.stringify(placed)}`);
+  await button('Закрити конструктор');
+  errors = errors.concat(await visit(session, '/', '#share', 'free-tiles'));
+  await js('document.getElementById("about-desktop")?.scrollIntoView();');
+  const cards = () => js(`return Object.fromEntries([...document.querySelectorAll('.panels.is-tiled > .panel')].filter((card) => card.getClientRects().length).map((card) => [card.dataset.tile || card.className, [Math.round(card.getBoundingClientRect().left), Math.round(card.getBoundingClientRect().width), Math.round(card.getBoundingClientRect().top), getComputedStyle(card).marginTop]]));`);
+  await until('the panels on the page', async () => (await cards())['panel:t1']);
+  const page = await cards();
+  check(page['panel:t1'][3] === '40px' && (page['panel:t1'][2] < page['panel:t0'][2] || page['panel:t1'][0] < page['panel:t0'][0]), `the places on the page: ${JSON.stringify(page)}`);
+  check(page['panel:t0'][1] > page['panel:t1'][1], `the wide panel is wider: ${JSON.stringify(page)}`);
+  // Back to the usual look for the parts that follow.
+  await send('/api/v1/admin/about-order', { order: [], tiles: {} });
+  await send('/api/v1/admin/settings', settings);
+  if (errors.length) throw new Error(`free tiles: ${errors.join('; ')}`);
+}
+
 /** The backup way plays and says so (see `fallBack` in viewer.js). */
 async function backupWay(session, js) {
   await until('the backup way', async () => js('const video = document.getElementById("rewind-video"); return video?.dataset.fallback === "yes" && !video.hidden;'), 30000)
@@ -589,7 +648,8 @@ async function rtmpDoor(session) {
   const ffmpeg = spawnSync('ffmpeg', ['-version']);
   if (ffmpeg.status === 0) {
     const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
-    startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=30', '-f', 'lavfi', '-i', 'sine=d=30',
+    // It is stopped once everything about it has been seen: a slow browser gets all the time it needs.
+    const obs = startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=240', '-f', 'lavfi', '-i', 'sine=d=240',
       // B-frames, as OBS's x264 makes unless told otherwise: the studio warns the owner about them.
       '-c:v', 'libx264', '-preset', 'veryfast', '-bf', '2', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'flv', `rtmp://127.0.0.1:${rtmpPort}/live/${key}`], { env: process.env });
     await until('live over RTMP', async () => (await (await fetch(`${base}/api/v1/status`)).json()).live);
@@ -605,13 +665,17 @@ async function rtmpDoor(session) {
     errors = errors.concat(await visit(session, '/', '#share', 'backup-way'));
     // WebKitGTK here has no WebRTC: the picture comes the backup way, the clip buffer's pieces.
     // Its media source plays H.264 with Opus only with gstreamer1.0-libav and -plugins-bad.
-    if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
-    else console.log('webkit smoke: this WebKitGTK plays no H.264 with Opus from a media source, the backup way is skipped');
+    // The other engines have it, so there the broadcast itself plays.
+    if (ENGINE !== 'webkit') await until('the RTMP broadcast playing', async () => js('return ["video", "rewind-video"].map((id) => document.getElementById(id)).some((video) => video?.videoWidth === 320 && video.currentTime > 1);'), 45000)
+      .catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await js(`return (${liveFacts})();`))}`); });
+    else if (await js('return !!window.MediaSource?.isTypeSupported?.(\'video/mp4; codecs="avc1.42c01f,opus"\');')) await backupWay(session, js);
+    else console.log('webkit smoke: this browser plays no H.264 with Opus from a media source, the backup way is skipped');
 
     errors = errors.concat(await visit(session, '/studio', '.studio-main', 'studio-rtmp'));
     await until('the studio warning about B-frames', async () => js('const card = document.getElementById("health"); return !!card && !card.hidden && /B-кадри/.test(card.textContent);'), 30000);
     errors = errors.concat(await visit(session, '/admin#stream', '.card', 'admin-rtmp-live'));
     await until('the panel saying OBS sends', async () => js(`const card = ${card}; return !!card && /OBS надсилає етер/.test(card.textContent);`));
+    obs.kill('SIGKILL');
     await until('the end of the RTMP broadcast', async () => !(await (await fetch(`${base}/api/v1/status`)).json()).live, 40000);
   } else {
     console.log('webkit smoke: no FFmpeg, the RTMP broadcast is skipped');
@@ -717,6 +781,167 @@ async function donationSources(session) {
   await js(`[...document.querySelectorAll('.donation-source')].find((row) => row.querySelector('b').textContent === 'Ko-fi').querySelector('button').click();`);
   await until('the Ko-fi section', async () => js('return location.hash === "#kofi" || document.querySelector("#panel-title")?.textContent === "Ko-fi";'));
   if (errors.length) throw new Error(`donation sources: ${errors.join('; ')}`);
+}
+
+/**
+ * Donations to a monobank jar from a file (В-626), on a site of its own because the file is named in
+ * the settings: a row written into the file becomes one alert on the page for OBS, however often the
+ * file is written again, its HTML stays text, and the panel shows the file and how it goes.
+ */
+async function monobankFile(session) {
+  // Another host than the main site, so its session cookie does not replace the main one.
+  const site = `http://127.0.0.1:${port + 20}`;
+  const folder = mkdtempSync(join(tmpdir(), 'syrnyk-webkit-jar-'));
+  const file = join(folder, 'jar', 'donations.json');
+  mkdirSync(join(folder, 'jar'));
+  const settings = join(folder, 'config.toml');
+  writeFileSync(settings, `base_url = "${site}"\nbind = "127.0.0.1:${port + 20}"\ndata_dir = "${join(folder, 'data')}"\ntrusted_proxy = false\nmonobank_file = "${file}"\n[media]\nudp_bind = "127.0.0.1:${port + 129}"\n`);
+  const now = Math.floor(Date.now() / 1000);
+  const rows = [{ id: '0000000000a1', at: now - 86_400, sum: 10_000, text: 'давній' }];
+  const write = () => {
+    writeFileSync(`${file}.next`, JSON.stringify({ rows }));
+    renameSync(`${file}.next`, file);
+  };
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  write();
+  const server = startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', settings], { env: { ...process.env, RUST_LOG: 'warn' } });
+  try {
+    await until('the site with a file', async () => (await fetch(`${site}/healthz`).catch(() => null))?.ok);
+    await createOwner(site, folder);
+    const errors = await visit(session, `${site}/alerts?duration=2`, '#alerts', 'alerts-monobank-empty');
+    await js(`window.__cards = [];
+      new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => window.__cards.push(node.textContent)))).observe(document.getElementById('alerts'), { childList: true });`);
+    const cards = () => js('return window.__cards;');
+    rows.push({ id: '0000000000a2', at: Math.floor(Date.now() / 1000), sum: 5_050, text: '<b id="injected">на мікрофон</b>' });
+    write();
+    await until('the alert for the donation', async () => (await cards()).length === 1);
+    const shot = await wd('GET', `/session/${session}/screenshot`);
+    writeFileSync(join(results, 'webkit-alerts-monobank.png'), Buffer.from(shot, 'base64'));
+    const [first] = await cards();
+    check(first.includes('50,50') && first.includes('<b id="injected">на мікрофон</b>'), `the alert of a donation from the file: ${first}`);
+    check(!(await js('return !!document.getElementById("injected");')), 'the comment of a donation became HTML');
+    // The same rows in a new file, read again; the next alert is the next donation.
+    write();
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    rows.push({ id: '0000000000a3', at: Math.floor(Date.now() / 1000), sum: 100, text: 'друга' });
+    write();
+    await until('the alert for the next donation', async () => (await cards()).length > 1);
+    const all = await cards();
+    check(all.length === 2 && all[1].includes('друга'), `one alert for each donation: ${JSON.stringify(all)}`);
+
+    const signedIn = await inPage(session, 'fetch("/api/v1/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: arguments[0] }) }).then((r) => arguments[1](r.status));', [password]);
+    check(signedIn === 200, `the owner's sign-in on the site with a file: ${signedIn}`);
+    rows.push({ id: 'wrong' });
+    write();
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    errors.push(...await visit(session, `${site}/admin#monobank`, '.monobank-file', 'admin-monobank-file'));
+    const panel = await js('return { pill: document.querySelector(".monobank-file .pill")?.textContent, text: document.querySelector("#panel, main")?.textContent || "", token: !!document.querySelector("#panel input[type=password], main input[type=password]") };');
+    check(panel.pill === 'працює' && panel.text.includes('donations.json') && /пропущено через помилки: 1/.test(panel.text) && !panel.token && !panel.text.includes(folder), `the panel with a file: ${JSON.stringify(panel)}`);
+    rows.pop();
+    errors.push(...await jarChoice(session, site, (sum, text) => {
+      rows.push({ id: `0000000000b${rows.length}`, at: Math.floor(Date.now() / 1000), sum: sum * 100, text });
+      write();
+    }));
+    if (errors.length) throw new Error(`monobank file: ${errors.join('; ')}`);
+    // The checks after this one ask the page they find open for the main site.
+    await visit(session, '/', 'main', 'after-monobank-file');
+  } finally {
+    server.kill('SIGKILL');
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
+ * What a viewer chooses with a code in the jar's comment (В-578, В-629): the owner turns it on and
+ * adds a sound in the panel, a viewer picks a GIF, a sound and an answer in the window and copies
+ * the comment, and a donation with it shows that GIF in the alert, votes, and hides the codes.
+ */
+async function jarChoice(session, site, donate) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const shoot = async (name) => writeFileSync(join(results, `webkit-${name}.png`), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  const card = 'const card = [...document.querySelectorAll(".card")].find((node) => node.querySelector("h2")?.textContent === arguments[0]);';
+  const press = (title, text) => js(`${card} const button = [...(card || document).querySelectorAll("button")].find((node) => node.textContent.trim() === arguments[1]); if (!button) return false; button.click(); return true;`, title, text);
+  const text = (title) => js(`${card} return card?.textContent || "";`, title);
+
+  // Off on a new site: the page has no button, and only the first card shows in the panel.
+  check((await text('Вибір глядача за кодом')).includes('zmgwkwyq') && !(await text('Звуки для вибору')), 'the choice in the panel before it is turned on');
+  const made = await inPage(session, `const done = arguments[arguments.length - 1];
+    const canvas = document.createElement("canvas"); canvas.width = 120; canvas.height = 120;
+    const pen = canvas.getContext("2d"); pen.fillStyle = "#f5b942"; pen.beginPath(); pen.arc(60, 60, 50, 0, 7); pen.fill();
+    canvas.toBlob((blob) => fetch("/api/v1/admin/stickers/kotyk?mode=manual", { method: "POST", body: blob })
+      .then((one) => fetch("/api/v1/votes/poll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: "Куди далі?", options: ["Ліс", "Море"], duration_seconds: 600 }) }).then((two) => done([one.status, two.status]))), "image/png");`);
+  check(String(made) === '200,200', `a sticker and a poll: ${made}`);
+  await js(`${card} card.querySelector("input[type=checkbox]").click(); card.querySelector("input[type=url]").value = "https://example.com/jar/abc";`, 'Вибір глядача за кодом');
+  await press('Вибір глядача за кодом', 'Зберегти');
+  await until('the refusal of a strange address', async () => js('return /адресою вашої банки/.test(document.getElementById("failed").textContent);'));
+  await js(`${card} card.querySelector("input[type=url]").value = "https://send.monobank.ua/jar/abc";`, 'Вибір глядача за кодом');
+  await press('Вибір глядача за кодом', 'Зберегти');
+  await until('the list of sounds', async () => (await text('Звуки для вибору')).includes('Поки порожньо'));
+  check((await text('Вибір глядача за кодом')).includes('Список звуків порожній'), 'the panel does not say that there are no sounds');
+  await press('Звуки для вибору', 'Додати звук');
+  await until('the form of a sound', async () => js(`${card} return Boolean(card.querySelector("select"));`, 'Звуки для вибору'));
+  await js(`${card} card.querySelector("input:not([type=file])").value = "Оплески <b>залу</b>";`, 'Звуки для вибору');
+  await press('Звуки для вибору', 'Додати до списку');
+  await until('the sound on the list', async () => (await text('Звуки для вибору')).includes('Оплески <b>залу</b>'));
+  const codes = await js(`${card} return card.querySelector("textarea").value;`, 'Список кодів');
+  check(/^zm[2-9a-hjkmnp-z]{6} GIF «kotyk», від 20 грн\nzm[2-9a-hjkmnp-z]{6} звук «Оплески <b>залу<\/b>», від 20 грн$/.test(codes), `the list of codes: ${codes}`);
+  await js(`${card} card.querySelector("input").value = arguments[1]; card.querySelector("input[type=number]").value = "19";`, 'Перевірити коментар', `${codes.slice(0, 8)} привіт`);
+  await press('Перевірити коментар', 'Перевірити коментар');
+  await until('the answer about a comment', async () => /сума менша за 20 ₴.*Текст сповіщення: привіт/s.test(await text('Перевірити коментар')));
+  await js(`${card} card.scrollIntoView();`, 'Вибір глядача за кодом');
+  await shoot('admin-jar-choice');
+
+  // The window of a viewer: the comment is ready to copy and fits the bank's 160 characters.
+  const errors = await visit(session, `${site}/`, '.jar-card button', 'viewer-jar');
+  const loaded = 'return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith("/assets/jar-dialog.js"));';
+  check(!(await js(loaded)), 'the window of choices loads before it is opened');
+  await js('document.querySelector(".jar-card button").click();');
+  await until('the window of choices', async () => js('return document.getElementById("jar-dialog")?.open === true;'));
+  const state = () => js(`const dialog = document.getElementById("jar-dialog");
+    return { comment: dialog.querySelector("output").textContent, copy: !dialog.querySelector("button.primary").disabled,
+      text: dialog.textContent, link: dialog.querySelector("a.support-button").href, bold: Boolean(dialog.querySelector("b")),
+      wide: dialog.scrollWidth > dialog.clientWidth + 1 };`);
+  const empty = await state();
+  check(!empty.copy && !empty.comment && /160/.test(empty.text) && empty.link === 'https://send.monobank.ua/jar/abc', `the window at first: ${JSON.stringify(empty)}`);
+  await js(`const dialog = document.getElementById("jar-dialog");
+    dialog.querySelector(".jar-gif").click(); dialog.querySelectorAll(".jar-choice")[0].click(); dialog.querySelectorAll(".jar-choice")[2].click();
+    const words = [...dialog.querySelectorAll("input")].at(-1); words.value = "гарного етеру"; words.dispatchEvent(new Event("input", { bubbles: true }));`);
+  const chosen = await state();
+  check(/^(zm[2-9a-hjkmnp-z]{6} ){3}гарного етеру$/.test(chosen.comment) && chosen.copy && /120/.test(chosen.text) && !chosen.bold, `the comment: ${JSON.stringify(chosen)}`);
+  await shoot('viewer-jar');
+  await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    check(!(await state()).wide, 'the window of choices is wider than a phone');
+    await shoot('phone-jar');
+  } finally {
+    await wd('POST', `/session/${session}/window/rect`, { width: 1280, height: 900 });
+  }
+
+  errors.push(...await visit(session, `${site}/alerts?duration=3`, '#alerts', 'alerts-jar-choice'));
+  await js(`window.__cards = [];
+    new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => window.__cards.push({ text: node.textContent, picture: node.querySelector("img")?.getAttribute("src") || "" })))).observe(document.getElementById("alerts"), { childList: true });`);
+  donate(20, chosen.comment);
+  await until('the alert with the chosen GIF', async () => (await js('return window.__cards.length;')) === 1);
+  await shoot('alerts-jar-choice');
+  const [alert] = await js('return window.__cards;');
+  check(/^\/avatars\/[0-9a-f]{64}$/.test(alert.picture) && alert.text.includes('гарного етеру') && !/zm[2-9a-z]{6}/.test(alert.text), `the alert with a choice: ${JSON.stringify(alert)}`);
+  const votes = await inPage(session, 'fetch("/api/v1/votes").then((r) => r.json()).then(({ poll }) => arguments[0](poll.answers.map((answer) => [answer.votes, answer.donated])));');
+  check(JSON.stringify(votes) === '[[0,0],[1,1]]', `the vote by a donation: ${JSON.stringify(votes)}`);
+  errors.push(...await visit(session, `${site}/admin#monobank`, '.monobank-file', 'admin-jar-last'));
+  await until('the last codes in the panel', async () => (await text('Останні коди з донатів')).split('спрацював').length === 4);
+  await wd('POST', `/session/${session}/window/rect`, { width: 390, height: 844 });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const wide = await js(`${card} card.scrollIntoView(); return { page: document.documentElement.scrollWidth - innerWidth, card: card.scrollWidth - card.clientWidth };`, 'Вибір глядача за кодом');
+    check(wide.page <= 1 && wide.card <= 1, `the panel's cards on a phone: ${JSON.stringify(wide)}`);
+    await shoot('phone-admin-jar-choice');
+    await js(`${card} card.scrollIntoView();`, 'Звуки для вибору');
+    await shoot('phone-admin-jar-sounds');
+  } finally {
+    await wd('POST', `/session/${session}/window/rect`, { width: 1280, height: 900 });
+  }
+  return errors;
 }
 
 async function tomatoes(session) {
@@ -891,7 +1116,7 @@ async function helperPanel(session) {
   try {
     problems.push(...await visit(session, '/admin', '.card', 'helper-panel'));
     const sections = await js('return [...document.querySelectorAll("#tabs button")].map((button) => button.dataset.panel);');
-    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'people', 'quotes', 'rewards', 'timers', 'votes', 'words'];
+    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'people', 'quotes', 'rewards', 'scene', 'timers', 'votes', 'words'];
     check(JSON.stringify([...sections].sort()) === JSON.stringify(expected), `the helper's sections: ${sections}`);
     for (const name of sections) {
       problems.push(...(await visit(session, `/admin#${name}`, '.card', `helper-${name}`)).map((error) => `${name}: ${error}`));
@@ -980,6 +1205,342 @@ async function sharedLinks(session) {
   await new Promise((resolve) => setTimeout(resolve, 400));
   writeFileSync(join(results, 'webkit-recording-whole.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
+}
+
+/**
+ * What comes with Donatello donations beside the money (В-543, В-578): the switch for their videos,
+ * the reason the last one was not taken, and the subscribers, whose names stay text.
+ */
+async function donatelloExtras(session) {
+  const js = (script, args = []) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const card = 'const card = [...document.querySelectorAll(".card")].find((node) => node.querySelector("h2")?.textContent === arguments[0]);';
+  let errors = await visit(session, '/admin#donatello', 'input[max="600"]', 'admin-donatello');
+  check(await js(`${card} return !card;`, ['Підписники Donatello']), 'the subscribers wait for a saved key');
+  await js(`${card} card.querySelector("input[type=checkbox]").click(); card.querySelector("input[type=number]").value = "45"; card.querySelector("button.primary").click();`, ['Відео з донатів']);
+  await until('a note that requests are closed', async () => js(`${card} return /Замовлення відео зараз вимкнено/.test(card?.textContent || "");`, ['Відео з донатів']));
+  check(await js(`${card} return card.querySelector("input[type=checkbox]").checked && card.querySelector("input[type=number]").value === "45";`, ['Відео з донатів']), 'the choice was not kept');
+  const sent = await inPage(session, `const done = arguments[arguments.length - 1];
+    fetch("/api/v1/admin/donatello/callback", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json())
+      .then(({ key }) => fetch("/api/v1/donatello/callback", { method: "POST", headers: { "Content-Type": "application/json", "X-Key": key }, body: JSON.stringify({ pubId: "WK-1", clientName: "Оля", message: "Привіт", amount: "50", currency: "UAH", interactionMedia: "https://youtu.be/dQw4w9WgXcQ", interactionMediaStartTime: "0", isSubscription: true, show: true }) }))
+      .then((r) => done(r.status));`);
+  check(sent === 200, `a donation by callback: ${sent}`);
+  await until('the reason in the panel', async () => inPage(session, 'fetch("/api/v1/admin/donatello/video").then((r) => r.json()).then(({ last }) => arguments[0](last.reason.includes("вимкнено")));'));
+  errors = errors.concat(await visit(session, '/', '.notice-line', 'donatello-monthly'));
+  check(await js('return /(Щомісячна підтримка: Оля, |Monthly support from Оля: )50/.test([...document.querySelectorAll(".notice-line")].map((node) => node.textContent).join(" "));'), 'a subscription payment is not called monthly');
+  errors = errors.concat(await visit(session, '/admin#donatello', 'input[max="600"]', 'admin-donatello-refused'));
+  check(await js(`${card} return /не стало в чергу: замовлення відео вимкнено/.test(card.textContent);`, ['Відео з донатів']), 'the panel does not say why the video was not taken');
+  await js(`${card} card.scrollIntoView();`, ['Відео з донатів']);
+  writeFileSync(join(results, 'webkit-admin-donatello-video.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // Donatello itself is out of reach here, so the page gets its two kinds of answer from the test.
+  for (const [answer, expected] of [
+    [{ people: [{ name: '<b>Тарас</b>', tier: 'Вареник', twitch: 'taras_live', discord: '' }], more: true, unknown: [] }, /<b>Тарас<\/b>.*Вареник.*Twitch: taras_live.*Це не всі/s],
+    [{ people: [], more: false, unknown: ['fullName', 'since'] }, /Назви полів: fullName, since\./],
+    [{ people: [], more: false, unknown: [] }, /поки немає підписників/],
+  ]) {
+    const text = await inPage(session, `const [answer, done] = arguments;
+      const real = window.fetch;
+      window.fetch = (url, options) => (String(url).endsWith("/donatello/subscribers") ? Promise.resolve(new Response(JSON.stringify(answer), { headers: { "Content-Type": "application/json" } })) : real(url, options));
+      import("/assets/admin-donatello.js").then(({ donatelloExtras }) => donatelloExtras(true, () => {})).then(([, list]) => {
+        document.querySelector(".card").before(list);
+        list.querySelector("button").click();
+        setTimeout(() => { window.fetch = real; const { textContent } = list; const drawn = list.querySelector("[role=status] b b"); list.remove(); done(drawn ? "HTML drawn" : textContent); }, 300);
+      });`, [answer]);
+    check(expected.test(text), `the subscribers' card: ${text}`);
+  }
+  if (errors.length) throw new Error(`donatello-extras: ${errors.join('; ')}`);
+}
+
+/**
+ * What the creator reads when this computer cannot make every quality in time (В-706). The answers of
+ * the server come from the test: a slow computer is checked in `transcode.rs`.
+ */
+async function slowComputer(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const errors = await visit(session, '/admin#channel', '.card', 'admin-slow-computer');
+  const layer = (height) => ({ height, kbps: 500 });
+  const running = { state: 'running', encoder: 'libx264', width: 1920, height: 1080, layers: [layer(480), layer(240)], behind: 2, gpu: false, few_sessions: false };
+  for (const [state, expected, missing] of [
+    [running, /Сервер робить 480p \(500 кбіт\/с\), 240p.*Не встигав разів: 2/s, /Зараз без/],
+    [{ ...running, left_out: [layer(720)] }, /Зараз без 720p: комп'ютер не встигав.*зніміть зайві галочки вище/s, /Відеокарта не дозволяє/],
+    [{ ...running, left_out: [layer(720)], few_sessions: true }, /Зараз без 720p\. Відеокарта не дозволяє стільки кодувань/, /комп'ютер не встигав/],
+    [{ state: 'too_slow', height: 1080 }, /не встигає робити навіть найлегшу якість.*лише оригінал 1080p.*(опис для ШІ|for AI)/s, /Чекаю на етер/],
+  ]) {
+    await js(`const state = arguments[0]; window.realFetch ||= window.fetch; const real = window.realFetch;
+      window.fetch = async (url, options) => { const answer = await real(url, options); if (!String(url).endsWith("/video-processing")) return answer;
+        const view = await answer.json(); view.settings.server_layers = true; view.encoder = "libx264"; view.state = state; return new Response(JSON.stringify(view), { headers: { "Content-Type": "application/json" } }); };
+      location.hash = "channel";`, state);
+    await until('another tab', async () => js('return !/Хто робить якості для глядачів/.test(document.body.textContent);'));
+    await js('location.hash = "stream";');
+    const text = () => js('return [...document.querySelectorAll("section.card")].find((each) => each.querySelector("h2")?.textContent === "Хто робить якості для глядачів")?.textContent || "";');
+    await until(`the words about ${JSON.stringify(state)}`, async () => expected.test(await text()));
+    check(!missing.test(await text()), `the card says too much: ${await text()}`);
+    if (state.left_out && !state.few_sessions) {
+      await js('[...document.querySelectorAll(".note.warn")].find((each) => /Зараз без/.test(each.textContent)).scrollIntoView({ block: "center" });');
+      writeFileSync(join(results, 'webkit-admin-slow-computer.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+    }
+  }
+  if (errors.length) throw new Error(`slow-computer: ${errors.join('; ')}`);
+}
+
+/**
+ * The constructor of places for alerts (В-705, В-709): its code loads only when it is opened; a card
+ * is dragged on the scene, a kind gets a place and a size of its own, «Зараз дивимось» moves
+ * separately, and the page for OBS shows the alert at the same place, scaled to the size of its window.
+ */
+async function alertPlaces(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  let errors = await visit(session, '/admin#alerts', '.alert-kinds-title', 'admin-alerts');
+  const loaded = 'return performance.getEntriesByType("resource").some((entry) => /admin-alert-place|layout-editor/.test(entry.name));';
+  check(!(await js(loaded)), 'the constructor of alert places loads before it is opened');
+  const press = (text) => js('const button = [...(document.querySelector(".le-full") || document).querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0] || each.getAttribute("aria-label") === arguments[0]); if (!button) return false; button.click(); return true;', text);
+  // The styles of the constructor come late, as over a slow network: nothing is measured without them.
+  await js(`const head = document.head; const append = head.append.bind(head);
+    head.append = (...nodes) => { if (nodes.some((node) => /alert-place/.test(node.href))) setTimeout(append, 1500, ...nodes); else append(...nodes); };`);
+  check(await press('Відкрити конструктор'), 'no button that opens the constructor of alert places');
+  await until('the scene of the constructor', async () => js('return Boolean(document.querySelector(".ap-scene .alert-spot .alert-card") && document.querySelector(".le-frame"));'));
+  // The editor speaks the browser's language, so its fields are found by their order.
+  const FIELDS = ['Зліва', 'Згори', 'Розмір', 'Кут'];
+  const fieldValue = (name) => js('return Number(document.querySelectorAll(".le-number")[arguments[0]].value);', FIELDS.indexOf(name));
+  const setField = (name, value) => js('const input = document.querySelectorAll(".le-number")[arguments[0]]; input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true }));', FIELDS.indexOf(name), value);
+  const choose = (label, value) => js('const select = [...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith(arguments[0])).querySelector("select"); select.value = arguments[1]; select.dispatchEvent(new Event("change", { bubbles: true }));', label, value);
+  check(await fieldValue('Згори') === 32 && await fieldValue('Розмір') === 100, `the first place of an alert: ${await fieldValue('Згори')} px from the top`);
+
+  // A drag with the mouse, by 200 pixels of the scene to the left and 150 down.
+  const from = await js('const frame = document.querySelector(".le-frame"); frame.scrollIntoView({ block: "center" }); const box = frame.getBoundingClientRect(); const zoom = document.querySelector(".le-canvas").clientWidth / 1920; return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), zoom };');
+  const start = await fieldValue('Зліва');
+  const mouse = (type, x, y, extra = {}) => ({ type, duration: 60, origin: 'viewport', x: Math.round(x), y: Math.round(y), ...extra });
+  await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
+    mouse('pointerMove', from.x, from.y), { type: 'pointerDown', button: 0 }, mouse('pointerMove', from.x - 100 * from.zoom, from.y + 80 * from.zoom),
+    mouse('pointerMove', from.x - 200 * from.zoom, from.y + 150 * from.zoom), { type: 'pointerUp', button: 0 }] }] });
+  const moved = { x: start - await fieldValue('Зліва'), y: await fieldValue('Згори') - 32 };
+  check(Math.abs(moved.x - 200) <= 14 && Math.abs(moved.y - 150) <= 14, `a drag of 200 and 150 px moved the alert by ${moved.x} and ${moved.y}`);
+  await js('document.querySelector(".le-toolbar button").click();');
+  check(await fieldValue('Згори') === 32, 'undo does not return the dragged alert');
+
+  // Donations: their own place, larger, in the lower right corner; the shared place stays.
+  await choose('Вид сповіщення', 'support');
+  await until('the sample of a donation', async () => js('return /100,00/.test(document.querySelector(".ap-scene .alert-title")?.textContent || "");'));
+  await js('const own = [...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith("Своє місце")); own.querySelector("input").click();');
+  await until('the frame of the own place', async () => js('return Boolean(document.querySelector(".le-frame"));'));
+  await setField('Розмір', 150);
+  await press('Знизу праворуч');
+  // A longer text keeps the corner and stays on the scene.
+  const corner = 'const scene = document.querySelector(".ap-scene").getBoundingClientRect(); const card = document.querySelector(".ap-scene .alert-place .alert-spot").getBoundingClientRect(); const zoom = scene.width / 1920; return { right: Math.round((scene.right - card.right) / zoom), bottom: Math.round((scene.bottom - card.bottom) / zoom), left: Math.round((card.left - scene.left) / zoom) };';
+  const short = await js(corner);
+  await js('[...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith("Довге")).querySelector("input").click();');
+  await until('the long sample', async () => js('return /Мандрівниця/.test(document.querySelector(".ap-scene .alert-title").textContent);'));
+  const longer = await js(corner);
+  for (const seen of [short, longer]) check(Math.abs(seen.right - 32) <= 1 && Math.abs(seen.bottom - 32) <= 1, `the lower right corner of a donation: ${JSON.stringify(seen)}`);
+  check(longer.left < short.left && longer.left >= 0, `the long donation grows to the left: ${JSON.stringify([short, longer])}`);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  writeFileSync(join(results, 'webkit-alert-places.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // The film card is an element of its own.
+  await js('const picker = document.querySelector(".le-picker"); picker.value = "film"; picker.dispatchEvent(new Event("change"));');
+  check(await fieldValue('Зліва') === 48, 'the first place of the film card');
+  await setField('Зліва', 400);
+  await press('Зберегти');
+  await until('the places saved', async () => js('return /Збережено/.test(document.querySelector(".le-full [role=status]").textContent);'));
+  const saved = await inPage(session, 'fetch("/api/v1/alerts/settings").then((r) => r.json()).then(arguments[0]);', []);
+  check(saved.place === null, `the shared place changed by itself: ${JSON.stringify(saved.place)}`);
+  const wanted = { x: 1888, y: 1048, hold_x: 'end', hold_y: 'end', scale: 150, rotate: 0 };
+  check(Object.entries(wanted).every(([key, value]) => saved.kinds.support.place?.[key] === value), `the place of donations: ${JSON.stringify(saved.kinds.support.place)}`);
+  check(saved.film_place?.x === 400 && saved.film_place.hold_y === 'end', `the place of the film card: ${JSON.stringify(saved.film_place)}`);
+  await press('Закрити конструктор');
+  check(await js('return !document.querySelector(".le-full") && /«Підтримка» — правий нижній кут: 1888 px зліва/.test(document.body.textContent);'), 'the panel does not tell the places in words');
+
+  // The page for OBS: the same corner, scaled to its window; others stay where they were.
+  errors = errors.concat(await visit(session, '/alerts?sound=0', '#alerts', 'alerts-placed'));
+  const test = (kind) => inPage(session, 'fetch("/api/v1/admin/alerts/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: arguments[0], variant: null }) }).then((r) => arguments[1](r.status));', [kind]);
+  await until('the settings on the alert page', async () => js('return document.getElementById("alerts").className !== "alert-place";'));
+  check(await test('support') === 200, 'a test donation');
+  await until('the donation on the page for OBS', async () => js('return Boolean(document.querySelector("#alerts.placed > .alert-spot > .alert-card"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const shown = await js('const spot = document.querySelector(".alert-spot"); const box = spot.getBoundingClientRect(); const inner = spot.firstChild.offsetWidth; const scale = Math.min(innerWidth / 1920, innerHeight / 1080); return { right: (innerWidth - box.right) / scale, bottom: (innerHeight - box.bottom) / scale, grown: box.width / spot.offsetWidth, scale, innerWidth, layer: document.getElementById("alerts").offsetWidth, own: spot.offsetWidth, inner };');
+  writeFileSync(join(results, 'webkit-alert-placed.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  check(Math.abs(shown.right - 32) <= 2 && Math.abs(shown.bottom - 32) <= 2 && Math.abs(shown.grown - 1.5 * shown.scale) < 0.02, `the donation on the page for OBS: ${JSON.stringify(shown)}`);
+  // A new film: its card stands where the constructor put it. The page is told of a film without one
+  // being ordered; the event is the server's own, sent when the settings of «Кінозал» are saved.
+  await js('const ask = window.fetch.bind(window); window.fetch = (address, options) => (String(address).endsWith("/api/v1/cinema") ? Promise.resolve(new Response(JSON.stringify({ now: { id: "film-1", title: "Тіні забутих предків", year: 1965, minutes: 97, person_name: "Оля", poster: "/assets/syrnyk-64.png" } }))) : ask(address, options));');
+  const cinema = await inPage(session, 'fetch("/api/v1/admin/cinema").then((r) => r.json()).then((answer) => fetch("/api/v1/admin/cinema", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer.settings || answer) })).then((r) => arguments[0](r.status));', []);
+  check(cinema === 200, `saving the settings of the cinema: ${cinema}`);
+  await until('the film card', async () => js('return Boolean(document.querySelector(".film-place > .alert-spot > .film-alert"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const film = await js('const box = document.querySelector(".film-place > .alert-spot").getBoundingClientRect(); const scale = Math.min(innerWidth / 1920, innerHeight / 1080); return { left: box.left / scale, bottom: (innerHeight - box.bottom) / scale };');
+  check(Math.abs(film.bottom - 48) <= 2 && Math.abs(film.left - 400) <= 2, `the film card on the page for OBS: ${JSON.stringify(film)}`);
+
+  // A stripe goes from edge to edge whatever its size and place.
+  const change = (script) => inPage(session, `fetch("/api/v1/alerts/settings").then((r) => r.json()).then((settings) => { ${script} return fetch("/api/v1/admin/alerts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) }); }).then((r) => arguments[0](r.status));`);
+  check(await change('settings.look.card = "banner"; settings.place = { x: 300, y: 900, hold_x: "start", hold_y: "end", scale: 180, rotate: 20 };') === 200, 'saving a stripe with a place');
+  errors = errors.concat(await visit(session, '/alerts?sound=0', '#alerts', 'alerts-stripe'));
+  await until('the settings on the page with a stripe', async () => js('return document.getElementById("alerts").className !== "alert-place";'));
+  await test('follow');
+  await until('the stripe', async () => js('return Boolean(document.querySelector("#alerts.placed .card-banner"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const stripe = await js('const box = document.querySelector(".alert-spot").getBoundingClientRect(); const scale = Math.min(innerWidth / 1920, innerHeight / 1080); return { left: box.left, right: innerWidth - box.right, bottom: (innerHeight - box.bottom) / scale };');
+  check(Math.abs(stripe.left) <= 1 && Math.abs(stripe.right) <= 1 && Math.abs(stripe.bottom - 180) <= 2, `the stripe on the page for OBS: ${JSON.stringify(stripe)}`);
+  check(await change('settings.look.card = "theme"; settings.place = null;') === 200, 'the first look again');
+  // The address of one source still wins, and other kinds are not touched.
+  errors = errors.concat(await visit(session, '/alerts?sound=0&position=center', '#alerts', 'alerts-simple'));
+  await until('the settings on the second page', async () => js('return document.getElementById("alerts").classList.contains("center");'));
+  await test('support');
+  await until('the donation in the middle', async () => js('return Boolean(document.querySelector("#alerts.center > .alert-card"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  writeFileSync(join(results, 'webkit-alert-simple.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+
+  await change('settings.film_place = null; settings.kinds.support.place = null;');
+  if (errors.length) throw new Error(`alert places: ${errors.join('; ')}`);
+}
+
+/**
+ * The badges of the site's own chat (В-705): the constructor in «Вигляд» loads its editor only when it
+ * is opened, a placed badge moves in the preview and on the viewer's page by the same amount, the rest
+ * stays aligned, and a viewer who switches the streamer's layout off sees every badge in line.
+ */
+async function siteMarks(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  let errors = await visit(session, '/admin#look', '.look-preview .messages .msg', 'admin-look');
+  check(!(await js('return performance.getEntriesByType("resource").some((entry) => /layout-editor/.test(entry.name));')), 'the editor of badges loads before it is opened');
+  const card = 'const card = document.querySelector(".le-full") || [...document.querySelectorAll("section.card")].find((each) => each.querySelector("h2")?.textContent === "Значки в чаті сайту");';
+  const press = (text) => js(`${card} const button = [...card.querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0]); button?.click(); return Boolean(button);`, text);
+  check(await press('Відкрити конструктор'), 'no button that opens the constructor of badges');
+  await until('the lines of the constructor', async () => js('return document.querySelectorAll(".le-stage .marks-scene .msg").length === 5 && Boolean(document.querySelector(".le-spot"));'));
+  const pick = (key) => js('const picker = document.querySelector(".le-picker"); picker.value = arguments[0]; picker.dispatchEvent(new Event("change")); return picker.value;', key);
+  const keys = await js('return [...document.querySelector(".le-picker").options].map((option) => option.value).filter(Boolean);');
+  check(keys.join() === 'logo,owner,moderator,vip,subscriber,member,follower,verified,bot', `the badges to place: ${keys}`);
+  const setField = (index, value) => js('const input = document.querySelectorAll(".le-number")[arguments[0]]; input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true }));', index, value);
+  await pick('owner');
+  for (const [index, value] of [[0, 4], [1, -3], [2, 150], [3, 20]]) await setField(index, value);
+  // How far a badge stands from where the line keeps it, in capital heights, and its matrix.
+  const matrixOf = (where) => js(`const node = document.querySelector(arguments[0]); const probe = document.createElement('span');
+    probe.style.cssText = 'display: inline-block; width: 0; height: var(--cap-h, var(--cap-default))'; node.after(probe);
+    const cap = probe.getBoundingClientRect().height; probe.remove();
+    const each = new DOMMatrix(getComputedStyle(node).transform); return [each.a, each.b, each.c, each.d, each.e / cap, each.f / cap].map((value) => Math.round(value * 100) / 100);`, where);
+  await until('the badge moved on the preview', async () => js('return /rotate/.test(document.querySelector(".look-preview .badge.owner").style.transform);'));
+  const [stage, preview] = [await js('return document.querySelector(".le-stage .badge.owner").style.transform;'), await js('return document.querySelector(".look-preview .badge.owner").style.transform;')];
+  check(stage === preview && /scale\(1\.5\)/.test(stage), `the badge on the stage and in the preview: ${stage}, ${preview}`);
+  const placed = await matrixOf('.look-preview .badge.owner');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  writeFileSync(join(results, 'webkit-site-marks.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await press('Зберегти');
+  await until('the places saved', async () => js('return /Збережено/.test(document.querySelector(".le-full [role=status]").textContent);'));
+  await press('Закрити конструктор');
+  check(await js('return !document.querySelector(".le-full");'), 'the constructor does not close');
+
+  errors = errors.concat(await visit(session, '/', '.composer-field input', 'viewer-marks'));
+  const mine = '[...document.querySelectorAll(".messages .msg")].find((each) => each.textContent.includes("Значок не в рядку"))';
+  await js('const input = document.querySelector(".composer-field input"); input.value = "Значок не в рядку"; input.dispatchEvent(new Event("input", { bubbles: true })); input.closest("form").requestSubmit();');
+  await until('the message with the placed badge', async () => js(`const line = ${mine}; if (line) line.id = 'marked-line'; return Boolean(line?.querySelector(".badge.owner"));`));
+  const seen = await matrixOf('#marked-line > .badge.owner');
+  check(seen.every((value, index) => Math.abs(value - placed[index]) <= 0.03), `the badge in the chat ${JSON.stringify(seen)}, in the constructor ${JSON.stringify(placed)}`);
+  check(await js('return getComputedStyle(document.querySelector("#marked-line > .tag")).transform === "none";'), 'a badge nobody placed has moved');
+  check(await js('return getComputedStyle(document.querySelector("#marked-line")).contentVisibility === "visible";'), 'the line cuts a moved badge at its edges');
+  await until('the pictures of the badges', async () => js('return [...document.querySelectorAll("#marked-line img")].every((each) => each.complete && each.naturalWidth > 0);'));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  writeFileSync(join(results, 'webkit-site-marks-chat.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.documentElement.dataset.streamerLayout = "off";');
+  check(await js('return getComputedStyle(document.querySelector("#marked-line > .badge.owner")).transform === "none";'), 'a viewer without the streamer\'s layout still sees the badge moved');
+
+  // «Скинути» on the card puts everything back and the style sheet names no badge again.
+  errors = errors.concat(await visit(session, '/admin#look', '.look-preview .messages .msg', 'admin-look-again'));
+  await until('the saved place in the preview', async () => js('return /rotate/.test(document.querySelector(".look-preview .badge.owner").style.transform);'));
+  await press('Скинути');
+  await press('Зберегти');
+  await until('the style sheet without badges', async () => inPage(session, 'fetch("/theme.css", { cache: "no-store" }).then((r) => r.text()).then((css) => arguments[0](!css.includes(".badge.")));', []));
+  if (errors.length) throw new Error(`site marks: ${errors.join('; ')}`);
+}
+
+/**
+ * The scene for OBS (В-705, В-709): one page with the chat, the goals, the poll and the alerts. In the
+ * constructor a part is dragged, gets a width and goes to a ready place; the page shows each part where
+ * the constructor put it, follows a new place without starting anew, and loads nothing that is off.
+ */
+async function obsScene(session) {
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const send = (method, path, body) => inPage(session, 'fetch(arguments[1], { method: arguments[0], headers: { "Content-Type": "application/json" }, body: JSON.stringify(arguments[2]) }).then((r) => arguments[3](r.status));', [method, path, body]);
+  const read = (path) => inPage(session, 'fetch(arguments[0]).then((r) => r.json()).then(arguments[1]);', [path]);
+  check(await send('PUT', '/api/v1/admin/channel-goals', { goals: [] }) === 200, 'a channel without goals');
+  let errors = await visit(session, '/admin#scene', '.card', 'admin-scene');
+  // A jar connected by an earlier part of this run is a goal too.
+  const goals = await inPage(session, 'import("/assets/goals-overlay-render.js").then(({ readGoals }) => readGoals()).then(arguments[0]);');
+  if (!goals.length) await until('the word about goals that are not there', async () => js('return /Цілей ще немає/.test(document.body.textContent);'));
+  check(await send('PUT', '/api/v1/admin/channel-goals', { goals: [{ kind: 'followers', title: 'До Нового року', target: 50 }] }) === 200, 'a goal for the scene');
+  check(!(await js('return performance.getEntriesByType("resource").some((entry) => /admin-scene-editor|layout-editor/.test(entry.name));')), 'the constructor of the scene loads before it is opened');
+  const press = (text) => js('const button = [...(document.querySelector(".le-full") || document).querySelectorAll("button")].find((each) => each.textContent.trim() === arguments[0] || each.getAttribute("aria-label") === arguments[0]); button?.click(); return Boolean(button);', text);
+  check(await press('Відкрити конструктор'), 'no button that opens the constructor of the scene');
+  await until('the parts on the stage', async () => js('return document.querySelectorAll(".ap-scene .scene-part").length === 3 && Boolean(document.querySelector(".le-frame")) && Boolean(document.querySelector(".ap-scene .scene-alert .alert-card"));'));
+  check(await js('return document.querySelectorAll(".scene-chat .co-msg").length > 2 && /До Нового року/.test(document.querySelector(".scene-goals").textContent) && /Куди йдемо/.test(document.querySelector(".scene-votes").textContent);'), 'the parts are not drawn on the stage');
+  const pick = async (name) => { await js('const picker = document.querySelector(".le-picker"); picker.value = arguments[0]; picker.dispatchEvent(new Event("change"));', name); };
+  const FIELDS = ['Зліва', 'Згори', 'Розмір', 'Кут'];
+  const fieldValue = (name) => js('return Number(document.querySelectorAll(".le-number")[arguments[0]].value);', FIELDS.indexOf(name));
+  const setField = (name, value) => js('const input = document.querySelectorAll(".le-number")[arguments[0]]; input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true }));', FIELDS.indexOf(name), value);
+  const measure = (label, value) => js('const input = [...document.querySelectorAll(".ap-choices label")].find((each) => each.textContent.startsWith(arguments[0])).querySelector("input"); if (arguments[1] !== null) { input.value = arguments[1]; input.dispatchEvent(new Event("change", { bubbles: true })); } return input.value;', label, value);
+
+  // The chat: another width and height, held by the lower left corner.
+  check(await fieldValue('Зліва') === 32 && await fieldValue('Згори') === 448, `the first place of the chat: ${await fieldValue('Зліва')}, ${await fieldValue('Згори')}`);
+  await measure('Ширина', 600);
+  await until('the wider chat', async () => js('return document.querySelector(".scene-chat").offsetWidth === 600;'));
+  await measure('Висота', 400);
+  await until('the lower chat', async () => js('return document.querySelector(".scene-chat").offsetHeight === 400;'));
+  // The field follows a moment after the picture.
+  await until('the corner that a lower chat keeps', async () => await fieldValue('Згори') === 648);
+  // The poll goes to a ready place, turned and larger; the goals are dragged with the mouse.
+  await pick('votes');
+  await setField('Розмір', 120);
+  await press('Праворуч');
+  await setField('Кут', 5);
+  await pick('goals');
+  const from = await js('const frame = document.querySelector(".le-frame"); frame.scrollIntoView({ block: "center" }); const box = frame.getBoundingClientRect(); const zoom = document.querySelector(".le-canvas").clientWidth / 1920; return { x: box.left + box.width / 2, y: box.top + box.height / 2, zoom };');
+  const mouse = (type, x, y, extra = {}) => ({ type, duration: 60, origin: 'viewport', x: Math.round(x), y: Math.round(y), ...extra });
+  await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
+    mouse('pointerMove', from.x, from.y), { type: 'pointerDown', button: 0 }, mouse('pointerMove', from.x + 60 * from.zoom, from.y + 60 * from.zoom),
+    mouse('pointerMove', from.x + 140 * from.zoom, from.y + 160 * from.zoom), { type: 'pointerUp', button: 0 }] }] });
+  await until('the goals where they were dragged', async () => Math.abs(await fieldValue('Зліва') - 172) <= 14 && Math.abs(await fieldValue('Згори') - 192) <= 14);
+  await setField('Зліва', 180);
+  await setField('Згори', 200);
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  writeFileSync(join(results, 'webkit-obs-scene.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await press('Зберегти');
+  await until('the scene saved', async () => js('return /Збережено/.test(document.querySelector(".le-full [role=status]").textContent);'));
+  const saved = await read('/api/v1/scene/settings');
+  check(saved.widgets.chat.width === 600 && saved.widgets.chat.height === 400 && saved.widgets.chat.place.y === 1048, `the chat of the scene: ${JSON.stringify(saved.widgets.chat)}`);
+  check(saved.widgets.goals.place.x === 180 && saved.widgets.goals.place.y === 200 && saved.widgets.goals.height === null, `the goals of the scene: ${JSON.stringify(saved.widgets.goals)}`);
+  check(saved.widgets.votes.place.hold_x === 'end' && saved.widgets.votes.place.x === 1888 && saved.widgets.votes.place.scale === 120 && saved.widgets.votes.place.rotate === 5, `the poll of the scene: ${JSON.stringify(saved.widgets.votes)}`);
+  await press('Закрити конструктор');
+  check(await js('return !document.querySelector(".le-full") && /Цілі й збори — лівий верхній кут: 180 px зліва, 200 px згори/.test(document.body.textContent);'), 'the panel does not tell the places in words');
+
+  // The page for OBS: the same places, scaled to its window.
+  errors = errors.concat(await visit(session, '/scene?sound=0', '#scene[data-ready]', 'scene'));
+  await until('the goal on the scene', async () => js('return /До Нового року/.test(document.getElementById("goals").textContent);'));
+  check(await send('POST', '/api/v1/admin/chat-overlay/test') === 200, 'sample messages');
+  check(await send('POST', '/api/v1/admin/alerts/test', { kind: 'follow', variant: null }) === 200, 'a sample alert');
+  await until('the messages and the alert on the scene', async () => js('return document.querySelectorAll("#chat-overlay .co-msg").length > 2 && Boolean(document.querySelector("#alerts .alert-card"));'));
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  writeFileSync(join(results, 'webkit-obs-scene-page.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  const where = () => js('const factor = Math.min(innerWidth / 1920, innerHeight / 1080); const at = (name) => { const box = document.querySelector(`.scene-${name}`).getBoundingClientRect(); return { left: box.left / factor, top: box.top / factor, right: (innerWidth - box.right) / factor, bottom: (innerHeight - box.bottom) / factor, width: box.width / factor, height: box.height / factor }; }; return { chat: at("chat"), goals: at("goals") };');
+  const seen = await where();
+  const near = (value, wanted) => Math.abs(value - wanted) <= 2;
+  check(near(seen.chat.left, 32) && near(seen.chat.bottom, 32) && near(seen.chat.width, 600) && near(seen.chat.height, 400), `the chat on the page: ${JSON.stringify(seen.chat)}`);
+  check(near(seen.goals.left, 180) && near(seen.goals.top, 200) && near(seen.goals.width, 480), `the goals on the page: ${JSON.stringify(seen.goals)}`);
+  const alert = await js('const box = document.querySelector("#alerts .alert-card").getBoundingClientRect(); const factor = Math.min(innerWidth / 1920, innerHeight / 1080); return { middle: (box.left + box.width / 2 - innerWidth / 2) / factor, top: box.top / factor, placed: document.getElementById("alerts").classList.contains("placed") };');
+  check(alert.placed && near(alert.middle, 0) && alert.top < 60, `the alert on the scene: ${JSON.stringify(alert)}`);
+  const loaded = (name) => js('return performance.getEntriesByType("resource").some((entry) => entry.name.endsWith(arguments[0]));', name);
+  check(await loaded('/votes-overlay.js') && !(await loaded('/emote-wall.js')), 'the scene loads something else than what is on');
+
+  // A new place moves the part at once, and the messages stay on the screen.
+  await js('window.sameScene = true;');
+  saved.widgets.chat.place = { x: 1888, y: 1048, hold_x: 'end', hold_y: 'end', scale: 100, rotate: 0 };
+  check(await send('PUT', '/api/v1/admin/scene', saved) === 200, 'saving a new place');
+  await until('the chat in the other corner', async () => near((await where()).chat.right, 32));
+  check(await js('return window.sameScene === true && document.querySelectorAll("#chat-overlay .co-msg").length > 2;'), 'a new place starts the page anew');
+  // What is switched off leaves the page with its code.
+  saved.widgets.votes.on = false;
+  check(await send('PUT', '/api/v1/admin/scene', saved) === 200, 'switching the poll off');
+  await until('the page without the poll', async () => js('return window.sameScene === undefined && Boolean(document.querySelector("#scene[data-ready]")) && !document.getElementById("votes");'));
+  check(!(await loaded('/votes-overlay.js')), 'the code of a part that is off is loaded');
+  const first = await read('/api/v1/scene/settings?defaults=1');
+  check(await send('PUT', '/api/v1/admin/scene', first) === 200, 'the first scene again');
+  await send('PUT', '/api/v1/admin/channel-goals', { goals: [] });
+  if (errors.length) throw new Error(`the scene for OBS: ${errors.join('; ')}`);
 }
 
 /**
@@ -1115,7 +1676,7 @@ async function main() {
   startProcess(children, process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast'), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
   await createOwner();
-  startProcess(children, 'WebKitWebDriver', [`--port=${driverPort}`], { env: process.env });
+  startDriver(children, driverPort);
   await until('the driver', async () => (await fetch(`${driver}/status`).catch(() => null))?.ok);
   const created = await wd('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: miniBrowser, args: ['--automation'] } } } });
   const session = created.sessionId;
@@ -1143,9 +1704,10 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, playerElsewhere, panelTwice, serverHealth, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, serverHealth]) {
       if (!only || only.includes(part.name)) await part(session);
     }
+    if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {
       const seen = await visit(session, path, selector, label);
       if (seen.length) problems.push(`${label}: ${seen.join('; ')}`);
@@ -1154,7 +1716,7 @@ async function main() {
     await wd('DELETE', `/session/${session}`).catch(() => {});
   }
   check(problems.length === 0, `script errors in WebKit:\n${problems.join('\n')}`);
-  console.log('Сторінки сайту у WebKitGTK під X11: усе гаразд.');
+  console.log(`Сторінки сайту, ${ENGINE_NAME}: усе гаразд.`);
 }
 
 try {

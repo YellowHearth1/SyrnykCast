@@ -10,10 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { check, until, startProcess, UNNAMED, LOW_CONTRAST } from './support.mjs';
+import { check, until, startProcess, UNNAMED, LOW_CONTRAST, startDriver, engineResults, ENGINE_NAME } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const results = join(root, 'web-tests', 'test-results');
+const results = engineResults(root);
 const port = Number(process.env.PORT || 18690);
 const base = `http://localhost:${port}`;
 const password = 'довгий пароль для перевірки';
@@ -86,7 +86,7 @@ function localeEnv(code) {
 /** One language: its own driver, the page at both sizes. */
 async function language(code, driverPort) {
   const driver = `http://127.0.0.1:${driverPort}`;
-  startProcess(children, 'WebKitWebDriver', [`--port=${driverPort}`], { env: localeEnv(code) });
+  startDriver(children, driverPort, localeEnv(code));
   await until(`the ${code} driver`, async () => (await fetch(`${driver}/status`).catch(() => null))?.ok);
   const { sessionId } = await wd(driver, 'POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: miniBrowser, args: ['--automation'] } } } });
   const run = (script, args = []) => wd(driver, 'POST', `/session/${sessionId}/execute/sync`, { script, args });
@@ -193,7 +193,7 @@ async function main() {
   await freeSite();
   const problems = [...await language('uk', port + 1), ...await language('en', port + 2)];
   check(problems.length === 0, `the free site in WebKit:\n${problems.join('\n')}`);
-  console.log(`Безплатний сайт у WebKitGTK на телефоні й комп'ютері обома мовами: усе гаразд (${widths.join(', ')}).`);
+  console.log(`Безплатний сайт, ${ENGINE_NAME}, на телефоні й комп'ютері обома мовами: усе гаразд (${widths.join(', ')}).`);
 }
 
 try {

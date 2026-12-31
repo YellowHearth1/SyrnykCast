@@ -58,8 +58,11 @@ export default {
   waiting: 'Зараз не в етері. Сторінка підключиться сама, щойно трансляція почнеться.',
   // Shown in: chat, player, points menu.
   connecting: 'Підключення…',
+  messageReturned: 'Зв\'язок обірвався, і повідомлення не дійшло. Воно знову в полі: надішліть ще раз.',
+  messageLost: 'Зв\'язок обірвався, і це не дійшло: {text}',
   signInToWatch: 'Цей етер бачать лише ті, хто ввійшов. Увійдіть, щоб дивитися.',
   noWebrtc: 'Цей браузер не вміє WebRTC, тож етер тут не показати. Відкрийте сторінку у Firefox, Chrome чи Safari. Записи етерів працюють і тут.',
+  noDecoder: 'Браузер отримує відео, але не має чим його показати (H.264), тож іде лише звук. Firefox завантажує потрібний модуль сам за кілька хвилин після першого запуску: зачекайте й оновіть сторінку або відкрийте її в Chrome чи Safari.',
   // Shown in: the player on other sites (/embed).
   embedOpenSite: 'Дивитися на сайті каналу',
   // Shown in: player, viewer page.
@@ -243,6 +246,35 @@ export default {
   jarProgress: 'Зібрано {raised} ₴ з {goal} ₴',
   jarRaised: 'Зібрано {raised} ₴',
   jarButton: 'Поповнити банку',
+  // Shown in: «Top up the jar» window.
+  jarIntro: 'Виберіть, що станеться на етері, і скопіюйте коментар. Вставте його в банці: за коротким кодом сайт упізнає ваш вибір. Можна й нічого не вибирати, а просто написати кілька слів.',
+  // {sum}: smallest top-up in hryvnias, such as 20.
+  jarLeast: 'від {sum} ₴',
+  jarSound: 'Звук',
+  // Button: at most 9 characters.
+  jarListen: 'Послухати',
+  jarVote: 'Голос у голосуванні',
+  // {time}: a time, such as 21:30.
+  jarVoteUntil: 'Триває до {time}.',
+  jarVideo: 'Відео з YouTube',
+  jarVideoSignIn: 'Щоб вибрати відео, увійдіть на сайт: черга замовлень рахує їх за людиною.',
+  // {min}, {max}: lengths, such as 0:05 and 1:00.
+  jarVideoHint: 'Уривок триває від {min} до {max}. Сайт перевірить його зараз і ще раз, коли прийде донат.',
+  // Button: at most 16 characters.
+  jarVideoPick: 'Вибрати уривок',
+  // {title}: the video. {from}, {to}: moments, such as 0:30 and 1:00. {until}: a day and a time.
+  jarVideoPicked: 'Вибрано: {title}, {from}–{to}. Код діє один раз, до {until}.',
+  jarVideoSound: 'Відео грає зі своїм звуком, тому вибраний звук не ввімкнеться.',
+  jarWords: 'Ваші слова для сповіщення',
+  // {n}: characters left, {max}: 160.
+  jarLeft: 'Лишилося знаків: {n} з {max}',
+  // {sum}: hryvnias.
+  jarNeeded: 'Щоб вибране спрацювало, поповніть банку щонайменше на {sum} ₴.',
+  // Button: at most 19 characters.
+  jarCopy: 'Скопіювати коментар',
+  // Button: at most 14 characters.
+  jarOpen: 'Відкрити банку',
+  jarNoRefund: 'Повернути гроші з банки сайт не може. Якщо код із помилкою, сума замала або відео вже не проходить перевірку, донат зарахується як звичайний.',
   // Plural forms of one word: viewersOne, viewersFew, viewersMany (see «Plural forms» at the top). The number stands before the word.
   viewersOne: 'глядач',
   viewersFew: 'глядачі',
@@ -305,6 +337,8 @@ export default {
   rewindSeek: 'Перемотування етеру',
   // Button: at most 6 characters.
   fallbackNote: "Пряме з'єднання з етером не вдалося, тож відео йде запасним шляхом через сайт, на кілька секунд пізніше.",
+  fallbackUnplayable: 'Прямий етер іде у форматі {codec}, якого цей браузер наживо не показує, тож відео йде запасним шляхом, на кілька секунд пізніше.',
+  fallbackNoDecoder: 'Браузер не має чим показати прямий етер (H.264), тож відео йде запасним шляхом, на кілька секунд пізніше. Firefox завантажить потрібний модуль сам: оновіть сторінку за кілька хвилин.',
   fallbackQuality: 'Запасний шлях: {h}p',
   fallbackQualityUnknown: 'Запасний шлях',
   rewindLive: 'Наживо',
@@ -702,6 +736,7 @@ export default {
   notice_support: 'Підтримка: {name}',
   // {name} is the person's name; {amount} is the amount with its currency, such as «100 UAH».
   notice_support_more: 'Підтримка: {name}, {amount}',
+  notice_support_monthly: 'Щомісячна підтримка: {name}, {amount}',
   // {name} is the person's name; {level} is the subscription tier in brackets with a space before it, such as « (Tier 2)», or nothing; put it right after the word, without a space.
   notice_membership: 'Новий учасник каналу: {name}{level}',
   // {name} is the person's name; {level} is the subscription tier in brackets with a space before it, such as « (Tier 2)», or nothing; put it right after the word, without a space.
@@ -959,6 +994,8 @@ export default {
   votesOne: 'голос',
   votesFew: 'голоси',
   votesMany: 'голосів',
+  // Shown after the number of votes. {n}: how many of them came with donations.
+  votesDonated: 'з донатів {n}',
   // Plural forms of one word: peopleOne, peopleFew, peopleMany (see «Plural forms» at the top). The number stands before the word.
   peopleOne: 'людина',
   peopleFew: 'людини',
@@ -1254,8 +1291,8 @@ export default {
   // {address} is this connection's external address.
   netDyndnsAddress: 'Зовнішня адреса: {address}.',
   // {domain} is the site's domain, {minutes} a number, {when} a date and time.
-  netDyndnsChecked: 'Запис A домену {domain} перевіряється раз на {minutes} хв; остання перевірка {when}.',
-  netDyndnsRestart: 'Коли адреса змінюється, перезапускати нічого не треба: хто під\'єднається після зміни, одразу отримає відео з нової адреси.',
+  netDyndnsChecked: 'Адреса для запису A домену {domain} перевіряється раз на {minutes} хв, а після обриву інтернету одразу; остання перевірка {when}.',
+  netDyndnsVideo: "Відео йде за новою адресою саме, без перезапуску сервера. Глядачі, що вже дивилися, під'єднаються знову.",
   netExternalAddress: 'Зовнішня адреса',
   netDyndnsService: 'Служба DNS',
   netDyndnsRecord: 'Запис',

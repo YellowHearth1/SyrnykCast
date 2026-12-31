@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from 'playwright-core';
-import { check, until, startProcess, watchConsole } from './support.mjs';
+import { check, until, startProcess, watchConsole, LOW_CONTRAST } from './support.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const results = join(root, 'web-tests', 'test-results', 'chat-overlay');
@@ -87,21 +87,34 @@ function measure({ scope, slack: SLACK }) {
 async function testCommandsPanel(owner) {
   await owner.goto(`${base}/admin#commands`);
   await owner.waitForSelector('.command-card');
-  check(await owner.locator('.command-card').count() === 4, 'the panel does not show the four starting commands');
+  check(await owner.locator('.command-card').count() === 6, 'the panel does not show the six starting commands');
   await owner.click('text=Додати команду');
   const added = owner.locator('.command-card').last();
   await added.locator('label.field:has-text("Команда") input').fill('!Привіт');
   await added.locator('textarea').fill('Вітаю, ');
   await added.locator('button.chip >> text={user}').click();
   await owner.waitForSelector('.command-card >> text=Бот відповість: Вітаю, Олена');
+  // The card is no button: it stays as it is under the mouse, and its text stays readable.
+  const colour = () => owner.locator('.command-card').first().evaluate((card) => getComputedStyle(card).backgroundColor);
+  await owner.mouse.move(1, 1);
+  const calm = await colour();
+  await owner.locator('.command-card').first().hover();
+  check(await colour() === calm, 'a card of a command lights up like a button');
   await owner.screenshot({ path: join(results, 'admin-commands.png'), fullPage: true });
   await owner.click('text=Зберегти команди');
   await owner.waitForSelector('#saved >> text=Команди збережено');
   await owner.goto(`${base}/studio`);
-  await owner.waitForSelector('.composer input:not([disabled])');
+  await owner.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await owner.fill('.composer input', '!привіт');
   await owner.press('.composer input', 'Enter');
   await owner.waitForSelector('.msg >> text=Вітаю, Олена');
+  // The same commands in the menu of the chat are buttons, and the one under the mouse is as readable.
+  await owner.click('.points-button');
+  await owner.locator('.rewards-tab', { hasText: 'Команди' }).click();
+  await owner.locator('button.command-card').first().hover();
+  const hard = await owner.evaluate(`(() => {${LOW_CONTRAST}})()`);
+  check(!hard.length, `text hard to read under the mouse: ${hard.join('; ')}`);
+  await owner.keyboard.press('Escape');
 }
 
 /** The streamer's font file and chat background on the site, and the viewer's way out of them. */
@@ -225,12 +238,13 @@ async function main() {
   await live.goto(`${base}/chat-overlay`);
   await live.waitForSelector('#chat-overlay[data-ready]');
   await owner.goto(`${base}/studio`);
-  await owner.waitForSelector('.composer input:not([disabled])');
+  await owner.waitForSelector('[data-connected=true] .composer input:not([disabled])');
   await owner.fill('.composer input', 'Справжнє повідомлення: Ґанок і Їжак');
   await owner.press('.composer input', 'Enter');
   await live.waitForSelector('.co-msg >> text=Справжнє повідомлення: Ґанок і Їжак');
   check(await live.isVisible('.co-msg[data-platform="syrnykcast"] .co-logo'), 'the message has no platform logo');
-  check(await live.isVisible('.co-msg[data-platform="syrnykcast"] .co-badge'), 'the owner has no badge');
+  // Its picture may come a moment after the words.
+  await live.waitForSelector('.co-msg[data-platform="syrnykcast"] .co-badge');
   const id = await live.$eval('.co-msg', (node) => node.id.slice(3));
   await owner.evaluate((message) => fetch(`/api/v1/mod/messages/${encodeURIComponent(message)}`, { method: 'DELETE' }), id);
   await live.waitForSelector(`#co-${id}`, { state: 'detached' });

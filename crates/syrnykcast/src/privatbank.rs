@@ -24,7 +24,7 @@
 //! and `OSND` the purpose. The bank asks for at most one request a second.
 
 use crate::app::{App, AppError};
-use crate::donatello::{ANONYMOUS, MAX_MESSAGE_CHARS, shorten, without_code};
+use crate::donatello::{ANONYMOUS, donor_words};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -427,7 +427,7 @@ async fn take(
         return Ok(());
     }
     let message = if stored.show_purpose {
-        shorten(&without_code(&movement.purpose), MAX_MESSAGE_CHARS)
+        donor_words(&movement.purpose)
     } else {
         String::new()
     };
@@ -439,6 +439,7 @@ async fn take(
             amount: amount_text(amount),
             message,
             source: "ПриватБанк",
+            choice: None,
         },
     )
     .await

@@ -27,8 +27,10 @@ const SECOND_MS: i64 = 1000;
 pub struct Answer {
     /// Text.
     pub text: String,
-    /// Votes, free and bought.
+    /// Votes: free, bought with points and given with donations.
     pub votes: i64,
+    /// How many of them came with donations.
+    pub donated: i64,
     /// Whole percent of all votes.
     pub percent: u8,
 }
@@ -204,10 +206,31 @@ fn latest_poll(db: &Connection) -> rusqlite::Result<Option<PollRow>> {
     .optional()
 }
 
+/// Votes of each answer, those given with donations included.
 fn poll_counts(db: &Connection, poll: &PollRow) -> rusqlite::Result<Vec<i64>> {
+    let mut counts = count_by_option(
+        db,
+        "SELECT option, SUM(votes) FROM poll_votes WHERE poll_id = ?1 GROUP BY option",
+        poll,
+    )?;
+    for (count, donated) in counts.iter_mut().zip(donated_counts(db, poll)?) {
+        *count += donated;
+    }
+    Ok(counts)
+}
+
+/// Votes of each answer that came with donations.
+fn donated_counts(db: &Connection, poll: &PollRow) -> rusqlite::Result<Vec<i64>> {
+    count_by_option(
+        db,
+        "SELECT option, COUNT(*) FROM poll_donations WHERE poll_id = ?1 GROUP BY option",
+        poll,
+    )
+}
+
+fn count_by_option(db: &Connection, sql: &str, poll: &PollRow) -> rusqlite::Result<Vec<i64>> {
     let mut counts = vec![0_i64; poll.options.len()];
-    let mut statement =
-        db.prepare("SELECT option, SUM(votes) FROM poll_votes WHERE poll_id = ?1 GROUP BY option")?;
+    let mut statement = db.prepare(sql)?;
     let rows = statement.query_map([&poll.id], |row| {
         Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
     })?;
@@ -225,6 +248,7 @@ fn poll_counts(db: &Connection, poll: &PollRow) -> rusqlite::Result<Vec<i64>> {
 
 fn poll_view(db: &Connection, poll: &PollRow, viewer: Option<&str>) -> rusqlite::Result<PollView> {
     let counts = poll_counts(db, poll)?;
+    let donated = donated_counts(db, poll)?;
     let percents = rules::percents(&counts);
     let (my_vote, my_extra_votes) = match viewer {
         Some(person) => {
@@ -250,10 +274,11 @@ fn poll_view(db: &Connection, poll: &PollRow, viewer: Option<&str>) -> rusqlite:
         answers: poll
             .options
             .iter()
-            .zip(counts.iter().zip(percents))
-            .map(|(text, (votes, percent))| Answer {
+            .zip(counts.iter().zip(donated).zip(percents))
+            .map(|(text, ((votes, donated), percent))| Answer {
                 text: text.clone(),
                 votes: *votes,
+                donated,
                 percent,
             })
             .collect(),
@@ -426,6 +451,64 @@ pub async fn vote(
             Ok(())
         }
     }
+}
+
+/// The poll a donation can vote in now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenPoll {
+    /// Id.
+    pub id: String,
+    /// Question.
+    pub question: String,
+    /// Answers.
+    pub options: Vec<String>,
+    /// When it ends, Unix milliseconds.
+    pub ends_at: i64,
+}
+
+/// The running poll, none when there is none or its time is up.
+pub(crate) fn open_poll(db: &Connection, now: i64) -> rusqlite::Result<Option<OpenPoll>> {
+    Ok(latest_poll(db)?
+        .filter(|poll| !poll.ended && now < poll.ends_at)
+        .map(|poll| OpenPoll {
+            id: poll.id,
+            question: poll.question,
+            options: poll.options,
+            ends_at: poll.ends_at,
+        }))
+}
+
+/// One vote that came with a donation: one donation gives one vote whatever its sum, and the same
+/// donation sent twice still counts once.
+///
+/// # Errors
+/// Refuses when that poll does not run any more or has no such answer.
+pub(crate) async fn vote_with_donation(
+    app: &App,
+    donation_id: String,
+    poll_id: String,
+    option: usize,
+) -> Result<(), VoteError> {
+    let now = now_ms();
+    app.db
+        .run(move |db| {
+            let transaction = Transaction::new(db, TransactionBehavior::Immediate)?;
+            let Some(poll) = open_poll(&transaction, now)?.filter(|poll| poll.id == poll_id) else {
+                return Ok(Err(VoteError::Closed));
+            };
+            if option >= poll.options.len() {
+                return Ok(Err(VoteError::Choice));
+            }
+            transaction.execute(
+                "INSERT OR IGNORE INTO poll_donations (donation_id, poll_id, option, at) VALUES (?1, ?2, ?3, ?4)",
+                params![donation_id, poll_id, i64::try_from(option).unwrap_or(0), now],
+            )?;
+            transaction.commit()?;
+            Ok(Ok(()))
+        })
+        .await??;
+    app.publish(ServerEvent::VotesChanged);
+    Ok(())
 }
 
 /// Ends the running poll now and announces the result.

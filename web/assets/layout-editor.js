@@ -26,6 +26,10 @@ const NUDGE_RUN_MS = 5000;
 const ROTATE_STEP = 15;
 /** Zoom stops of the buttons and shortcuts. */
 const ZOOMS = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16];
+/** The same for a stage wider than the window, such as a whole scene of the stream. */
+const SCENE_ZOOMS = [0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.67, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16];
+/** Sizes an element may have unless the caller says otherwise, percent; only the hint names them. */
+const SIZES = [50, 200];
 /** Steps of the history kept; older ones are forgotten. */
 const MAX_HISTORY = 200;
 const SIZE_STEP = 5;
@@ -38,7 +42,7 @@ const TEXT = {
     toolbar: 'Інструменти редактора', undo: 'Скасувати', redo: 'Повторити', zoomOut: 'Зменшити', zoomIn: 'Збільшити',
     fit: 'Вмістити', actual: '100 %', hand: 'Рука', guides: 'Напрямні', grid: 'Сітка', snap: 'Прилипання',
     stage: 'Сцена: натисніть елемент, щоб вибрати його', item: 'Елемент', none: '— нічого не вибрано —',
-    x: 'Вправо, px', y: 'Вниз, px', size: 'Розмір, %', angle: 'Кут, °', left: 'Ліворуч на 1 px', right: 'Праворуч на 1 px',
+    x: 'Вправо, px', y: 'Вниз, px', fromLeft: 'Зліва, px', fromTop: 'Згори, px', size: 'Розмір, %', angle: 'Кут, °', left: 'Ліворуч на 1 px', right: 'Праворуч на 1 px',
     up: 'Вгору на 1 px', down: 'Вниз на 1 px', smaller: `Менше на ${SIZE_STEP} %`, bigger: `Більше на ${SIZE_STEP} %`,
     turnLeft: `Повернути на ${ROTATE_STEP}° проти годинникової стрілки`, turnRight: `Повернути на ${ROTATE_STEP}° за годинниковою стрілкою`,
     resetItem: 'Скинути цей елемент', hints: 'Підказки', allKeys: 'Усі скорочення', empty: 'На сцені немає елементів, які можна переставити.',
@@ -46,7 +50,7 @@ const TEXT = {
       select: ['Вибір', 'Натисніть елемент на сцені або виберіть його в списку «Елемент». Навколо з\'явиться рамка з ручками.', [['Enter', 'готово, зняти вибір']]],
       move: ['Переміщення', 'Тягніть елемент мишею чи пальцем. Біля країв і центру сцени, інших елементів і його рівного місця з\'являються рожеві напрямні, і елемент прилипає до них.',
         [['← ↑ → ↓', 'на 1 px'], ['Shift + стрілка', 'на 10 px'], [`${MOD}+Shift+;`, 'прилипання'], ['Delete', 'скинути елемент'], ['Esc', 'скасувати перетягування']]],
-      scale: ['Розмір', 'Тягніть кутову ручку: елемент більшає чи меншає пропорційно, від 50 до 200 %.', [['Esc', 'скасувати перетягування']]],
+      scale: ['Розмір', 'Тягніть кутову ручку: елемент більшає чи меншає пропорційно, від {min} до {max} %.', [['Esc', 'скасувати перетягування']]],
       rotate: ['Поворот', 'Тягніть круглу ручку над рамкою. Кут змінюється по 1°, із Shift — по 15°.', [['Shift', `крок ${ROTATE_STEP}°`], ['Esc', 'скасувати перетягування']]],
       hand: ['Рука', 'Тягніть сцену, щоб побачити іншу її частину. Утримуйте пробіл або натисніть кнопку «Рука».', [['Пробіл', 'рука, поки утримуєте']]],
     },
@@ -57,7 +61,7 @@ const TEXT = {
     toolbar: 'Editor tools', undo: 'Undo', redo: 'Redo', zoomOut: 'Zoom out', zoomIn: 'Zoom in',
     fit: 'Fit', actual: '100 %', hand: 'Hand', guides: 'Guides', grid: 'Grid', snap: 'Snapping',
     stage: 'Stage: click an element to select it', item: 'Element', none: '— nothing selected —',
-    x: 'Right, px', y: 'Down, px', size: 'Size, %', angle: 'Angle, °', left: 'Left by 1 px', right: 'Right by 1 px',
+    x: 'Right, px', y: 'Down, px', fromLeft: 'From the left, px', fromTop: 'From the top, px', size: 'Size, %', angle: 'Angle, °', left: 'Left by 1 px', right: 'Right by 1 px',
     up: 'Up by 1 px', down: 'Down by 1 px', smaller: `Smaller by ${SIZE_STEP} %`, bigger: `Bigger by ${SIZE_STEP} %`,
     turnLeft: `Turn ${ROTATE_STEP}° anticlockwise`, turnRight: `Turn ${ROTATE_STEP}° clockwise`,
     resetItem: 'Reset this element', hints: 'Hints', allKeys: 'All shortcuts', empty: 'The stage has no elements that can be moved.',
@@ -65,7 +69,7 @@ const TEXT = {
       select: ['Select', 'Click an element on the stage or pick it in the Element list. A frame with handles appears around it.', [['Enter', 'done, clear the selection']]],
       move: ['Move', 'Drag the element with the mouse or a finger. Magenta guides appear near the edges and centre of the stage, other elements and its aligned place, and the element snaps to them.',
         [['← ↑ → ↓', 'by 1 px'], ['Shift + arrow', 'by 10 px'], [`${MOD}+Shift+;`, 'snapping'], ['Delete', 'reset the element'], ['Esc', 'cancel dragging']]],
-      scale: ['Size', 'Drag a corner handle: the element grows or shrinks proportionally, from 50 to 200 %.', [['Esc', 'cancel dragging']]],
+      scale: ['Size', 'Drag a corner handle: the element grows or shrinks proportionally, from {min} to {max} %.', [['Esc', 'cancel dragging']]],
       rotate: ['Rotate', 'Drag the round handle above the frame. The angle changes by 1°, with Shift by 15°.', [['Shift', `${ROTATE_STEP}° steps`], ['Esc', 'cancel dragging']]],
       hand: ['Hand', 'Drag the stage to see another part of it. Hold Space or press the Hand button.', [['Space', 'hand while held']]],
     },
@@ -163,15 +167,26 @@ function button(label, onclick, { text = label, pressed } = {}) {
  * `options.width` is the stage width in reference pixels. `options.render(stage)` draws the scene
  * into the stage (it may return a promise). `options.items(stage)` lists what can be placed after
  * each render: `{ id, label, node, value: { x, y, scale, rotate }, limits: { x, y, scale, rotate } }`
- * with `x`/`y` in stage pixels and each limit a `[min, max]` pair. `options.onChange(id, value)`
- * receives every change and may return the value as it was stored (rounded, for example).
- * Returns `{ refresh, resetAll, close }`.
+ * with `x`/`y` in stage pixels and each limit a `[min, max]` pair. An item with `live: true` is
+ * measured again after every change, for elements whose own size depends on their place.
+ * `options.onChange(id, value)` receives every change and may return the value as it was stored
+ * (rounded, for example). `options.onSelect(id)` hears which element is selected, null for none.
+ *
+ * `options.scene` is for a stage that stands for the whole picture of the stream: the number fields
+ * count from its left and top edges, the zoom goes below 50 % and «Fit» shows all of its width.
+ * `options.sizes` names the smallest and the largest size in the hint. `options.home(id)` gives the
+ * value of an element's first place when that is not a shift of zero.
+ * Returns `{ refresh, resetAll, close, ready, select, put }`; `put(id, value)` moves an element from
+ * outside, as one step of the history.
  */
 export function openLayoutEditor(host, options) {
   const styled = loadStyles();
   const listeners = new AbortController();
   const state = { zoom: 1, guides: true, grid: true, snap: true, hand: false, spaceHand: false, selected: null, tool: 'select', drag: null, lines: [], history: [], at: 0, lastKind: null, lastAt: 0 };
   const items = new Map();
+  const zooms = options.scene ? SCENE_ZOOMS : ZOOMS;
+  const [smallest, largest] = options.sizes || SIZES;
+  const homeOf = (item) => options.home?.(item.id) || DEFAULT_VALUE;
   let height = 0;
 
   const stage = el('div', { class: 'le-stage' });
@@ -203,12 +218,19 @@ export function openLayoutEditor(host, options) {
       const item = selectedItem();
       const value = Number(input.value.replace(',', '.'));
       if (!item || !Number.isFinite(value)) { syncFields(); return; }
-      setValue(item, { ...item.value, [key]: value });
+      setValue(item, { ...item.value, [key]: value - fieldStart(item, key) });
       commit('field');
     });
     return { input, node: el('label', { class: 'le-field' }, el('span', { text: label }), input) };
   };
-  const fields = { x: number(words.x, 'x', 0.1), y: number(words.y, 'y', 0.1), scale: number(words.size, 'scale', 1), rotate: number(words.angle, 'rotate', 1) };
+  /** What a field counts from: on a scene its left and top edges, otherwise the element's own place. */
+  const fieldStart = (item, key) => {
+    if (!options.scene || (key !== 'x' && key !== 'y')) return 0;
+    const bounds = boundsOf(frameOf(item));
+    return key === 'x' ? bounds.left - item.value.x : bounds.top - item.value.y;
+  };
+  const step = options.scene ? 1 : 0.1;
+  const fields = { x: number(options.scene ? words.fromLeft : words.x, 'x', step), y: number(options.scene ? words.fromTop : words.y, 'y', step), scale: number(words.size, 'scale', 1), rotate: number(words.angle, 'rotate', 1) };
   const actions = el('div', { class: 'le-actions' },
     button(words.left, () => nudge(-1, 0), { text: '←' }), button(words.up, () => nudge(0, -1), { text: '↑' }),
     button(words.down, () => nudge(0, 1), { text: '↓' }), button(words.right, () => nudge(1, 0), { text: '→' }),
@@ -283,8 +305,9 @@ export function openLayoutEditor(host, options) {
     for (const [key, field] of Object.entries(fields)) {
       field.input.disabled = !item;
       if (document.activeElement === field.input) continue;
-      const value = item ? item.value[key] : '';
-      field.input.value = item ? String(key === 'x' || key === 'y' ? Math.round(value * 10) / 10 : Math.round(value)) : '';
+      const value = item ? item.value[key] + fieldStart(item, key) : '';
+      const parts = !options.scene && (key === 'x' || key === 'y') ? 10 : 1;
+      field.input.value = item ? String(Math.round(value * parts) / parts) : '';
     }
     for (const node of actions.children) node.disabled = !item;
     picker.value = state.selected || '';
@@ -292,10 +315,14 @@ export function openLayoutEditor(host, options) {
     redoButton.disabled = state.at >= state.history.length - 1;
   }
 
+  /** The element the caller was last told of. */
+  let told = null;
   function setTool(tool) {
+    if (state.selected !== told) { told = state.selected; options.onSelect?.(told); }
     state.tool = state.hand || state.spaceHand ? 'hand' : tool || (state.selected ? 'move' : 'select');
     const [name, text, list] = words.tools[state.tool];
-    toolHint.replaceChildren(el('p', { class: 'le-tool-name', text: name }), el('p', { text }),
+    const hint = text.replace('{min}', smallest).replace('{max}', largest);
+    toolHint.replaceChildren(el('p', { class: 'le-tool-name', text: name }), el('p', { text: hint }),
       el('dl', { class: 'le-keys' }, ...list.flatMap(([combo, what]) => [el('dt', {}, el('kbd', { text: combo })), el('dd', { text: what })])));
   }
 
@@ -310,6 +337,7 @@ export function openLayoutEditor(host, options) {
       rotate: Math.round(clampTo(wrapAngle(value.rotate), item.limits.rotate)),
     };
     item.value = { ...(options.onChange?.(item.id, { ...next }) || next) };
+    if (item.live) item.box = naturalBox(item.node, stage);
     draw();
   }
 
@@ -360,7 +388,7 @@ export function openLayoutEditor(host, options) {
   function resetItem() {
     const item = selectedItem();
     if (!item) return;
-    setValue(item, DEFAULT_VALUE);
+    setValue(item, homeOf(item));
     commit('reset');
   }
 
@@ -381,7 +409,7 @@ export function openLayoutEditor(host, options) {
   // Zoom.
 
   function setZoom(next) {
-    const zoom = clampTo(next, [ZOOMS[0], ZOOMS[ZOOMS.length - 1]]);
+    const zoom = clampTo(next, [zooms[0], zooms[zooms.length - 1]]);
     const centreX = (viewport.scrollLeft + viewport.clientWidth / 2) / state.zoom;
     const centreY = (viewport.scrollTop + viewport.clientHeight / 2) / state.zoom;
     state.zoom = zoom;
@@ -391,12 +419,13 @@ export function openLayoutEditor(host, options) {
   }
 
   function zoomStep(direction) {
-    const next = direction > 0 ? ZOOMS.find((zoom) => zoom > state.zoom + 1e-6) : [...ZOOMS].reverse().find((zoom) => zoom < state.zoom - 1e-6);
+    const next = direction > 0 ? zooms.find((zoom) => zoom > state.zoom + 1e-6) : [...zooms].reverse().find((zoom) => zoom < state.zoom - 1e-6);
     if (next) setZoom(next);
   }
 
   function fit() {
-    setZoom(Math.floor(((viewport.clientWidth - 4) / options.width) * 4) / 4);
+    const stops = options.scene ? 1000 : 4;
+    setZoom(Math.floor(((viewport.clientWidth - 4) / options.width) * stops) / stops);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -552,8 +581,18 @@ export function openLayoutEditor(host, options) {
 
   /** Puts every element back in its aligned place, as one step that can be undone. */
   function resetAll() {
-    for (const item of items.values()) setValue(item, DEFAULT_VALUE);
+    for (const item of items.values()) setValue(item, homeOf(item));
     commit('reset-all');
+  }
+
+  /** Puts one element somewhere from outside the stage, as one step that can be undone. */
+  function put(id, value) {
+    const item = items.get(id);
+    if (!item) return;
+    state.selected = id;
+    setValue(item, { ...item.value, ...value });
+    setTool();
+    commit('put');
   }
 
   function close() {
@@ -562,5 +601,5 @@ export function openLayoutEditor(host, options) {
   }
 
   const ready = refresh().then(() => fit());
-  return { refresh, resetAll, close, ready, select };
+  return { refresh, resetAll, close, ready, select, put };
 }

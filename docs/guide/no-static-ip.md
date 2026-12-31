@@ -46,8 +46,13 @@ open **Token Management** and create a token.
 4. Press **Check**, then **Save and apply**, and start the server.
 
 After start-up the server finds out its outside address every five minutes (from the computer itself, from the router or
-from two address-checking services) and, when it changed, writes the new one into the domain's A record. The state shows
-in the admin panel: **Домен і мережа** (Domain and network) → **Динамічний DNS** (Dynamic DNS).
+from two address-checking services) and, when it changed, writes the new one into the domain's A record. The computer
+and a router that answers such questions (NAT-PMP) are asked every 30 seconds, and when the connection to Twitch or
+YouTube is back after the internet was away, the address is checked at once. The state shows in the admin panel:
+**Домен і мережа** (Domain and network) → **Динамічний DNS** (Dynamic DNS).
+
+At Cloudflare the server gives the record a time to live (TTL) of 1 minute instead of «Auto», which means 5 minutes: for
+that long viewers may still go to the old address. If you chose another time yourself, the server leaves it.
 
 | What the admin panel shows | What to do |
 |---|---|
@@ -57,8 +62,8 @@ in the admin panel: **Домен і мережа** (Domain and network) → **Д
 | «кілька записів A» (several A records) | leave one A record for the domain |
 | «Роутер отримав службову адресу провайдера (CGNAT)» (the router got the provider's internal address, CGNAT) | dynamic DNS does not help here; see [without a public address](#no-public-address-cgnat) |
 
-Video also follows the new address without restarting the server. As soon as the server notices the change (up to five
-minutes), viewers who connect get the video at the new address, even while the A record is still updating. Those who
+Video also follows the new address without restarting the server. As soon as the server notices the change (usually within
+half a minute, at most five minutes), viewers who connect get the video at the new address, even while the A record is still updating. Those who
 were already watching lose the connection together with the old address; the viewer page reconnects by itself. OBS may
 also need reconnecting after the address change: **Stop Streaming** → **Start Streaming**.
 

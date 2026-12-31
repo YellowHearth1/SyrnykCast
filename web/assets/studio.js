@@ -39,15 +39,15 @@ let lastStatus = null;
 function showBroadcast() {
   if (!lastStatus) return;
   const rehearsal = rehearsalStatus();
-  $('#live').textContent = rehearsal ? t('rehearsalSign') : lastStatus.live ? 'НАЖИВО' : lastStatus.returning ? 'ЧЕКАЄМО НА OBS' : 'НЕ В ЕТЕРІ';
-  $('#live').classList.toggle('on', lastStatus.live);
+  $('#live').textContent = rehearsal ? t('rehearsalSign') : lastStatus.returning ? 'ЧЕКАЄМО НА OBS' : lastStatus.live ? 'НАЖИВО' : 'НЕ В ЕТЕРІ';
+  $('#live').classList.toggle('on', lastStatus.live && !lastStatus.returning);
   $('#viewers').textContent = lastStatus.live ? `${lastStatus.viewers} на сайті` : '';
   showHealth(rehearsal || lastStatus);
 }
 
 function showStatus(status) {
   for (const [id, key] of [['#title', 'title'], ['#game', 'game'], ['#game-url', 'game_url']]) {
-    // The status comes every second of a broadcast: only a new value replaces what is being typed.
+    // The status comes again and again during a broadcast: only a new value replaces what is being typed.
     if (lastStatus?.[key] !== status[key] && document.activeElement !== $(id)) $(id).value = status[key];
   }
   if ((status.game_card?.updated_at_ms ?? null) !== shownCardVersion) loadGamePreview();

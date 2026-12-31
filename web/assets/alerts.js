@@ -9,8 +9,10 @@
 import { t } from './i18n.js';
 import { amountCount } from './alert-amount.js';
 import {
-  LEAVE_MS, SAMPLES, buildCard, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, shows, throwParticles, values,
+  LEAVE_MS, SAMPLES, buildCard, buildFilmCard, filmWords, matchingVariant, placeAlerts, playSound, resolveStyle, screenEffect, showAlert, shows, throwParticles, values, withChoice,
 } from './alert-render.js';
+import { FILM_HOME, simplePlace, standAt } from './alert-place.js';
+import { listen } from './overlay-socket.js';
 
 const params = new URLSearchParams(location.search);
 const number = (name, min, max) => {
@@ -30,21 +32,24 @@ const override = {
 };
 /** More waiting alerts than this are dropped, so a wave of follows cannot block the screen for an hour. */
 const MAX_WAITING = 30;
-const MAX_RECONNECT_MS = 15000;
 
 const place = document.getElementById('alerts');
 const effects = document.getElementById('alert-effects');
+/** This page is the scene with the other parts beside the alerts (scene.js, В-705). */
+const onScene = Boolean(document.getElementById('scene'));
 const waiting = [];
 let config = null;
 let showing = false;
+/** The alert on screen now, to move it when the settings change. */
+let current = null;
 
 async function next() {
   const alert = waiting.shift();
   if (!alert) { showing = false; return; }
   showing = true;
-  const style = resolveStyle(config, alert.kind, alert.variant);
+  const style = withChoice(resolveStyle(config, alert.kind, alert.variant), alert.choice);
   const node = await buildCard(config, style, alert);
-  place.replaceChildren(node);
+  current = showAlert(place, node, config, alert.kind, override);
   const seconds = override.duration ?? style.duration;
   if (!override.mute) playSound(style.sound, style.volume);
   // Not tied to animation frames: a hidden OBS source would hold them back and throw them late.
@@ -54,6 +59,8 @@ async function next() {
     node.classList.add('leaving');
     setTimeout(() => {
       node.remove();
+      current?.stop();
+      current = null;
       setTimeout(next, config.gap * 100);
     }, LEAVE_MS);
   }, seconds * 1000);
@@ -86,7 +93,7 @@ function fromEvent(event) {
     if (!kind) return;
     // A support notice has no count: its variations go by the whole amount (В-278).
     const count = kind === 'support' ? amountCount(notice.amount) : notice.count || 0;
-    enqueue({ kind, platform, count, values: values({ name: author, count, amount: notice.amount, level: notice.level, platform, message: text }) });
+    enqueue({ kind, platform, count, choice: notice.choice, values: values({ name: author, count, amount: notice.amount, level: notice.level, platform, message: text }) });
   } else if (event.t === 'redemption') {
     const { redemption } = event;
     enqueue({ kind: 'redemption', platform: 'syrnykcast', count: 0, values: values({ name: redemption.display_name, reward: redemption.reward_title, platform: 'syrnykcast', message: redemption.input }) });
@@ -124,27 +131,22 @@ async function showFilm() {
   const same = !first && (now?.id ?? null) === (filmOnNow?.id ?? null);
   filmOnNow = now;
   if (first || same || !now) return;
-  const poster = document.createElement('img');
-  poster.className = 'film-alert-poster';
-  poster.alt = '';
-  poster.src = now.poster;
-  poster.addEventListener('error', () => poster.remove());
-  const text = document.createElement('div');
-  text.className = 'film-alert-text';
-  const facts = [now.year > 0 ? String(now.year) : '', now.minutes > 0 ? t('filmMinutes').replace('{n}', String(now.minutes)) : ''].filter(Boolean).join(' · ');
-  for (const [name, value] of [['film-alert-label', t('cinemaNow')], ['film-alert-title', now.title], ['film-alert-facts', facts], ['film-alert-by', t('requestBy').replace('{name}', now.person_name)]]) {
-    if (!value) continue;
-    const line = document.createElement('span');
-    line.className = name;
-    line.textContent = value;
-    text.append(line);
+  const card = buildFilmCard(now, filmWords(t));
+  let remove = () => card.remove();
+  if (config?.film_place) {
+    // Where the constructor put it (В-705): a layer over the whole source, with the card on it.
+    const layer = document.createElement('div');
+    layer.className = 'film-place';
+    const standing = standAt(layer, card, config.film_place);
+    layer.append(standing.box);
+    document.body.append(layer);
+    standing.settle();
+    remove = () => { standing.stop(); layer.remove(); };
+  } else {
+    document.body.append(card);
   }
-  const card = document.createElement('div');
-  card.className = 'film-alert';
-  card.append(poster, text);
-  document.body.append(card);
   setTimeout(() => card.classList.add('leaving'), FILM_MS);
-  setTimeout(() => card.remove(), FILM_MS + 800);
+  setTimeout(remove, FILM_MS + 800);
 }
 
 /** The streamer's own CSS, as a style sheet of this site; reloaded when the settings change. */
@@ -159,19 +161,14 @@ async function loadConfig() {
     if (!response.ok) return;
     config = await response.json();
   } catch { return; }
-  placeAlerts(place, config, override);
+  if (onScene) {
+    // On the scene everything grows and shrinks with the source, so the simple places do too.
+    config.place ||= simplePlace(config);
+    config.film_place ||= FILM_HOME;
+  }
+  if (current) current.follow(config);
+  else placeAlerts(place, config, override);
   reloadCustomCss();
-}
-
-let delay = 1000;
-function connect() {
-  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/ws`);
-  socket.onopen = () => { delay = 1000; loadConfig(); showFilm(); };
-  socket.onmessage = (frame) => { try { fromEvent(JSON.parse(frame.data)); } catch { /* ignore a broken frame */ } };
-  socket.onclose = () => {
-    setTimeout(connect, delay);
-    delay = Math.min(delay * 2, MAX_RECONNECT_MS);
-  };
 }
 
 function demo() {
@@ -190,5 +187,6 @@ function demo() {
 }
 
 await loadConfig();
-connect();
+// A donation that came while OBS had no connection is still announced.
+listen(fromEvent, () => { loadConfig(); showFilm(); }, (messages) => messages.forEach((message) => fromEvent({ t: 'message', message })));
 if (override.demo) demo();

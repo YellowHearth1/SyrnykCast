@@ -1,6 +1,7 @@
 //! HTTP routes and the protections every request passes through.
 
 mod achievements;
+mod address_change;
 mod admin;
 mod ai_report;
 mod alerts;
@@ -18,6 +19,8 @@ mod cinema;
 mod commands;
 mod country_allowlist;
 mod directory;
+mod donatello;
+mod donation_codes;
 mod frequent;
 mod games;
 mod go;
@@ -49,6 +52,7 @@ mod rehearsal;
 mod restream;
 mod rewards;
 mod rtmp_ingest;
+mod scene;
 mod security;
 mod share;
 mod stats;
@@ -60,6 +64,7 @@ mod tools;
 mod transcoding;
 mod tts;
 pub mod tunnel;
+mod turns;
 mod viewer_look;
 mod votes;
 
@@ -77,7 +82,9 @@ use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use syrnyk_core::roles::Permission;
+use tower_http::CompressionLevel;
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 /// Largest accepted request body. Custom CSS and HTML are the biggest legitimate payloads.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -652,6 +659,17 @@ impl<S: Send + Sync> FromRequestParts<S> for Peer {
     }
 }
 
+/// What gzip is spent on. Pictures and event streams are left out by the library; fonts of the web,
+/// sound, video and archives are packed already, and packing them again for every visitor only took
+/// processor time.
+fn worth_compressing() -> impl Predicate {
+    DefaultPredicate::new()
+        .and(NotForContentType::const_new("font/woff"))
+        .and(NotForContentType::const_new("audio/"))
+        .and(NotForContentType::const_new("video/"))
+        .and(NotForContentType::const_new("application/zip"))
+}
+
 /// Builds the whole router.
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
@@ -677,9 +695,12 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(rewards::routes())
         .merge(alerts::routes(&app))
         .merge(chat_overlay::routes())
+        .merge(scene::routes())
         .merge(security::routes())
         .merge(subscriptions::routes())
         .merge(media_requests::routes())
+        .merge(donatello::routes())
+        .merge(donation_codes::routes())
         .merge(cinema::routes())
         .merge(push::routes())
         .merge(nudity::routes())
@@ -707,19 +728,31 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(saved_media::routes())
         .merge(frequent::routes())
         .merge(moving::routes())
+        .merge(address_change::routes())
         .merge(backups::routes())
         .merge(stickers::routes(&app))
         .merge(country_allowlist::routes())
         .merge(network::routes())
         .merge(pages::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(CompressionLayer::new().gzip(true))
+        .layer(
+            CompressionLayer::new()
+                .gzip(true)
+                // Answers of a few dozen KiB come out within a tenth of the size of the usual level 6
+                // for about half of its time.
+                .quality(CompressionLevel::Precise(3))
+                .compress_when(worth_compressing()),
+        )
         .merge(recordings::file_routes(&app))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),
             check_origin,
         ))
         .layer(middleware::from_fn(check_interface_language))
+        .layer(middleware::from_fn_with_state(
+            Arc::new(turns::Turns::default()),
+            turns::take_turn,
+        ))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),
             check_country,
@@ -732,7 +765,16 @@ pub fn router(app: Arc<App>) -> Router {
             Arc::clone(&app),
             remember_client,
         ))
+        .layer(middleware::from_fn(answer_alone))
         .with_state(app)
+}
+
+/// A mistake of the program in one request answers that request with an error and leaves the
+/// stream and everybody else alone.
+pub(crate) async fn answer_alone(request: Request, next: Next) -> Response {
+    crate::one_request::alone(next.run(request))
+        .await
+        .unwrap_or_else(|| ApiError::Internal.into_response())
 }
 
 #[cfg(test)]

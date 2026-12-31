@@ -25,6 +25,13 @@ pub const DURATION_RANGE: RangeInclusive<u32> = 2..=60;
 pub const SCALE_RANGE: RangeInclusive<u32> = 50..=300;
 /// Size of one kind next to the others, percent.
 pub const SIZE_RANGE: RangeInclusive<u32> = 50..=200;
+/// Width and height of the scene places are counted on, pixels. A source of another size shows
+/// the same picture, larger or smaller.
+pub const SCENE: (i32, i32) = (1920, 1080);
+/// Size of an alert put on the scene in the constructor, percent.
+pub const PLACE_SCALE_RANGE: RangeInclusive<u32> = 30..=300;
+/// Turn of an alert put on the scene, degrees.
+pub const PLACE_TURN_RANGE: RangeInclusive<i32> = -180..=180;
 /// Pause between two alerts, tenths of a second (up to 10 s).
 pub const GAP_RANGE: RangeInclusive<u32> = 0..=100;
 /// Delay before the text appears after the picture, tenths of a second.
@@ -342,6 +349,52 @@ pub enum Position {
     Center,
     /// Bottom centre.
     Bottom,
+}
+
+/// The edge of a card that stays where it is when the words get longer or shorter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hold {
+    /// The left or the top edge: the card grows right or down.
+    Start,
+    /// The middle: the card grows both ways.
+    Middle,
+    /// The right or the bottom edge: the card grows left or up.
+    End,
+}
+
+/// Where the streamer put a card on the scene of [`SCENE`] pixels (requirements В-705, В-709).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    /// The point the card holds on to, pixels from the left edge of the scene.
+    pub x: i32,
+    /// The same from the top edge.
+    pub y: i32,
+    /// Which side of the card stands at `x`.
+    pub hold_x: Hold,
+    /// Which side of the card stands at `y`.
+    pub hold_y: Hold,
+    /// Size, percent of the normal one.
+    pub scale: u32,
+    /// Turn clockwise, degrees.
+    #[serde(default)]
+    pub rotate: i32,
+}
+
+impl Place {
+    /// The place with every number in range: a card never stands off the scene.
+    #[must_use]
+    pub(crate) fn kept_in_range(self) -> Self {
+        Self {
+            x: self.x.clamp(0, SCENE.0),
+            y: self.y.clamp(0, SCENE.1),
+            scale: clamp(self.scale, &PLACE_SCALE_RANGE),
+            rotate: self
+                .rotate
+                .clamp(*PLACE_TURN_RANGE.start(), *PLACE_TURN_RANGE.end()),
+            ..self
+        }
+    }
 }
 
 /// How lines of text are aligned.
@@ -673,6 +726,8 @@ pub struct KindStyle {
     pub accent: Option<Rgb>,
     /// A look of its own instead of the shared one.
     pub look: Option<Look>,
+    /// A place of its own on the scene instead of the shared one.
+    pub place: Option<Place>,
     /// Variations; the matching one with the highest number wins.
     pub variants: Vec<Variant>,
 }
@@ -711,6 +766,7 @@ impl KindStyle {
             show_message: true,
             accent: None,
             look: None,
+            place: None,
             variants: Vec::new(),
         }
     }
@@ -726,8 +782,13 @@ impl Default for KindStyle {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AlertSettings {
-    /// Where alerts appear.
+    /// Where alerts appear, unless `place` says it to the pixel.
     pub position: Position,
+    /// The place of all alerts set in the constructor; none keeps `position` and `scale`.
+    pub place: Option<Place>,
+    /// The place of the card about the film that has just been put on (requirement В-417); none
+    /// keeps the lower left corner.
+    pub film_place: Option<Place>,
     /// Picture and text arrangement.
     pub layout: Layout,
     /// Size, percent.
@@ -775,6 +836,8 @@ impl Default for AlertSettings {
     fn default() -> Self {
         Self {
             position: Position::Top,
+            place: None,
+            film_place: None,
             layout: Layout::Above,
             scale: 100,
             gap: 10,
@@ -887,6 +950,15 @@ fn check_file(file: Option<&str>) -> Result<(), AlertError> {
     Ok(())
 }
 
+/// A sound that may be played: a known one, or a stored file with its piece within [`MAX_CLIP_MS`].
+///
+/// # Errors
+/// Refuses a file name that is not a stored hash and a jingle the library does not have.
+pub fn checked_sound(mut sound: Sound) -> Result<Sound, AlertError> {
+    normalize_sound(&mut sound)?;
+    Ok(sound)
+}
+
 /// Checks a sound and keeps the piece of a song within [`MAX_CLIP_MS`].
 fn normalize_sound(sound: &mut Sound) -> Result<(), AlertError> {
     match sound {
@@ -995,6 +1067,7 @@ fn normalize_kind(kind: AlertKind, style: &mut KindStyle) -> Result<(), AlertErr
     if let Some(look) = &mut style.look {
         normalize_look(look)?;
     }
+    style.place = style.place.map(Place::kept_in_range);
     style.platforms.sort_unstable();
     style.platforms.dedup();
     if style.platforms.len() == Platform::ALL.len() {
@@ -1015,6 +1088,8 @@ fn normalize_kind(kind: AlertKind, style: &mut KindStyle) -> Result<(), AlertErr
 /// Returns the first problem the streamer has to fix.
 pub fn normalize(mut settings: AlertSettings) -> Result<AlertSettings, AlertError> {
     settings.scale = clamp(settings.scale, &SCALE_RANGE);
+    settings.place = settings.place.map(Place::kept_in_range);
+    settings.film_place = settings.film_place.map(Place::kept_in_range);
     settings.gap = settings.gap.min(*GAP_RANGE.end());
     normalize_look(&mut settings.look)?;
     if settings.custom_css.chars().count() > MAX_CSS_CHARS {
@@ -1309,6 +1384,55 @@ mod tests {
     }
 
     #[test]
+    fn a_place_on_the_scene_stays_on_it() {
+        let far = Place {
+            x: -500,
+            y: 99_999,
+            hold_x: Hold::End,
+            hold_y: Hold::Middle,
+            scale: 5_000,
+            rotate: -400,
+        };
+        let mut settings = AlertSettings {
+            place: Some(far),
+            film_place: Some(Place { scale: 1, ..far }),
+            ..AlertSettings::default()
+        };
+        settings.kinds.get_mut(&AlertKind::Raid).unwrap().place = Some(Place {
+            x: 960,
+            y: 540,
+            scale: 130,
+            rotate: 15,
+            ..far
+        });
+        let kept = normalize(settings).unwrap();
+        let place = kept.place.unwrap();
+        assert_eq!(
+            (place.x, place.y, place.scale, place.rotate),
+            (0, SCENE.1, 300, -180)
+        );
+        assert_eq!((place.hold_x, place.hold_y), (Hold::End, Hold::Middle));
+        assert_eq!(kept.film_place.unwrap().scale, 30);
+        let raid = kept.kinds[&AlertKind::Raid].place.unwrap();
+        assert_eq!(
+            (raid.x, raid.y, raid.scale, raid.rotate),
+            (960, 540, 130, 15)
+        );
+        assert_eq!(kept.kinds[&AlertKind::Follow].place, None);
+
+        // The words the pages use, and a place without a turn.
+        let read: Place = serde_json::from_str(
+            r#"{"x":32,"y":1048,"hold_x":"start","hold_y":"end","scale":100}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (read.hold_x, read.hold_y, read.rotate),
+            (Hold::Start, Hold::End, 0)
+        );
+        assert!(serde_json::from_str::<Place>(r#"{"x":32,"y":1048,"hold_x":"left"}"#).is_err());
+    }
+
+    #[test]
     fn the_stored_format_reads_back() {
         let text = serde_json::to_string(&AlertSettings::default()).unwrap();
         assert!(text.contains("\"follow\""));
@@ -1322,6 +1446,7 @@ mod tests {
         .unwrap();
         let filled = normalize(old).unwrap();
         assert_eq!(filled.position, Position::Bottom);
+        assert_eq!((filled.place, filled.film_place), (None, None));
         assert_eq!(filled.kinds.len(), AlertKind::ALL.len());
         let raid = &filled.kinds[&AlertKind::Raid];
         assert_eq!(raid.animation, Animation::Zoom);

@@ -4,6 +4,7 @@ import { ROLE_GLYPHS, glyph, platformMark, roleBadge, roleTitle } from './badges
 import { SUB_STEP_MONTHS, stepPicture } from './sub-steps.js';
 import { count, ordinal, t } from './i18n.js';
 import { watchLength } from './message-length.js';
+import { steadySocket } from './steady-socket.js';
 import { fitCapHeight, watchCapHeights } from './cap-height.js';
 import { paintPlate } from './name-plate.js';
 import { linkNode } from './link-safety.js';
@@ -21,12 +22,23 @@ const NEAR_BOTTOM_PX = 80;
 const USER_SCROLL_MS = 600;
 /** Queued messages are drawn by this time even without a frame (В-710). */
 const FLUSH_FALLBACK_MS = 250;
-const MAX_RECONNECT_MS = 15000;
+/**
+ * After drawing, the chat rests this many times longer than its drawing took, but no longer than
+ * MAX_REST_MS: a quick computer shows each message at once, a slow one gathers them (В-706).
+ */
+const REST_TIMES = 20;
+const MAX_REST_MS = 400;
+/** So many of the newest messages are laid out at once; one screen holds about as many. */
+const FRESH = 15;
 /** Frames that draw or change messages: while the history loads they wait and apply on top. */
 const ABOUT_MESSAGES = new Set(['message', 'deleted', 'user_cleared', 'platform_cleared', 'link_preview', 'redemption', 'stickers_banned']);
+/** Each answers one message or command this page sent. */
+const ANSWERS = new Set(['sent', 'error', 'notice', 'clip_started']);
 const TIMEOUT_SECONDS = 600;
 /** How often the balance on the points button is refreshed: points come once per interval. */
 const POINTS_REFRESH_MS = 2 * 60 * 1000;
+/** How soon a history that did not come is asked for again. */
+const HISTORY_AGAIN_MS = 5000;
 export const NOTICE_ICONS = { subscription: 'star-four-points-outline', gift: 'gift-outline', raid: 'share-variant-outline', announcement: 'alert-outline', support: 'star', membership: 'star-outline', milestone: 'calendar-clock', other: 'history', follow: 'heart-outline', rename: 'card-account-details-outline' };
 /** How long the answered message stays highlighted after jumping to it. */
 const JUMP_HIGHLIGHT_MS = 1600;
@@ -138,6 +150,22 @@ function authorRoleBadge(message, role) {
   return roleBadge(role);
 }
 
+/**
+ * What stands before a name: the platform's logo, then the badges of the roles, the subscription and
+ * the achievements. The constructor of badges in the panel (admin-chat-marks.js) draws the same.
+ */
+export function nameMarks(message) {
+  return [
+    platformTag(message.platform),
+    message.is_owner ? authorRoleBadge(message, 'owner') : message.is_moderator ? authorRoleBadge(message, 'moderator') : null,
+    ...(message.badges || []).filter((badge) => ROLE_GLYPHS[badge]).map((badge) => authorRoleBadge(message, badge)),
+    message.subscription ? subscriptionBadge(message.subscription) : null,
+    // A follower of this site's channel (В-780), when nothing above already says more.
+    message.follows && !message.is_owner && !message.is_moderator && !message.subscription ? roleBadge('follower') : null,
+    ...(message.achievements || []).map(achievementBadge),
+  ].filter(Boolean);
+}
+
 /** The host of the first link in the text when it is outside the registry, otherwise null. */
 export function unsafeLinkHost(text, sites) {
   const found = text.match(/https?:\/\/[^\s]+/i);
@@ -184,6 +212,7 @@ export function noticeText({ notice, author }) {
   const values = { name: author, count: notice.count, amount: notice.amount, level: notice.level ? ` (${notice.level})` : '', to: notice.recipient || '', old: notice.detail || '' };
   if (notice.kind === 'other') return notice.detail || fill(t('notice_other'), values);
   if (notice.kind === 'gift' && notice.recipient) return fill(t('notice_gift_to'), values);
+  if (notice.kind === 'support' && notice.count > 0 && notice.amount) return fill(t('notice_support_monthly'), values);
   const variants = { subscription: notice.count > 1, gift: notice.count > 0, raid: notice.count > 0, support: Boolean(notice.amount), milestone: notice.count > 0 };
   return fill(t(`notice_${notice.kind}${variants[notice.kind] ? '_more' : ''}`), values);
 }
@@ -394,7 +423,10 @@ export class Chat {
     this.length = watchLength(this.input, $('.char-count', root));
     // Messages waiting for the next frame (В-710).
     this.queue = [];
-    this.drawing = 0;
+    this.drawing = false;
+    this.restUntil = 0;
+    this.fresh = [];
+    this.watched = [];
     // Frames about messages that arrived while the history loads (see `connect`).
     this.waiting = null;
     this.historyShown = false;
@@ -411,11 +443,27 @@ export class Chat {
     this.list.addEventListener('scroll', () => {
       if (performance.now() - this.lastInput < USER_SCROLL_MS) this.pinned = this.nearBottom();
     }, { passive: true });
+    // A phone's keyboard, a quoted message or a strip above the box takes room from the list, and a
+    // picture or a font that comes late makes a message taller: the newest one stays in view, as
+    // long as the viewer follows it.
+    // The next frame scrolls: messages that come into view here would have to be measured again,
+    // and the browser reports such a circle as an error of the page.
+    this.sizes = new ResizeObserver(() => {
+      cancelAnimationFrame(this.scrolling);
+      this.scrolling = requestAnimationFrame(() => { if (this.pinned) this.scrollDown(); });
+    });
+    this.sizes.observe(this.list);
     this.errorBox = $('.chat-error', root);
     this.replyBox = $('.replying', root);
     this.replyTo = null;
     this.emotes = new Map();
-    this.delay = 1000;
+    // What was sent and not answered yet, oldest first: the server answers each in turn.
+    this.unsent = [];
+    // The same of the connection before this one: whether it arrived, the history tells.
+    this.adrift = [];
+    this.connected = null;
+    // The newest message of this person that the page has seen.
+    this.lastOwn = null;
     this.input.placeholder = viewer ? t('chat') : t('signInToChat');
     this.input.disabled = !viewer;
     $('button[type=submit]', this.form).disabled = !viewer;
@@ -546,8 +594,8 @@ export class Chat {
   }
 
   async start() {
-    await this.loadEmotes();
-    // The history loads once the connection listens (see `connect`), not before it.
+    // The history loads once the connection listens (see `connect`) and is drawn once the emotes are known.
+    this.emotesKnown = this.loadEmotes();
     this.connect();
     this.loadPoints();
     this.loadVotes();
@@ -559,6 +607,7 @@ export class Chat {
       setInterval(refresh, POINTS_REFRESH_MS);
       document.addEventListener('visibilitychange', refresh);
     }
+    await this.emotesKnown;
   }
 
   /** Shows the points button when the channel has rewards; for signed-in viewers it carries the balance. */
@@ -606,13 +655,23 @@ export class Chat {
   async loadHistory() {
     const waiting = [];
     this.waiting = waiting;
-    const messages = await api('/api/v1/chat/history?limit=100').catch(() => []);
+    const [messages] = await Promise.all([api('/api/v1/chat/history?limit=100').catch(() => null), this.emotesKnown]);
     // After a reconnect a newer load draws instead; the frames it waits for are its own.
     if (this.waiting !== waiting) return;
     this.waiting = null;
+    // Without an answer the page keeps what it shows, and asks again while it is connected: what was
+    // said, or did not get through, during a break is known only from the history.
+    if (!messages) {
+      waiting.forEach((event) => this.handle(event));
+      const connection = this.connected;
+      if (connection) setTimeout(() => { if (this.connected === connection && !this.waiting) this.loadHistory(); }, HISTORY_AGAIN_MS);
+      return;
+    }
+    this.returnUnsent(messages);
     const known = new Set(messages.map((message) => message.id));
     this.queue = this.queue.filter((message) => !known.has(message.id));
     this.list.replaceChildren(...messages.map((message) => this.render(message)));
+    this.watchSizes([...this.list.children].slice(-FRESH));
     this.historyShown = true;
     fitCapHeight(this.list);
     this.settleDown();
@@ -621,46 +680,68 @@ export class Chat {
     }
   }
 
+  /** Remembers the newest message of this person. */
+  noteOwn(messages) {
+    const own = this.viewer && messages.filter((message) => message.person_id === this.viewer.id).at(-1);
+    if (own) this.lastOwn = own.id;
+  }
+
+  /**
+   * What was sent into a connection that had died and is not in the history never reached anyone: it
+   * goes back to the box, or, when something new is typed there already, is told in words.
+   */
+  returnUnsent(history) {
+    const own = history.filter((message) => message.person_id === this.viewer?.id).map((message) => message.id);
+    const arrived = own.length - 1 - own.lastIndexOf(this.lastOwn);
+    const lost = this.adrift.splice(0).slice(arrived);
+    this.noteOwn(history);
+    if (!lost.length) return;
+    const text = lost.map((one) => one.text).join(' ');
+    if (this.input.value || lost.some((one) => !one.typed)) { this.showError(t('messageLost').replace('{text}', () => text)); return; }
+    this.input.value = text;
+    this.length.update();
+    if (lost.length === 1 && lost[0].reply) this.startReply(lost[0].reply);
+    this.showError(t('messageReturned'));
+  }
+
   connect() {
-    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
-    this.socket = socket;
-    let wasOpen = false;
     let listening = false;
-    socket.onopen = () => {
-      this.root.dataset.connected = 'true';
-      wasOpen = true;
-      this.delay = 1000;
-    };
-    socket.onmessage = (event) => {
-      const frame = JSON.parse(event.data);
-      if (!listening) {
-        // The server listens before it sends the first frame, so the history read from now
-        // on holds every message this connection will not bring. Read before that, a message
-        // written in between would reach neither (on every reconnect as well).
-        listening = true;
-        this.loadHistory();
-      }
-      if (this.waiting && ABOUT_MESSAGES.has(frame.t)) this.waiting.push(frame);
-      else this.handle(frame);
-    };
-    socket.onclose = () => {
-      delete this.root.dataset.connected;
-      // Without a working connection the page still shows what was written before.
-      if (!listening && !this.historyShown) this.loadHistory();
+    this.connection = steadySocket({
       // After a restart of the server every page reconnects at once; a spread of a few seconds
       // keeps a full chat from arriving in the same moment.
-      const wait = wasOpen ? 1000 + Math.random() * 2000 : this.delay * (0.75 + Math.random() * 0.5);
-      setTimeout(() => this.connect(), wait);
-      this.delay = Math.min(this.delay * 2, MAX_RECONNECT_MS);
-    };
+      spread: true,
+      opened: () => {
+        this.root.dataset.connected = 'true';
+        this.connected = Symbol('this connection');
+        listening = false;
+        this.adrift.push(...this.unsent.splice(0));
+      },
+      heard: (event) => {
+        if (!listening) {
+          // The server listens before it sends the first frame, so the history read from now
+          // on holds every message this connection will not bring. Read before that, a message
+          // written in between would reach neither (on every reconnect as well).
+          listening = true;
+          this.loadHistory();
+        }
+        if (this.waiting && ABOUT_MESSAGES.has(event.t)) this.waiting.push(event);
+        else this.handle(event);
+      },
+      closed: () => {
+        delete this.root.dataset.connected;
+        this.connected = null;
+        // Without a working connection the page still shows what was written before.
+        if (!listening && !this.historyShown) this.loadHistory();
+      },
+    });
   }
 
   handle(event) {
     // Whatever refers to messages on the page sees the ones still waiting for a frame.
     if (event.t !== 'message') this.flush();
     this.onEvent?.(event);
-    if (event.t === 'message') this.add(event.message);
+    if (ANSWERS.has(event.t)) this.unsent.shift();
+    if (event.t === 'message') { this.noteOwn([event.message]); this.add(event.message); }
     else if (event.t === 'deleted') document.getElementById(`m-${event.id}`)?.remove();
     else if (event.t === 'user_cleared') this.clearUser(event);
     else if (event.t === 'stickers_banned') this.hideStickers(event.hashes);
@@ -766,31 +847,62 @@ export class Chat {
   add(message) {
     this.queue.push(message);
     if (this.queue.length > MAX_RENDERED) this.queue.splice(0, this.queue.length - MAX_RENDERED);
-    if (!this.drawing) {
-      this.drawing = requestAnimationFrame(() => this.flush());
-      // A page without frames (hidden, or a webview in the background) still draws, less often.
-      this.fallback = setTimeout(() => this.flush(), FLUSH_FALLBACK_MS);
-    }
+    if (this.drawing) return;
+    this.drawing = true;
+    const rest = Math.max(0, this.restUntil - performance.now());
+    const draw = () => { this.frame = requestAnimationFrame(() => this.flush()); };
+    if (rest > 0) this.resting = setTimeout(draw, rest); else draw();
+    // A page without frames (hidden, or a webview in the background) still draws, less often.
+    this.fallback = setTimeout(() => this.flush(), rest + FLUSH_FALLBACK_MS);
   }
 
-  /** Draws the queued messages at once: one measurement, one append, one scroll. */
+  /**
+   * Draws the queued messages at once: one measurement, one append, one scroll. The next ones wait a
+   * little, in proportion to what this drawing took.
+   */
   flush() {
-    cancelAnimationFrame(this.drawing);
+    cancelAnimationFrame(this.frame);
+    clearTimeout(this.resting);
     clearTimeout(this.fallback);
-    this.drawing = 0;
+    this.drawing = false;
     const messages = this.queue.splice(0);
     if (!messages.length) return;
+    const started = performance.now();
     const stick = this.pinned;
-    this.list.append(...messages.map((message) => this.render(message)));
+    // The newest are laid out whole at once, so the bottom is right already in this frame; those
+    // before them do not fit in view and are left to the browser (`content-visibility`).
+    for (const node of this.fresh) node.classList.remove('fresh');
+    // A message may come twice: with the history, when that is quicker than the chat's own
+    // connection, and by itself. The second one takes the place of the first.
+    const drawn = new Map();
+    for (const message of messages) drawn.set(message.id, this.render(message));
+    const nodes = [];
+    for (const node of drawn.values()) {
+      const before = document.getElementById(node.id);
+      if (before) before.replaceWith(node); else nodes.push(node);
+    }
+    this.fresh = nodes.slice(-FRESH);
+    for (const node of this.fresh) node.classList.add('fresh');
+    this.list.append(...nodes);
+    this.watchSizes(this.fresh);
     // All names of the list share one font; later changes are caught by watchCapHeights.
     if (!this.list.style.getPropertyValue('--cap-h')) fitCapHeight(this.list);
     while (this.list.children.length > MAX_RENDERED) this.list.firstElementChild.remove();
-    if (stick) this.settleDown();
-    else {
+    if (stick) this.settleDown(0);
+    else if (nodes.length) {
       const reply = messages.findLast((message) => this.answersMe(message));
       this.below.textContent = reply ? fill(t('replyFrom'), { name: reply.author }) : t('newMessages');
       this.below.hidden = false;
     }
+    const ended = performance.now();
+    this.restUntil = ended + Math.min(MAX_REST_MS, (ended - started) * REST_TIMES);
+  }
+
+  /** The newest FRESH messages are watched for a change of their height, the older ones no more. */
+  watchSizes(nodes) {
+    for (const node of nodes) this.sizes.observe(node);
+    this.watched.push(...nodes);
+    for (const node of this.watched.splice(0, this.watched.length - FRESH)) this.sizes.unobserve(node);
   }
 
   /** The line above an answer: who is answered, on which platform, and what they said. */
@@ -936,13 +1048,7 @@ export class Chat {
     const sent = new Date(message.sent_at_ms);
     node.append(...[
       Number.isFinite(message.sent_at_ms) ? el('time', { class: 'msg-time', dateTime: sent.toISOString(), text: clock.format(sent) }) : null,
-      platformTag(message.platform),
-      message.is_owner ? authorRoleBadge(message, 'owner') : message.is_moderator ? authorRoleBadge(message, 'moderator') : null,
-      ...(message.badges || []).filter((badge) => ROLE_GLYPHS[badge]).map((badge) => authorRoleBadge(message, badge)),
-      message.subscription ? subscriptionBadge(message.subscription) : null,
-      // A follower of this site's channel (В-780), when nothing above already says more.
-      message.follows && !message.is_owner && !message.is_moderator && !message.subscription ? roleBadge('follower') : null,
-      ...(message.achievements || []).map(achievementBadge),
+      ...nameMarks(message),
       message.avatar ? el('img', { class: 'avatar', src: `/avatars/${message.avatar}`, alt: '', loading: 'lazy', width: 18, height: 18 }) : null,
       author, ': ', ...(message.sticker ? [this.stickerSlot(message.sticker)] : message.clip ? [clipCard(message.clip)] : this.richText(message.text, message.own_emotes, message.links || [])),
     ].filter(Boolean));
@@ -1067,7 +1173,7 @@ export class Chat {
   }
 
   startReply(message) {
-    this.replyTo = message.id;
+    this.replyTo = message;
     $('span', this.replyBox).textContent = `${t('replyingTo')} ${message.author}`;
     this.replyBox.hidden = false;
     this.input.focus();
@@ -1205,8 +1311,8 @@ export class Chat {
 
   sendText(text) {
     if (this.admissionPending) { this.openAdmission(); return false; }
-    if (this.socket?.readyState !== WebSocket.OPEN) { this.showError(t('connecting')); return false; }
-    this.socket.send(JSON.stringify({ t: 'send', text }));
+    if (!this.connection?.send({ t: 'send', text })) { this.showError(t('connecting')); return false; }
+    this.unsent.push({ text });
     return true;
   }
 
@@ -1218,8 +1324,8 @@ export class Chat {
     if (tooLong) { this.showError(tooLong); return; }
     if (this.admissionPending) { this.openAdmission(); return; }
     // The text stays in the box, so nothing typed is lost while the chat reconnects.
-    if (this.socket?.readyState !== WebSocket.OPEN) { this.showError(t('connecting')); return; }
-    this.socket.send(JSON.stringify({ t: 'send', text, reply_to: this.replyTo }));
+    if (!this.connection?.send({ t: 'send', text, reply_to: this.replyTo?.id ?? null })) { this.showError(t('connecting')); return; }
+    this.unsent.push({ text, reply: this.replyTo, typed: true });
     this.input.value = '';
     this.length.update();
     this.clearReply();

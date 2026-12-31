@@ -4,7 +4,8 @@
 import { guardRegion } from './region-gate.js';
 import { $, api, setIcon } from './common.js';
 import { t } from './i18n.js';
-import { Player } from './player.js';
+import { Player, carriedStatus } from './player.js';
+import { playableLayers } from './codecs.js';
 import { fullScreen, playerKeys, press } from './player-keys.js';
 
 /** How often the frame asks whether the channel is live; the spread keeps many frames apart. */
@@ -40,16 +41,20 @@ function setupFullscreen() {
   });
 }
 
-async function refresh() {
-  const status = await api('/api/v1/status').catch(() => null);
+async function refresh(carried) {
+  const status = carried || await api('/api/v1/status').catch(() => null);
   if (status) {
-    $('#live-pill').hidden = !status.live;
+    $('#live-pill').hidden = !status.live || status.returning;
     $('#live-pill').textContent = t('live');
     site.textContent = status.live && status.title ? status.title : t('embedOpenSite');
     site.title = t('embedOpenSite');
-    player.setLive(status.live, status.returning);
+    // The frame is often small, so the player asks only for as much picture as fits into it.
+    const { layers, reason } = playableLayers(status);
+    player.setUnplayable(reason);
+    if (status.live) player.setLayers(layers);
+    player.setLive(status.live, status.returning, status.run);
   }
-  setTimeout(refresh, STATUS_MS * (0.75 + Math.random() * 0.5));
+  setTimeout(() => refresh(), STATUS_MS * (0.75 + Math.random() * 0.5));
 }
 
 setupSound();
@@ -57,4 +62,4 @@ setupFullscreen();
 playerKeys('#player', { KeyM: press('#sound'), KeyF: fullScreen('#fullscreen') });
 // Nobody sees a frame in a hidden tab: only the sound is sent then (requirement В-583).
 document.addEventListener('visibilitychange', () => player.setUnseen(document.hidden));
-refresh();
+refresh(carriedStatus($('#player')));

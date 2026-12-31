@@ -1,5 +1,8 @@
 // Helpers shared by the browser checks: child processes, waiting, console watching, test video.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** Throws with `message` unless `condition` holds. */
 export function check(condition, message) {
@@ -27,6 +30,15 @@ export function startProcess(children, program, args, options = {}) {
   return child;
 }
 
+/** The driver of the webkit-*.mjs tests: WebKitGTK's own, or a browser of Playwright named in SMOKE_ENGINE. */
+export const ENGINE = process.env.SMOKE_ENGINE || 'webkit';
+export const ENGINE_NAME = { webkit: 'WebKitGTK', chromium: 'Chromium', firefox: 'Firefox' }[ENGINE];
+/** Where the screenshots of these tests go, apart for each engine. */
+export const engineResults = (root) => join(root, 'web-tests', 'test-results', ...(ENGINE === 'webkit' ? [] : [`pages-${ENGINE}`]));
+export const startDriver = (children, port, env = process.env) => (ENGINE === 'webkit'
+  ? startProcess(children, 'WebKitWebDriver', [`--port=${port}`], { env })
+  : startProcess(children, process.execPath, [fileURLToPath(new URL('playwright-driver.mjs', import.meta.url)), `--port=${port}`, ENGINE], { env }));
+
 /** Collects console errors and page exceptions into `problems`; a failed load names its address. */
 export function watchConsole(page, label, problems) {
   page.on('console', (message) => {
@@ -42,8 +54,22 @@ export const ENCODER_ARGS = {
   h264_nvenc: ['-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-profile:v', 'baseline', '-rc', 'cbr'],
 };
 
-/** Publishes a test picture over WHIP. A square turns white at every fourth wall-clock second. */
-export function publishTestVideo(startChild, base, key, encoder = 'libx264') {
+/** FFmpeg publishes over WHIP by itself from version 8. */
+const ffmpegKnowsWhip = () => /authorization/.test(spawnSync('ffmpeg', ['-hide_banner', '-h', 'muxer=whip'], { encoding: 'utf8' }).stdout || '');
+
+/**
+ * Publishes a test picture over WHIP. A square turns white at every fourth wall-clock second. With an
+ * older FFmpeg the same picture goes through the project's own test broadcaster
+ * (`cargo build -p syrnyk-media --example test_broadcaster`), which stands next to the server.
+ * `likeObs` always takes that one: it sends lost packets again the way OBS does.
+ */
+export function publishTestVideo(startChild, base, key, encoder = 'libx264', likeObs = false) {
+  if (likeObs || (encoder === 'libx264' && !ffmpegKnowsWhip())) {
+    const server = process.env.SYRNYKCAST_BIN || join(fileURLToPath(new URL('..', import.meta.url)), 'target/debug/syrnykcast');
+    const caster = process.env.BROADCASTER_BIN || join(dirname(server), 'examples/test_broadcaster');
+    check(existsSync(caster), `${likeObs ? '' : 'this FFmpeg has no WHIP (it needs version 8), and '}there is no ${caster}: cargo build -p syrnyk-media --example test_broadcaster`);
+    return startChild(caster, [base, key, '--picture', ...(likeObs ? ['--like-obs'] : [])]);
+  }
   const marker = "drawbox=x=0:y=0:w=120:h=120:color=black:t=fill,drawbox=x=0:y=0:w=120:h=120:color=white:t=fill:enable='lt(mod(time(0)\\,4)\\,2)'";
   return startChild('ffmpeg', ['-hide_banner', '-loglevel', 'warning', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30',
     '-re', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000', '-vf', marker, ...ENCODER_ARGS[encoder], '-b:v', '2500k', '-bf', '0', '-g', '30',
@@ -71,6 +97,75 @@ export function measureLatency(page, samples) {
       video.requestVideoFrameCallback(onFrame);
     });
   }, samples);
+}
+
+/** Says what a test could not check here; `scripts/check-browser.sh` names it among the skipped. */
+export const skip = (what) => console.log(`Пропущено: ${what}`);
+
+/** Runs in the page: what it knows about the live picture, for the report of a test that saw none. */
+export const liveFacts = () => ({
+  h264: globalThis.RTCRtpReceiver?.getCapabilities('video')?.codecs.filter(({ mimeType }) => /h264/i.test(mimeType)).map(({ sdpFmtpLine }) => /profile-level-id=(\w+)/.exec(sdpFmtpLine || '')?.[1] || '?'),
+  source: ['video/mp4; codecs="avc1.42c01f,opus"', 'video/mp4; codecs="avc1.42c01f"'].map((mime) => globalThis.MediaSource?.isTypeSupported(mime)),
+  live: [document.querySelector('#video').videoWidth, document.querySelector('#video').currentTime],
+  tracks: document.querySelector('#video').srcObject?.getTracks().map((track) => `${track.kind} ${track.muted ? 'muted' : 'flows'}`),
+  backup: [document.getElementById('rewind-video')?.dataset.fallback, document.getElementById('rewind-video')?.videoWidth],
+  words: [document.querySelector('#player-message:not([hidden])')?.textContent, document.querySelector('#rewind-note:not([hidden])')?.textContent],
+  quality: [...document.querySelectorAll('#quality option')].map((option) => option.textContent),
+});
+
+/**
+ * How the viewer's page shows the broadcast: `direct` over WebRTC, or `backup` through the site when
+ * the browser has no H.264 for WebRTC. So it is with Playwright's Firefox on a computer without a
+ * video decoder of its own: Mozilla's OpenH264 comes only to an ordinary Firefox.
+ */
+export async function livePicture(page, wait = 45_000) {
+  let way = '';
+  await until('the live picture', async () => {
+    way = await page.evaluate(() => {
+      const live = document.querySelector('#video');
+      const backup = document.getElementById('rewind-video');
+      if (live.videoWidth > 2 && live.currentTime > 0.3) return 'direct';
+      return backup?.dataset.fallback === 'yes' && backup.videoWidth > 2 && backup.currentTime > 0 ? 'backup' : '';
+    });
+    return way;
+  }, wait).catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await page.evaluate(liveFacts).catch(String))}`); });
+  return way;
+}
+
+/**
+ * Makes Chromium a browser without H.264 for live video, as `NO_DECODER` asks for the tests of the live
+ * picture. `codec`: the browser knows it and does not ask for H.264, so no video comes at all. Anything
+ * else: it asks and has nothing to show the video with, which is taken away between the network and the
+ * decoder.
+ */
+export const withoutDecoder = (target, how = process.env.NO_DECODER) => (how === 'codec' ? target.addInitScript(() => {
+  const real = RTCRtpReceiver.getCapabilities.bind(RTCRtpReceiver);
+  const others = (kind) => { const all = real(kind); return all && { ...all, codecs: all.codecs.filter(({ mimeType }) => !/h264/i.test(mimeType)) }; };
+  RTCRtpReceiver.getCapabilities = others;
+  const add = RTCPeerConnection.prototype.addTransceiver;
+  RTCPeerConnection.prototype.addTransceiver = function addWithoutH264(kind, options) {
+    const transceiver = add.call(this, kind, options);
+    if (kind === 'video') transceiver.setCodecPreferences(others('video').codecs);
+    return transceiver;
+  };
+}) : target.addInitScript(() => {
+  const Real = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends Real {
+    constructor(options) {
+      super({ ...options, encodedInsertableStreams: true });
+      this.addEventListener('track', ({ receiver, track }) => {
+        const { readable, writable } = receiver.createEncodedStreams();
+        readable.pipeTo(track.kind === 'video' ? new WritableStream({ write() {} }) : writable).catch(() => {});
+      });
+    }
+  };
+}));
+
+/** Removes a test's folder. FFmpeg of a server that was just killed may write one more file, so it is tried again. */
+export async function removeFolder(folder) {
+  for (let left = 20; left > 0; left -= 1) {
+    try { rmSync(folder, { recursive: true, force: true }); return; } catch { await new Promise((resolve) => setTimeout(resolve, 200)); }
+  }
 }
 
 export const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];

@@ -4,6 +4,7 @@
 import { fitCapHeights } from './cap-height.js';
 import { api, el } from './common.js';
 import { card, check, copyRow, field, flash, input, run } from './admin-ui.js';
+import { markLines, marksCard } from './admin-marks.js';
 import {
   FITS, FONT_TYPES, GENERIC_FONTS, IMAGE_TYPES, WEIGHTS, choose, colour, fileSlot, grid, hasUkrainianLetters, listLocalFonts, section, shownWhen, slider, toggle,
 } from './style-controls.js';
@@ -64,150 +65,34 @@ function preview(settings, botName) {
   return { node, refresh };
 }
 
-/** Width of the badge constructor's stage, pixels of the OBS source: room for the start of each line. */
-const BADGE_STAGE_WIDTH = 300;
-const MARK_LABELS = {
-  logo: 'Логотип платформи', owner: 'Власник', moderator: 'Модератор', vip: 'VIP', subscriber: 'Підписник',
-  member: 'Учасник каналу', verified: 'Підтверджений акаунт', bot: 'Бот',
-};
-const MARK_SHIFT = 100;
-
-/** Lines that carry every badge once (the owner and a moderator never share a line) and the logo. */
-function constructorMessages(botName) {
-  const now = Date.now();
-  return [
-    { id: 'le-1', platform: 'twitch', author: 'Модераторка', author_id: 'le1', is_moderator: true, badges: ['vip', 'subscriber'], text: 'Привіт!', sent_at_ms: now },
-    { id: 'le-2', platform: 'youtube', author: 'Учасник', author_id: 'le2', badges: ['member', 'verified'], text: 'Звук чудовий', sent_at_ms: now },
-    { id: 'le-3', platform: 'syrnykcast', author: 'Власник', author_id: 'le3', is_owner: true, badges: [], text: 'Дякую!', sent_at_ms: now },
-    { id: 'le-4', platform: 'syrnykcast', author: botName, author_id: 'bot', badges: ['bot'], text: '!правила', sent_at_ms: now },
-  ];
-}
-
-/** The capital height around a badge in pixels: the unit its shift is stored in. */
-function capHeight(node) {
-  const probe = el('span');
-  probe.style.setProperty('display', 'inline-block');
-  probe.style.setProperty('width', '0');
-  probe.style.setProperty('height', 'var(--cap-h, var(--cap-default))');
-  node.after(probe);
-  const height = probe.offsetHeight || 1;
-  probe.remove();
-  return height;
-}
-
 /**
- * The scene of the badge constructor (В-705): the same lines as in OBS, drawn by the same code, at
- * the text size of the settings. The editor works in pixels; a shift is stored in hundredths of
- * the capital height, so it follows the text size.
- */
-function badgeScene(settings, shown, botName) {
-  const caps = new Map();
-  let scene = null;
-  return {
-    width: BADGE_STAGE_WIDTH,
-    async render(stage) {
-      const look = { ...settings, show_badges: true, marks: settings.marks || {} };
-      const root = el('div', { class: 'co-root' });
-      await applyOverlay(root, look);
-      root.dataset.entrance = 'none';
-      const light = usesLightNames(look);
-      root.replaceChildren(...constructorMessages(botName).map((message) => messageNode(message, look, new Map(), light)));
-      stage.replaceChildren(root);
-      fitCapHeights(root);
-      scene = stage;
-    },
-    items(stage) {
-      const first = new Map();
-      for (const node of stage.querySelectorAll('[data-mark-key]')) if (!first.has(node.dataset.markKey)) first.set(node.dataset.markKey, node);
-      return [...first].map(([key, node]) => {
-        const cap = capHeight(node);
-        caps.set(key, cap);
-        const placement = { dx: 0, dy: 0, scale: 100, rotate: 0, ...settings.marks?.[key] };
-        return {
-          id: key, label: MARK_LABELS[key] || key, node,
-          value: { x: (placement.dx / 100) * cap, y: (placement.dy / 100) * cap, scale: placement.scale, rotate: placement.rotate },
-          limits: { x: [-cap, cap], y: [-cap, cap], scale: [50, 200], rotate: [-180, 180] },
-        };
-      });
-    },
-    onChange(key, value) {
-      const cap = caps.get(key) || 1;
-      const shift = (px) => Math.max(-MARK_SHIFT, Math.min(MARK_SHIFT, Math.round((px / cap) * 100)));
-      const placement = { dx: shift(value.x), dy: shift(value.y), scale: value.scale, rotate: value.rotate };
-      const marks = { ...settings.marks };
-      if (placement.dx || placement.dy || placement.scale !== 100 || placement.rotate) marks[key] = placement;
-      else delete marks[key];
-      settings.marks = marks;
-      for (const node of scene?.querySelectorAll(`[data-mark-key="${key}"]`) || []) placeMark(node, key, settings);
-      shown.refresh();
-      return { x: (placement.dx / 100) * cap, y: (placement.dy / 100) * cap, scale: placement.scale, rotate: placement.rotate };
-    },
-  };
-}
-
-/**
- * The card of the badge constructor. The editor loads only when it is opened (В-706) and then
- * takes the whole window on a sheet of its own, like a photo editor, so the stage has room and the
- * hints stay beside it. The sheet hangs on <body>: a transformed ancestor would pin a fixed
- * element to itself instead of the window.
+ * The badge constructor of the chat on the stream screen (В-705): the same lines as in OBS, drawn by
+ * the same code, at the text size of the settings.
  */
 function badgeConstructor(settings, shown, updates, save, botName) {
-  let editor = null;
-  let sheet = null;
-  let pending = null;
-  const reset = (status) => {
-    const before = structuredClone(settings.marks || {});
-    editor?.resetAll();
-    settings.marks = {};
-    shown.refresh();
-    const text = 'Значки повернуто на рівні місця. Збережіть, щоб це пішло в OBS.';
-    if (status) status.textContent = text;
-    else flash(text, false, () => { settings.marks = before; shown.refresh(); });
-  };
-  const buttons = (status) => [
-    el('button', { type: 'button', class: 'primary', text: 'Зберегти', onclick: async () => {
-      const saved = await save(true);
-      if (status) status.textContent = saved ? 'Збережено. Чат в OBS оновився сам.' : 'Не збережено: подивіться повідомлення внизу сторінки після закриття.';
-    } }),
-    el('button', { type: 'button', text: 'Скинути', title: 'Повернути всі значки на рівні місця', onclick: () => reset(status) }),
-  ];
-  const close = () => {
-    editor?.close();
-    editor = null;
-    sheet?.remove();
-    sheet = null;
-    document.documentElement.classList.remove('le-locked');
-    open.focus();
-  };
-  const open = el('button', { type: 'button', text: 'Відкрити конструктор', onclick: async () => {
-    open.disabled = true;
-    try {
-      const { openLayoutEditor } = await import('./layout-editor.js');
-      const host = el('div', { class: 'le-host' });
-      const status = el('p', { class: 'note', role: 'status' });
-      sheet = el('section', { class: 'card stack le-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Конструктор значків' },
-        el('div', { class: 'row wrap le-sheet-head' }, el('h2', { text: 'Конструктор значків' }), ...buttons(status),
-          el('button', { type: 'button', text: 'Закрити конструктор', onclick: close })),
-        status, host);
-      document.body.append(sheet);
-      document.documentElement.classList.add('le-locked');
-      editor = openLayoutEditor(host, badgeScene(settings, shown, botName));
-    } catch (error) {
-      close();
-      flash(`Конструктор не відкрився: ${error.message}. Оновіть сторінку й спробуйте ще раз.`, true);
-    } finally {
-      open.disabled = false;
-    }
-  } });
-  // Other cards change the text size, the fonts or the badges; the stage follows them.
-  updates.push(() => {
-    if (!editor) return;
-    clearTimeout(pending);
-    pending = setTimeout(() => editor?.refresh(), 150);
+  return marksCard({
+    title: 'Конструктор значків',
+    note: 'Переставте логотип платформи й значки ролей з точністю до пікселя: тягніть значок мишею чи пальцем, змінюйте розмір кутовою ручкою рамки, повертайте круглою ручкою над нею. Те саме роблять кнопки й поля під сценою. Поки нічого не змінено, значки стоять рівно з літерами імені.',
+    saved: 'Збережено. Чат в OBS оновився сам.',
+    afterReset: 'Збережіть, щоб це пішло в OBS.',
+    save, updates,
+    scene: {
+      marks: () => settings.marks || {},
+      set: (marks) => { settings.marks = marks; shown.refresh(); },
+      async draw(stage) {
+        const look = { ...settings, show_badges: true, marks: settings.marks || {} };
+        const root = el('div', { class: 'co-root' });
+        await applyOverlay(root, look);
+        root.dataset.entrance = 'none';
+        const light = usesLightNames(look);
+        root.replaceChildren(...markLines(botName).map((message) => messageNode(message, look, new Map(), light)));
+        stage.replaceChildren(root);
+        fitCapHeights(root);
+      },
+      find: (stage) => [...stage.querySelectorAll('[data-mark-key]')].map((node) => [node.dataset.markKey, node]),
+      place: (stage, key) => { for (const node of stage.querySelectorAll(`[data-mark-key="${key}"]`)) placeMark(node, key, settings); },
+    },
   });
-  return card('Конструктор значків',
-    el('p', { class: 'note', text: 'Переставте логотип платформи й значки ролей з точністю до пікселя: тягніть значок мишею чи пальцем, змінюйте розмір кутовою ручкою рамки, повертайте круглою ручкою над нею. Те саме роблять кнопки й поля під сценою. Поки нічого не змінено, значки стоять рівно з літерами імені.' }),
-    el('div', { class: 'row wrap' }, open, ...buttons(null)));
 }
 
 /** A font: one of the computer's, a generic family, or an uploaded file, with a check for Ґ Є І Ї. */

@@ -121,8 +121,14 @@ pub async fn build(
         announce_local: config.media.announce_local,
         max_viewers: config.media.max_viewers,
     })?;
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(15));
+    // A connection from before a break of the line, or one that lost its other end, gives way to
+    // a new one while the request still has time. `reqwest` offers this only on these systems.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let http = http.tcp_user_timeout(Duration::from_secs(10));
+    let http = http
+        // Shared among the addresses of a service, so one that is down leaves time for the next.
+        .connect_timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("SyrnykCast/", env!("CARGO_PKG_VERSION")))
         .build()?;
@@ -253,6 +259,10 @@ async fn prepare_first_run(app: &Arc<App>) -> Result<(), StartError> {
 
 /// Starts workers that live as long as the server.
 pub async fn start_background(app: &Arc<App>, background: Background) -> Result<(), AppError> {
+    // Before the services start: a change of the address is only told, never a reason not to start.
+    if let Err(error) = crate::address_change::note(app).await {
+        tracing::warn!(%error, "could not compare the site's address with the last one");
+    }
     tokio::spawn(crate::webhooks::run_worker(
         Arc::clone(app),
         background.webhook_jobs,

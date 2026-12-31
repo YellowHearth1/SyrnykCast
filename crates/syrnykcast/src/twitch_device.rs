@@ -217,7 +217,7 @@ pub async fn start(
         return Err(DeviceError::Refused);
     }
     let answer: DeviceAnswer = response.json().await?;
-    let expires_at = now_ms() + (answer.expires_in * 1_000).min(LONGEST_WAIT_MS);
+    let expires_at = now_ms() + answer.expires_in.saturating_mul(1_000).min(LONGEST_WAIT_MS);
     let state = LinkState::Waiting {
         user_code: answer.user_code,
         verification_uri: answer.verification_uri,
@@ -299,8 +299,12 @@ impl Wait {
             return Ok(Check::Tokens(OAuthTokens {
                 access_token: answer.access_token,
                 refresh_token: answer.refresh_token,
-                expires_at_ms: now_ms()
-                    + answer.expires_in.unwrap_or(DEFAULT_TOKEN_LIFETIME_S) * 1_000,
+                expires_at_ms: now_ms().saturating_add(
+                    answer
+                        .expires_in
+                        .unwrap_or(DEFAULT_TOKEN_LIFETIME_S)
+                        .saturating_mul(1_000),
+                ),
                 scopes: scopes_from(&answer.scope),
             }));
         }

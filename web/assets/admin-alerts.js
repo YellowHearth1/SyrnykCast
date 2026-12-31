@@ -7,12 +7,13 @@
 // preview, drawn by the same code as the OBS page (alert-render.js).
 import { api, el, icon } from './common.js';
 import { card, check, copyRow, field, flash, input, run } from './admin-ui.js';
+import { placeInWords } from './admin-stage.js';
 import { piperCard, ttsCard } from './admin-tts.js';
 import {
   FITS, FONT_TYPES, GENERIC_FONTS, IMAGE_TYPES, WEIGHTS, choose, colour, fileSlot, grid, hasUkrainianLetters, listLocalFonts, options, section, shownWhen, slider, toggle, upload,
 } from './style-controls.js';
 import {
-  MAX_CLIP_S, SAMPLES, SOUND_LIBRARY, buildCard, decodeSound, fontFamily, placeAlerts, playBuffer, playSound, resolveStyle, screenEffect, throwParticles, values,
+  MAX_CLIP_S, SAMPLES, SOUND_LIBRARY, buildCard, decodeSound, fontFamily, playBuffer, playSound, resolveStyle, screenEffect, showAlert, throwParticles, values,
 } from './alert-render.js';
 
 const KINDS = [
@@ -349,7 +350,7 @@ async function songEditor(sound, changed, volumeOf) {
 }
 
 /** A sound: built-in, from the library or own; with `same`, null keeps the kind's sound. */
-function soundChoice(obj, key, changed, same, volumeOf = () => 70) {
+export function soundChoice(obj, key, changed, same, volumeOf = () => 70) {
   const select = el('select', {}, ...soundOptions(same, soundValue(obj[key])));
   const listen = el('button', { type: 'button', text: 'Послухати', onclick: () => playSound(obj[key], volumeOf()) });
   const file = el('input', { type: 'file', accept: SOUND_TYPES });
@@ -409,6 +410,7 @@ function preview(settings, kindOf, variantOf = () => null) {
   new ResizeObserver(fit).observe(box);
   let timer = 0;
   let turn = 0;
+  let shown = null;
   const draw = async (everything) => {
     const kind = kindOf();
     const variant = variantOf();
@@ -420,8 +422,8 @@ function preview(settings, kindOf, variantOf = () => null) {
     const node = await buildCard(settings, style, { kind, platform, count, values: values({ ...sample, platform, count }) });
     if (mine !== turn) return;
     fit();
-    placeAlerts(place, settings);
-    place.replaceChildren(node);
+    shown?.stop();
+    shown = showAlert(place, node, settings, kind);
     if (!everything) return;
     effects.replaceChildren();
     playSound(style.sound, style.volume);
@@ -592,7 +594,7 @@ function kindEditor([kind, title, hint], settings, { save, test, datalist }) {
   }
   drawVariants();
 
-  return el('details', { class: 'card alert-kind-card' },
+  const box = el('details', { class: 'card alert-kind-card' },
     el('summary', {}, icon(style.icon), el('b', { text: title }), el('span', { class: 'note', text: style.enabled ? '' : ' вимкнено' })),
     el('div', { class: 'stack' },
       el('p', { class: 'note', text: hint }),
@@ -623,6 +625,53 @@ function kindEditor([kind, title, hint], settings, { save, test, datalist }) {
         el('p', { class: 'note', text: 'Інше сповіщення для частини подій: з однієї платформи або від якогось числа. Підходить той, у якого число найбільше. Порожні поля беруться з основного.' }),
         variants),
       el('div', { class: 'row' }, el('button', { type: 'button', text: 'Перевірити в OBS', onclick: () => test(kind, null) }))));
+  box.refreshPreview = view.refresh;
+  return box;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where on the scene: three simple places, or any place set in the constructor (В-705, В-709).
+
+/** The card of places; `refresh` redraws the previews after the constructor changed something. */
+function placeCard(settings, simple, save, refresh) {
+  const places = el('ul', { class: 'stack-tight' });
+  const note = el('p', { class: 'note' });
+  const back = el('button', { type: 'button', text: 'Повернути прості місця', onclick: () => {
+    const before = structuredClone([settings.place, settings.film_place, ...KINDS.map(([id]) => settings.kinds[id].place)]);
+    const put = ([shared, film, ...each]) => {
+      settings.place = shared;
+      settings.film_place = film;
+      KINDS.forEach(([id], index) => { settings.kinds[id].place = each[index]; });
+      update();
+      refresh();
+    };
+    put(before.map(() => null));
+    flash('Повернуто прості місця. Збережіть, щоб це пішло в OBS.', false, () => put(before));
+  } });
+  function update() {
+    const own = KINDS.filter(([id]) => settings.kinds[id].place).map(([id, name]) => [`«${name}»`, settings.kinds[id].place]);
+    const list = [...(settings.place ? [['Усі види', settings.place]] : []), ...own, ...(settings.film_place ? [['«Зараз дивимось»', settings.film_place]] : [])];
+    places.replaceChildren(...list.map(([name, place]) => el('li', {}, el('b', { text: name }), ` — ${placeInWords(place)}`)));
+    places.hidden = list.length === 0;
+    back.hidden = list.length === 0;
+    simple.hidden = Boolean(settings.place);
+    note.textContent = settings.place
+      ? 'Місце й розмір задано в конструкторі, тож прості поля сховано.'
+      : 'Вистачає простих місць — виберіть їх тут. Потрібно точніше — відкрийте конструктор: сповіщення й картку «Зараз дивимось» можна тягнути по сцені 1920×1080, змінювати їхній розмір і повертати, а кожному виду дати своє місце.';
+  }
+  const open = el('button', { type: 'button', text: 'Відкрити конструктор', onclick: async () => {
+    open.disabled = true;
+    try {
+      const { openPlaces } = await import('./admin-alert-place.js');
+      openPlaces({ settings, kinds: KINDS.map(([id, name]) => [id, name]), save: () => save(true), closed: () => { update(); refresh(); open.focus(); } });
+    } catch (error) {
+      flash(`Конструктор не відкрився: ${error.message}. Оновіть сторінку й спробуйте ще раз.`, true);
+    } finally {
+      open.disabled = false;
+    }
+  } });
+  update();
+  return card('Місце на екрані', note, simple, places, el('div', { class: 'row wrap' }, open, back));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -684,9 +733,12 @@ export async function alertsPanel(owner = true) {
       card('Готові теми',
         el('p', { class: 'note', text: 'Одне натискання — і всі сповіщення в одному стилі. Потім усе можна підправити під себе.' }),
         themes),
+      placeCard(settings, grid(field('Де на екрані', position), field('Розмір усіх сповіщень', slider(settings, 'scale', { min: 50, max: 300, step: 10, unit: ' %' }, shared.refresh))), save, () => {
+        shared.refresh();
+        for (const editor of editors) editor.refreshPreview();
+      }),
       card('Загальне',
-        grid(field('Де на екрані', position), field('Розташування картинки', layout)),
-        grid(field('Розмір усіх сповіщень', slider(settings, 'scale', { min: 50, max: 300, step: 10, unit: ' %' }, shared.refresh)), field('Пауза між сповіщеннями, с', gap)),
+        grid(field('Розташування картинки', layout), field('Пауза між сповіщеннями, с', gap)),
         donatello,
         el('p', { class: 'note' }, 'Типово позначку знято: сповіщення про донати налаштовуються в самому Donatello й показує його віджет в OBS, а в чаті рядок «Підтримка» з\'являється однаково. Поставте позначку, лише якщо прибрали віджет Donatello з OBS і хочете наші сповіщення. Ключ Donatello — у розділі ', el('a', { href: '#donatello', text: '«Donatello»' }), '.')),
       card('Спільний вигляд',

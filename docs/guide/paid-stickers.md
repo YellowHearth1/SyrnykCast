@@ -79,7 +79,9 @@ who cannot use them yet see the same bar in the sticker menu and in the emoji me
 - every donation through [Donatello](donatello.md) after the goal starts, with or without a wallet code, converted into
   the channel's currency at your rate. The same donation counts once, even if the site saw it twice. If you made a
   collection on Donatello, write its name in the **«Лише донати збору Donatello»** (Only donations to a Donatello
-  collection) field when you start the goal: then only donations to that collection count;
+  collection) field when you start the goal: then only donations to that collection count. If the name on Donatello has
+  templates in braces, which the service shows as sums, write only the name itself: «На мікрофон», not «На мікрофон: 150 з
+  1000 ₴»;
 - amounts you added by hand: the **«Додати вручну»** (Add by hand) field → **«Додати до цілі»** (Add to the goal). This
   counts money that came another way (for example, a transfer to a card). A wrong amount is taken away with the same
   field and a minus sign.

@@ -1,0 +1,29 @@
+/* The constructor of the cards under the stream (admin-tiles.js, В-575). The board uses the grid of the
+   page itself (`.panels.is-tiled` in app.css); only the look of the empty cards is here. */
+.tb-board { position: relative; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); touch-action: pan-y; user-select: none; -webkit-user-select: none; outline: none; }
+.tb-board:focus-visible { box-shadow: inset 0 0 0 2px var(--le-frame); }
+.tb-columns { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; padding: 0 16px; pointer-events: none; }
+.tb-columns > span { background: var(--le-frame); opacity: .07; }
+.tb-tile { position: relative; box-sizing: border-box; min-height: 74px; border: 1px solid var(--line); cursor: grab; touch-action: none; }
+.tb-tile h3 { overflow-wrap: anywhere; }
+.tb-tile p { margin: 0; font-size: .85em; }
+.tb-tile[aria-current="true"] { outline: 2px solid var(--le-frame); outline-offset: -1px; }
+.tb-tile.tb-off { border-style: dashed; opacity: .55; }
+.tb-tile.tb-held { cursor: grabbing; opacity: .7; z-index: 1; }
+.tb-size, .tb-room { position: absolute; border: 0; background: none; }
+/* Always twelve columns here, however narrow the window is. */
+.tb-board > .panels.is-tiled { padding: 12px 16px 20px; }
+.tb-board > .panels.is-tiled > .tb-tile { grid-column: var(--tile-column); margin-top: var(--tile-above); }
+.tb-tile[hidden] { display: none; }
+/* Wide enough for a finger, thin to look at. */
+.tb-size { right: -8px; top: 0; bottom: 0; width: 24px; cursor: ew-resize; }
+.tb-size::after { content: ''; position: absolute; right: 9px; top: 25%; bottom: 25%; width: 5px; border-radius: 3px; background: var(--le-frame); }
+.tb-room { left: 25%; right: 25%; top: -8px; height: 24px; cursor: ns-resize; }
+.tb-room::after { content: ''; position: absolute; left: calc(50% - 20px); width: 40px; top: 9px; height: 5px; border-radius: 3px; background: var(--le-frame); }
+.tb-tile:not([aria-current="true"], :hover) > :is(.tb-size, .tb-room) { display: none; }
+.tb-widths { display: flex; flex-wrap: wrap; gap: 4px; }
+/* A phone: a third of the row is about a hundred pixels, so the names get all of it. */
+@media (max-width: 760px) {
+  .tb-tile { padding: 8px 6px; hyphens: auto; }
+  .tb-tile h3 { font-size: .85rem; }
+}

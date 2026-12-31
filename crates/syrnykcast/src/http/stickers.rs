@@ -239,6 +239,10 @@ pub(super) async fn goal(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> 
         "donatello_url": super::subscriptions::donatello_url(&app),
         // The streamer's monobank jar and how full it is (В-629).
         "jar": crate::monobank::public_progress(&app).await?,
+        // The jar with a window of choices: a GIF, a sound, a vote or a video by a code (В-578).
+        "jar_choice": crate::donation_codes::jar(&app)
+            .await?
+            .map(|(title, url)| json!({ "title": title, "url": url })),
         // Earlier goals and what each raised (В-629).
         "archive": crate::fund_goal::archive(&app).await?,
         // The streamer's ПриватБанк envelope, with a QR code of its link (В-628).
@@ -259,7 +263,7 @@ async fn envelope_view(app: &App) -> ApiResult<Option<Value>> {
             "goal": envelope.goal,
             "percent": envelope.percent(),
             "updated_at": envelope.updated_at,
-            "qr": crate::qr::code(&envelope.url),
+            "qr": crate::qr::public_code(&envelope.url),
         })
     }))
 }

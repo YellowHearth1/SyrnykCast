@@ -45,6 +45,8 @@ pub const STREAM_KEY_SCOPE: &str = "channel:read:stream_key";
 
 /// Used when Twitch does not announce a keepalive interval.
 const DEFAULT_KEEPALIVE_SECONDS: u64 = 10;
+/// How long Twitch has to take a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Extra time allowed on top of the announced keepalive.
 const KEEPALIVE_GRACE_SECONDS: u64 = 5;
 /// Number of EventSub message ids remembered for deduplication.
@@ -118,6 +120,15 @@ fn parse_time_ms(text: &str) -> Option<i64> {
     let minute: i64 = clock_parts.next()?.parse().ok()?;
     let second: i64 = clock_parts.next()?.parse().ok()?;
     let millis: i64 = format!("{fraction:0<3}").get(..3)?.parse().ok()?;
+    if !(0..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
     let shifted_year = if month <= 2 { year - 1 } else { year };
     let era = shifted_year.div_euclid(400);
     let year_of_era = shifted_year.rem_euclid(400);
@@ -461,6 +472,7 @@ fn notice_from(event: &Value) -> Option<ChatNotice> {
         level,
         detail: text_field(event, "system_message").unwrap_or_default(),
         recipient,
+        choice: None,
     })
 }
 
@@ -501,6 +513,7 @@ fn parse_follow(event: &Value) -> Option<BridgeEvent> {
                 level: String::new(),
                 detail: String::new(),
                 recipient: String::new(),
+                choice: None,
             }),
             sent_at_ms: followed_at.unwrap_or_else(now_ms),
             sticker: None,
@@ -1213,11 +1226,10 @@ impl TwitchClient {
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
             .max_message_size(Some(EVENTSUB_FRAME_BYTES))
             .max_frame_size(Some(EVENTSUB_FRAME_BYTES));
-        let (mut socket, _) =
-            match tokio_tungstenite::connect_async_with_config(url, Some(config), false).await {
-                Ok(connection) => connection,
-                Err(_) => return SessionEnd::Lost("не вдалося з'єднатися з EventSub".into()),
-            };
+        let connecting = tokio_tungstenite::connect_async_with_config(url, Some(config), false);
+        let Ok(Ok((mut socket, _))) = timeout(CONNECT_TIMEOUT, connecting).await else {
+            return SessionEnd::Lost("не вдалося з'єднатися з EventSub".into());
+        };
         let mut keepalive =
             Duration::from_secs(DEFAULT_KEEPALIVE_SECONDS + KEEPALIVE_GRACE_SECONDS);
         loop {
@@ -1629,6 +1641,14 @@ mod tests {
             timestamp_ms("2026-11-18T10:07:13.5Z"),
             Some(1_794_996_433_500)
         );
+        for odd in [
+            "9223372036854775807-01-01T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-11-18T9223372036854775807:00:00Z",
+            "2026-11-18T10:07:-9223372036854775808Z",
+        ] {
+            assert_eq!(timestamp_ms(odd), None, "{odd}");
+        }
         let event = json!({"user_id": "5", "user_name": "x", "reason": "", "ends_at": "2026-11-18T10:07:13Z"});
         let Some(BridgeEvent::UserBanned { until_ms, .. }) =
             parse_notification("channel.ban", &event, "1")

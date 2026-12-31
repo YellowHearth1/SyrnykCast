@@ -18,8 +18,10 @@ streams go along only if you tick them, since they take the most room.
   (before the update). The two newest of these stay.
 - **If a copy fails** (not enough room, the disk is not connected), the panel shows the reason, and the server tries again
   in 6 hours.
-- **To restore:** press «Відновити» (Restore) at the copy and restart the server. The data from before the restore goes to
-  the `before-import-…` folder next to it, so nothing is lost.
+- **To restore:** press «Відновити» (Restore) at the copy and restart the server. The database, the keys, the certificate
+  and the clips on the site go back to the state of the copy, and the ones from before the restore go to the
+  `before-import-…` folder next to it, so nothing is lost. Recordings of streams, the other copies and the Piper program
+  stay in their places; recordings made after the copy stay on the list too, but without the «Зберегти назавжди» (Keep forever) mark.
 
 By default the copies lie in `backups` inside the data folder, on the same disk as the site. That helps after a mistake or
 a bad update, but not after the disk breaks. So put them on another disk: in the server's settings file (`config.toml`)

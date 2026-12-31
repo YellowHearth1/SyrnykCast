@@ -201,9 +201,9 @@ impl Viewer {
         }
     }
 
-    fn pump(&mut self) {
-        use str0m::net::{Protocol, Receive};
-        use str0m::{Event, Input, Output};
+    /// Does everything the library asks for now.
+    fn answer(&mut self) {
+        use str0m::{Event, Output};
         loop {
             match self.rtc.poll_output().unwrap() {
                 Output::Timeout(_) => break,
@@ -217,6 +217,12 @@ impl Viewer {
                 Output::Event(_) => {}
             }
         }
+    }
+
+    fn pump(&mut self) {
+        use str0m::Input;
+        use str0m::net::{Protocol, Receive};
+        self.answer();
         let mut buffer = [0_u8; 2_000];
         while let Ok((length, source)) = self.socket.recv_from(&mut buffer) {
             let receive = Receive {
@@ -228,6 +234,8 @@ impl Viewer {
             self.rtc
                 .handle_input(Input::Receive(std::time::Instant::now(), receive))
                 .unwrap();
+            // The keys of the picture are there only once the library was asked after the handshake.
+            self.answer();
         }
         self.rtc
             .handle_input(Input::Timeout(std::time::Instant::now()))

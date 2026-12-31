@@ -19,6 +19,8 @@ const DEFAULT_GAME_CATALOG_NAME: &str = "Жовтий Вогник";
 const MAX_RULES_CHARS: usize = 4_000;
 /// Most panels under the stream.
 const MAX_PANELS: usize = 20;
+/// Longest id of a panel.
+const MAX_PANEL_ID: usize = 16;
 /// Longest text of one panel.
 const MAX_PANEL_CHARS: usize = 4_000;
 /// Most links shown on the offline page.
@@ -36,6 +38,9 @@ pub struct SocialLink {
 /// A block of text under the stream, like a channel panel on Twitch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelPanel {
+    /// What the panel's place on the free grid is kept under (В-575); stays when the panels move.
+    #[serde(default)]
+    pub id: String,
     /// Heading.
     pub title: String,
     /// Text with line breaks and the owner's few marks (bold, links, line sizes; В-572), which
@@ -56,6 +61,28 @@ pub struct ChannelPanel {
     /// What the picture shows, for screen readers.
     #[serde(default)]
     pub image_alt: String,
+}
+
+/// Gives every panel an id of its own. Panels saved before there were ids get the same ones at every
+/// start: they are numbered in their order.
+fn name_panels(panels: &mut [ChannelPanel]) {
+    let mut taken = std::collections::HashSet::new();
+    for panel in panels.iter_mut() {
+        let fits = (1..=MAX_PANEL_ID).contains(&panel.id.len())
+            && panel
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+        if !fits || !taken.insert(panel.id.clone()) {
+            panel.id.clear();
+        }
+    }
+    let mut free = (1..).map(|number| format!("p{number}"));
+    for panel in panels.iter_mut().filter(|panel| panel.id.is_empty()) {
+        if let Some(id) = free.find(|id| !taken.contains(id)) {
+            panel.id = id;
+        }
+    }
 }
 
 /// What the bot does with messages detected as muscovite, per platform.
@@ -393,6 +420,7 @@ impl SiteSettings {
             .iter()
             .take(MAX_PANELS)
             .map(|panel| ChannelPanel {
+                id: panel.id.clone(),
                 title: short(&panel.title, 80, "Про канал"),
                 text: panel
                     .text
@@ -407,6 +435,7 @@ impl SiteSettings {
                 image_alt: short(&panel.image_alt, 160, ""),
             })
             .collect();
+        name_panels(&mut self.panels);
         self.social_links = self
             .social_links
             .iter()
@@ -717,5 +746,42 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&picked).unwrap()).unwrap();
         read_back.adopt_new_defaults();
         assert_eq!(read_back.theme, look::PREVIOUS_DEFAULT_PRESET);
+    }
+
+    #[test]
+    fn every_panel_gets_an_id_of_its_own_and_keeps_it() {
+        let panel = |id: &str| ChannelPanel {
+            id: id.into(),
+            title: String::new(),
+            text: String::new(),
+            link_url: String::new(),
+            link_title: String::new(),
+            wide: false,
+            image: None,
+            image_alt: String::new(),
+        };
+        let ids = |panels: &[ChannelPanel]| {
+            panels
+                .iter()
+                .map(|panel| panel.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut old = SiteSettings {
+            panels: vec![panel(""), panel(""), panel("")],
+            ..SiteSettings::default()
+        };
+        old.sanitize();
+        assert_eq!(ids(&old.panels), ["p1", "p2", "p3"]);
+        old.panels.swap(0, 2);
+        old.sanitize();
+        assert_eq!(ids(&old.panels), ["p3", "p2", "p1"], "the order may change");
+        let mut odd = vec![
+            panel("p1"),
+            panel("p1"),
+            panel("<b>"),
+            panel(&"a".repeat(17)),
+        ];
+        name_panels(&mut odd);
+        assert_eq!(ids(&odd), ["p1", "p2", "p3", "p4"]);
     }
 }

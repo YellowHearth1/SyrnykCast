@@ -8,12 +8,12 @@
 import { fitCapHeight, watchCapHeights } from './cap-height.js';
 import { api } from './common.js';
 import { channelEmotes } from './chat.js';
+import { listen } from './overlay-socket.js';
 import { LEAVE_MS, applyOverlay, messageNode, redemptionNode, sampleMessage, shows, usesLightNames } from './chat-overlay-render.js';
 
 const params = new URLSearchParams(location.search);
 const onlyPlatforms = (params.get('platforms') || '').split(',').filter((name) => ['syrnykcast', 'twitch', 'youtube'].includes(name));
 const demo = params.get('demo') === '1';
-const MAX_RECONNECT_MS = 15000;
 /** A new sample every few seconds on the demo page, so the column fills up and moves. */
 const DEMO_EVERY_MS = 2200;
 
@@ -49,10 +49,27 @@ function remove(node) {
   setTimeout(() => node.remove(), LEAVE_MS);
 }
 
+/** When the last messages came, the newest last. */
+const arrivals = [];
+/**
+ * So many messages within a second come in without their entrance: it could not be followed anyway,
+ * and entrances one over another redraw the page in every frame, which OBS needs for the stream.
+ */
+const QUICK = 5;
+
+function inHurry() {
+  const now = performance.now();
+  arrivals.push(now);
+  if (arrivals.length > QUICK) arrivals.shift();
+  return arrivals.length === QUICK && now - arrivals[0] < 1000;
+}
+
 /** Puts a message in the column, drops the oldest beyond the limit and sets its fading. */
 function place(node) {
-  node.classList.add('co-new');
-  node.addEventListener('animationend', () => node.classList.remove('co-new'), { once: true });
+  if (!inHurry()) {
+    node.classList.add('co-new');
+    node.addEventListener('animationend', () => node.classList.remove('co-new'), { once: true });
+  }
   if (settings.newest === 'top') root.prepend(node); else root.append(node);
   // Each platform may have its own font, so each message is measured (cached per font).
   fitCapHeight(node);
@@ -113,18 +130,13 @@ function handle(event) {
   else if (event.t === 'chat_overlay_test') addSamples();
 }
 
-function connect(delay = 1000) {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
-  let opened = false;
-  socket.onopen = () => { opened = true; };
-  socket.onmessage = (event) => handle(JSON.parse(event.data));
-  socket.onclose = () => setTimeout(() => connect(opened ? 1000 : Math.min(delay * 2, MAX_RECONNECT_MS)), opened ? 1000 : delay);
-}
-
 await Promise.all([loadSettings(), loadEmotes()]);
-root.dataset.ready = 'true';
-connect();
+listen(handle, () => { root.dataset.ready = 'true'; }, (messages, history) => {
+  // Deleted while nobody listened: what a moderator took away must not stay on the stream.
+  const kept = new Set(history.map((message) => `co-${message.id}`));
+  if (!demo) root.querySelectorAll('.co-msg[id]:not(.co-redemption)').forEach((node) => { if (!kept.has(node.id)) node.remove(); });
+  messages.forEach(addMessage);
+});
 if (demo) {
   addSamples();
   setInterval(() => addMessage(sampleMessage(samples++, botName)), DEMO_EVERY_MS);

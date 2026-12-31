@@ -35,6 +35,8 @@ async function readDoor() {
 /** The problems to show, in words, for the status as it is now. */
 export function healthProblems(status, now = Date.now(), bFrames = doorBFrames) {
   if (!status.live) return [];
+  // Nothing comes at all: advice about the sound or the frames would only mislead.
+  if (status.returning) return ['Від OBS уже кілька секунд нічого не надходить, картинка в глядачів стоїть. Перевірте інтернет на комп\'ютері з OBS. Коли зв\'язок повернеться, етер продовжиться сам.'];
   const problems = [];
   if (bFrames) problems.push('Етер по RTMP має B-кадри, а браузери їх погано показують. Зупиніть трансляцію, в OBS у «Вивід» поставте B-кадри: 0 і почніть знову.');
   const layers = status.layers || [];

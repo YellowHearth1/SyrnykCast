@@ -5,13 +5,14 @@ use crate::crypto::random_id;
 use crate::filter_queue::{self, Catch, CatchReason};
 use crate::moderation::{self, SanctionKind, SanctionRequest, Target};
 use crate::people::Viewer;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::sync::PoisonError;
 use syrnyk_bridge::{BridgeEvent, ModerationCommand, now_ms};
 use syrnyk_core::chat::{
-    AuthorBadge, ChatAuthor, ChatMessage, ChatNotice, ClipCard, NoticeKind, Platform, Sticker,
+    AuthorBadge, ChatAuthor, ChatMessage, ChatNotice, ClipCard, NoticeChoice, NoticeKind, Platform,
+    Sticker,
 };
 use syrnyk_core::chat_guard::tame;
 use syrnyk_core::chat_shield::{self, Post};
@@ -394,7 +395,7 @@ pub async fn history(
             let sql = format!(
                 "{SELECT_VIEW} WHERE m.deleted_at IS NULL AND (?1 OR m.hidden = 0) ORDER BY m.sent_at DESC, m.rowid DESC LIMIT ?2"
             );
-            let mut statement = db.prepare(&sql)?;
+            let mut statement = db.prepare_cached(&sql)?;
             let rows = statement.query_map(params![include_hidden, limit], |row| {
                 view_from_row(row, free_site)
             })?;
@@ -864,6 +865,7 @@ pub async fn publish_site_notice(
             level: String::new(),
             detail: String::new(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1087,6 +1089,7 @@ pub async fn announce_site_follow(app: &App, viewer: &Viewer) -> Result<(), AppE
             level: String::new(),
             detail: String::new(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1131,6 +1134,7 @@ pub async fn announce_rename(
             level: String::new(),
             detail: old.to_owned(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1151,23 +1155,88 @@ pub struct Donation {
     pub message: String,
     /// Name of the service.
     pub source: &'static str,
+    /// A picture and a sound the donor chose for the alert.
+    pub choice: Option<NoticeChoice>,
+}
+
+/// Settings key of the donations shown lately.
+const SHOWN_KEY: &str = "donations_shown";
+/// How many of them are remembered: more than a busy day brings.
+const SHOWN_LIMIT: usize = 500;
+
+/// Ids of the donations shown lately, oldest first.
+fn donations_shown(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SHOWN_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
+/// Adds a donation to those shown lately.
+fn note_donation_shown(db: &mut Connection, id: String) -> rusqlite::Result<()> {
+    let transaction = db.transaction()?;
+    let mut shown = donations_shown(&transaction)?;
+    shown.retain(|known| *known != id);
+    shown.push(id);
+    let extra = shown.len().saturating_sub(SHOWN_LIMIT);
+    shown.drain(..extra);
+    transaction.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (SHOWN_KEY, serde_json::to_string(&shown).unwrap_or_default()),
+    )?;
+    transaction.commit()
 }
 
 /// Shows a donation as a «Підтримка» notice in chat; the on-screen alerts show it like a Super
 /// Chat, and the other platforms get it by the same relay settings as other notices. The donor's
 /// name and words pass the site's word filter: a name that does not pass becomes «Анонім».
 ///
+/// The same donation shows once. The chat keeps a line for as long as the streamer chose, a day by
+/// default, while a service may send a donation again later than that, so the ids of the last
+/// donations are remembered apart from the chat.
+///
 /// # Errors
 /// Fails when the message cannot be stored.
 pub async fn announce_donation(app: &App, donation: Donation) -> Result<(), AppError> {
-    let rules = app.word_rules();
-    let name_is_clean =
-        rules.check(&donation.name, Platform::SyrnykCast).action == WordAction::Allow;
-    let name = if name_is_clean {
-        donation.name
+    announce_support(app, donation, false).await
+}
+
+/// The same for a payment that repeats every month: the line says «Щомісячна підтримка».
+///
+/// # Errors
+/// Fails when the message cannot be stored.
+pub async fn announce_monthly_donation(app: &App, donation: Donation) -> Result<(), AppError> {
+    announce_support(app, donation, true).await
+}
+
+/// A donor's name as people may see it: one that does not pass the word filter becomes «Анонім».
+pub(crate) fn donor_name(app: &App, name: String) -> String {
+    if app.word_rules().check(&name, Platform::SyrnykCast).action == WordAction::Allow {
+        name
     } else {
         "Анонім".to_owned()
-    };
+    }
+}
+
+async fn announce_support(app: &App, donation: Donation, monthly: bool) -> Result<(), AppError> {
+    let id = donation.id.clone();
+    let shown = app
+        .db
+        .run(move |db| Ok(donations_shown(db)?.contains(&id)))
+        .await?;
+    if shown {
+        return Ok(());
+    }
+    let id = donation.id.clone();
+    let name = donor_name(app, donation.name);
+    let rules = app.word_rules();
     let words = rules.check(&donation.message, Platform::SyrnykCast);
     let text = if words.action >= WordAction::Drop {
         String::new()
@@ -1194,17 +1263,20 @@ pub async fn announce_donation(app: &App, donation: Donation) -> Result<(), AppE
         reply_hint: None,
         notice: Some(ChatNotice {
             kind: NoticeKind::Support,
-            count: 0,
+            count: u32::from(monthly),
             amount: donation.amount,
             level: String::new(),
             detail: donation.source.to_owned(),
             recipient: String::new(),
+            choice: donation.choice.map(Box::new),
         }),
         sent_at_ms: now_ms(),
         sticker: None,
         clip: None,
     };
-    publish_and_relay(app, message, false).await
+    publish_and_relay(app, message, false).await?;
+    app.db.run(move |db| note_donation_shown(db, id)).await?;
+    Ok(())
 }
 
 /// Thanks a viewer in chat for a subscription given to someone else (В-433, В-434).
@@ -1237,6 +1309,7 @@ pub async fn announce_gift(app: &App, gift: &crate::subscriptions::Gift) -> Resu
             level: gift.tier_name.clone(),
             detail: "SyrnykCast".into(),
             recipient: gift.recipient_name.clone(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1279,6 +1352,7 @@ pub async fn announce_subscription(
             level: granted.tier_name.clone(),
             detail: "SyrnykCast".into(),
             recipient: String::new(),
+            choice: None,
         }),
         sent_at_ms: now_ms(),
         sticker: None,
@@ -1691,6 +1765,9 @@ pub async fn handle_bridge_event(app: &App, event: BridgeEvent) -> Result<(), Ap
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(platform, (connected, detail.clone()));
+            if connected {
+                app.dyndns.connection_is_back();
+            }
             app.publish(ServerEvent::Connection {
                 platform,
                 connected,

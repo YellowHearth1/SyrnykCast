@@ -11,3 +11,23 @@ jobs:
       - run: rustup update stable && rustup component add rustfmt clippy
       - run: cargo install --locked cargo-audit cargo-deny
       - run: scripts/check.sh
+  # The pages in WebKitGTK, Chromium and Firefox with a real server and a test stream.
+  browsers:
+    # 24.04 is the newest Ubuntu here with a package of the WebKitGTK driver.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg cmake clang webkit2gtk-driver xvfb
+      - run: rustup update stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cd web-tests && npm ci --ignore-scripts --no-audit --no-fund && npx playwright-core install --with-deps chromium firefox
+      - run: scripts/check-browser.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: pages
+          path: web-tests/test-results
+          retention-days: 3

@@ -48,14 +48,14 @@ let isOwner = true;
 /** Opened when the address names no section. */
 let firstPanel = 'start';
 const PANELS = {
-  home: ['Головна', homePanel], stats: ['Статистика', () => lazy('./admin-stats.js', 'statsPanel')()], alerts: ['Сповіщення', () => lazy('./admin-alerts.js', 'alertsPanel')(isOwner)], chat_overlay: ['Чат на екрані', () => lazy('./admin-chat-overlay.js', 'chatOverlayPanel')(data?.settings.bot_name || 'Бот')], commands: ['Команди бота', () => lazy('./admin-commands.js', 'commandsPanel')(data?.settings.game_title || '')], friends: ['Друзі каналу', lazy('./admin-friends.js', 'friendsPanel')], timers: ['Таймери бота', lazy('./admin-timers.js', 'timersPanel')], auto_replies: ['Авто-відповіді', lazy('./admin-auto-replies.js', 'autoRepliesPanel')], quotes: ['Цитати', lazy('./admin-quotes.js', 'quotesPanel')],
+  home: ['Головна', homePanel], stats: ['Статистика', () => lazy('./admin-stats.js', 'statsPanel')()], alerts: ['Сповіщення', () => lazy('./admin-alerts.js', 'alertsPanel')(isOwner)], chat_overlay: ['Чат на екрані', () => lazy('./admin-chat-overlay.js', 'chatOverlayPanel')(data?.settings.bot_name || 'Бот')], scene: ['Сцена для OBS', () => lazy('./admin-scene.js', 'scenePanel')(data?.settings.bot_name || 'Бот')], commands: ['Команди бота', () => lazy('./admin-commands.js', 'commandsPanel')(data?.settings.game_title || '')], friends: ['Друзі каналу', lazy('./admin-friends.js', 'friendsPanel')], timers: ['Таймери бота', lazy('./admin-timers.js', 'timersPanel')], auto_replies: ['Авто-відповіді', lazy('./admin-auto-replies.js', 'autoRepliesPanel')], quotes: ['Цитати', lazy('./admin-quotes.js', 'quotesPanel')],
   start: ['Що зробити спершу', () => startPanel(() => show('start'))], security: ['Безпека', securityPanel], channel: ['Канал', channelPanel], stream: ['Трансляція', streamPanel],
   login: ['Вхід', () => lazy('./admin-login.js', 'loginPanel')(data, refresh)], accounts: ['Бот і платформи', accountsPanel], donations: ['Донати й збори', () => lazy('./admin-donations.js', 'donationsPanel')((section) => show(section))], donatello: ['Donatello', donatelloPanel], monobank: ['monobank', () => lazy('./admin-monobank.js', 'monobankPanel')(() => show('monobank'))], fluxer: ['Спільнота Fluxer', () => lazy('./admin-fluxer.js', 'fluxerPanel')(() => show('fluxer'))], privatbank: ['ПриватБанк', () => lazy('./admin-privatbank.js', 'privatbankPanel')(() => show('privatbank'))], kofi: ['Ko-fi', () => lazy('./admin-kofi.js', 'kofiPanel')(() => show('kofi'))], buy_me_a_coffee: ['Buy Me a Coffee', () => lazy('./admin-buy-me-a-coffee.js', 'buyMeACoffeePanel')(() => show('buy_me_a_coffee'))], patreon: ['Patreon', () => lazy('./admin-patreon.js', 'patreonPanel')(() => show('patreon'))], requests: ['Замовлення відео', requestsPanel], cinema: ['Кінозал', cinemaPanel], votes: ['Голосування й ставки', lazy('./admin-votes.js', 'votesPanel')], health: ['Стан сервера', () => lazy('./admin-health.js', 'healthPanel')()], space: ['Місце на диску', lazy('./admin-space.js', 'spacePanel')], backups: ['Резервні копії', lazy('./admin-backups.js', 'backupsPanel')], moving: ['Перенесення сайту', lazy('./admin-moving.js', 'movingPanel')], subscriptions: ['Підписки', subscriptionsPanel], emotes: ['Емоджі', emotesPanel], look: ['Вигляд', lookPanel], site: ['Сайт', sitePanel],
   words: ['Заборонені слова', wordsPanel], caught: ['Видалено фільтром', caughtPanel], admission: ['Допуск у чат', () => lazy('./admin-admission.js', 'admissionPanel')(data.settings, saveSettings)], people: ['Люди й ролі', peoplePanel], rewards: ['Нагороди', rewardsPanel], achievements: ['Досягнення', achievementsPanel], webhooks: ['Вебхуки', webhooksPanel], messaging: ['Особисті повідомлення', lazy('./admin-messaging.js', 'messagingPanel')], network: ['Домен і мережа', networkPanel],
 };
 /** An icon for every section, so the menu can be scanned by shape as well as by word. */
 const NAV_ICONS = {
-  home: 'home-outline', stats: 'monitor-dashboard', start: 'rocket-launch-outline', stream: 'video-outline', alerts: 'bell-outline', chat_overlay: 'chat-outline', requests: 'music-note', cinema: 'video-outline', votes: 'forum-outline', health: 'monitor-dashboard', space: 'monitor-dashboard', backups: 'history', moving: 'upload',
+  home: 'home-outline', stats: 'monitor-dashboard', start: 'rocket-launch-outline', stream: 'video-outline', alerts: 'bell-outline', chat_overlay: 'chat-outline', scene: 'theater', requests: 'music-note', cinema: 'video-outline', votes: 'forum-outline', health: 'monitor-dashboard', space: 'monitor-dashboard', backups: 'history', moving: 'upload',
   channel: 'card-account-details-outline', look: 'palette-outline', people: 'account-group-outline', commands: 'robot-outline', timers: 'timer-sand', auto_replies: 'reply-outline', friends: 'heart-outline', quotes: 'message-text-outline',
   rewards: 'star-four-points-outline', achievements: 'trophy-outline', emotes: 'emoticon-happy-outline', words: 'comment-remove-outline',
   caught: 'shield-alert-outline', admission: 'account-plus-outline', accounts: 'robot-outline', donations: 'calendar-heart', donatello: 'heart-outline', monobank: 'heart', fluxer: 'account-group-outline', privatbank: 'bank-outline', kofi: 'coffee-outline', buy_me_a_coffee: 'gift-outline', patreon: 'star-outline', subscriptions: 'diamond-stone', login: 'login', webhooks: 'webhook', messaging: 'send',
@@ -64,7 +64,7 @@ const NAV_ICONS = {
 /** The left menu of the creator's panel, grouped as on Twitch. Sections not named here go last. */
 const GROUPS = [
   ['', ['home', 'stats']],
-  ['Етер', ['stream', 'alerts', 'chat_overlay', 'requests', 'cinema', 'votes', 'channel', 'look']],
+  ['Етер', ['stream', 'scene', 'alerts', 'chat_overlay', 'requests', 'cinema', 'votes', 'channel', 'look']],
   ['Спільнота', ['people', 'commands', 'timers', 'auto_replies', 'quotes', 'friends', 'subscriptions', 'rewards', 'achievements', 'emotes', 'words', 'caught', 'admission']],
   ['Підключення', ['accounts', 'donations', 'donatello', 'monobank', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'fluxer', 'login', 'webhooks', 'network']],
   ['Сайт і безпека', ['site', 'security', 'messaging', 'health', 'space', 'backups', 'moving', 'start']],
@@ -93,7 +93,9 @@ async function saveSettings(change) {
     change(settings);
     return api('/api/v1/admin/settings', { method: 'PUT', body: settings });
   };
-  if (await run(save)) data = await api('/api/v1/admin/overview');
+  const saved = await run(save);
+  if (saved) data = await api('/api/v1/admin/overview');
+  return Boolean(saved);
 }
 
 /** Numbered steps written for someone who has never run a server (В-400). */
@@ -438,29 +440,43 @@ function processingManual(view, encoderNames) {
 function processingCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
   const encoderNames = { auto: 'Самостійно (спершу відеокарта)', h264_nvenc: 'NVIDIA NVENC', h264_qsv: 'Intel Quick Sync', h264_vaapi: 'VA-API (AMD, Intel)', h264_vulkan: 'Vulkan Video (AMD, NVIDIA, Intel)', libx264: 'Процесор (libx264)' };
+  const heights = (layers) => layers.map((layer) => `${layer.height}p`).join(', ');
+  // «Скопіювати опис для ШІ» (В-758): the server removes keys and addresses before showing it.
+  const report = (view, happened, cause, log) => aiReportButton({
+    problem: () => ({
+      place: 'Панель автора → Трансляція → Хто робить якості для глядачів',
+      doing: `Сервер SyrnykCast робить легші якості з етеру OBS через FFmpeg, кодувальник ${encoderNames[view.settings.encoder] || view.settings.encoder}.`,
+      expected: 'Сервер робить вибрані якості, і глядачі можуть їх вибрати.',
+      happened,
+      checks: [{ level: 'error', title: happened, detail: cause ? `Причина: ${cause}` : '' }],
+      log,
+    }),
+    send: (body) => api('/api/v1/admin/ai-report', { method: 'POST', body }),
+  });
+  const LIGHTER = 'Щоб комп\'ютер устигав, зніміть зайві галочки вище, виберіть кодувальник відеокарти або закрийте важкі програми на цьому комп\'ютері.';
+  /** Wanted qualities the server does not make for now, and why (В-706). */
+  const leftOut = (state) => state.left_out?.length ? el('p', { class: 'note warn', text: state.few_sessions
+    ? `Зараз без ${heights(state.left_out)}. ${FAILURE_CAUSES.too_many_sessions}`
+    : `Зараз без ${heights(state.left_out)}: комп'ютер не встигав робити всі якості, і картинка в глядачів зупинялася б. Сервер спробує знову за 10 хвилин або пізніше. ${LIGHTER}` }) : null;
   const describe = (view) => {
     const state = view.state;
     if (!view.settings.server_layers) return el('p', { class: 'note', text: 'Зараз якості робить OBS, сервер лише роздає їх глядачам.' });
     switch (state.state) {
-      case 'running': return el('p', { class: 'good', text: `Сервер робить ${state.layers.map((layer) => `${layer.height}p (${layer.kbps} кбіт/с)`).join(', ')} з оригіналу ${state.width}×${state.height}, кодувальник ${encoderNames[view.encoder] || view.encoder}${state.gpu ? '; декодує й зменшує теж відеокарта' : ''}.${state.behind ? ` Не встигав разів: ${state.behind}.` : ''}` });
+      case 'running': return el('div', { class: 'stack' }, el('p', { class: 'good', text: `Сервер робить ${state.layers.map((layer) => `${layer.height}p (${layer.kbps} кбіт/с)`).join(', ')} з оригіналу ${state.width}×${state.height}, кодувальник ${encoderNames[view.encoder] || view.encoder}${state.gpu ? '; декодує й зменшує теж відеокарта' : ''}.${state.behind ? ` Не встигав разів: ${state.behind}.` : ''}` }), leftOut(state));
+      case 'too_slow': {
+        const happened = `Цей комп'ютер не встигає робити навіть найлегшу якість, тому глядачі отримують лише оригінал ${state.height}p. Сервер спробує знову за 10 хвилин або пізніше.`;
+        return el('div', { class: 'stack' },
+          el('p', { class: 'err', text: happened }),
+          el('p', { class: 'note', text: `${LIGHTER} Якості може робити й сам OBS: виберіть «Комп'ютер з OBS».` }),
+          report(view, happened, '', ''));
+      }
       case 'too_small': return el('p', { class: 'note', text: `Оригінал ${state.height}p уже легкий, легших якостей сервер не робить.` });
       case 'failed': {
         const happened = `${FAILURE_CAUSES[state.cause] || 'FFmpeg зупинився.'} Сервер спробує знову за 20 секунд.`;
         return el('div', { class: 'stack' },
           el('p', { class: 'err', text: happened }),
           el('p', { class: 'note', text: `Слова FFmpeg: ${state.problem}` }),
-          // «Скопіювати опис для ШІ» (В-758): the server removes keys and addresses before showing it.
-          aiReportButton({
-            problem: () => ({
-              place: 'Панель автора → Трансляція → Хто робить якості для глядачів',
-              doing: `Сервер SyrnykCast робить легші якості з етеру OBS через FFmpeg, кодувальник ${encoderNames[view.settings.encoder] || view.settings.encoder}.`,
-              expected: 'Сервер робить вибрані якості, і глядачі можуть їх вибрати.',
-              happened,
-              checks: [{ level: 'error', title: happened, detail: state.cause ? `Причина: ${state.cause}` : '' }],
-              log: state.problem,
-            }),
-            send: (body) => api('/api/v1/admin/ai-report', { method: 'POST', body }),
-          }));
+          report(view, happened, state.cause, state.problem));
       }
       default: return el('p', { class: 'note', text: 'Чекаю на етер. Сервер почне, щойно OBS надішле відео H.264.' });
     }
@@ -541,6 +557,7 @@ function streamPanel() {
     processingCard(),
     restreamCard(),
     recordingsCard(),
+    sceneCard(),
     alertsCard(),
     chatOverlayCard(),
     emoteWallCard(),
@@ -569,6 +586,14 @@ function obsManual() {
       'Якщо OBS каже, що ключ хибний, вставте ключ зверху ще раз. Після «Створити новий ключ» старий перестає працювати одразу.',
     ],
   });
+}
+
+/** A pointer to «Сцена для OBS»: one browser source instead of the separate ones below it. */
+function sceneCard() {
+  return card('Сцена для OBS',
+    el('p', { class: 'note', text: 'Чат, цілі, голосування й сповіщення однією адресою, а місця вибираються в панелі. Хто додає її, тому окремі адреси нижче не потрібні.' }),
+    copyRow('Адреса для OBS', `${location.origin}/scene`).node,
+    el('a', { href: '#scene', text: 'Налаштувати сцену' }));
 }
 
 /** A pointer to «Сповіщення», where every alert is set up. */
@@ -1094,7 +1119,7 @@ function panelEditor(panel, remove, move) {
     el('button', { type: 'button', text: 'Нижче', 'aria-label': 'Перемістити панель нижче', onclick: () => move(1) }));
   const node = card('', field('Заголовок', title), pictureBox, textMarks(text), field('Текст', text, 'Виділіть слова й натисніть «Жирний» чи «Посилання»; «Більший рядок» і «Менший рядок» змінюють рядок із курсором.'), spellButton(text), el('div', { class: 'grid-2' }, field('Посилання', url), field('Підпис посилання', caption)),
     order, el('button', { class: 'danger', type: 'button', text: 'Прибрати панель', onclick: remove }));
-  node.read = () => ({ title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked, image, image_alt: alt.value });
+  node.read = () => ({ id: panel.id || '', title: title.value, text: text.value, link_url: url.value, link_title: caption.value, wide: wide.box.checked, image, image_alt: alt.value });
   return node;
 }
 
@@ -1120,7 +1145,7 @@ function channelPanel() {
     el('button', { class: 'primary', type: 'button', text: 'Зберегти назву', onclick: () => saveSettings((next) => Object.assign(next, { site_name: name.value, tagline: tagline.value })) }));
   return [names, channelGoalsCard(), imageCard('Аватарка каналу', 'avatar', 'Буде обрізана до квадрата 256×256.', data.settings.channel_avatar), imageCard('Банер і фон каналу', 'banner', 'Показується, коли етеру немає, і над описом. Розмір 1600×400.', data.settings.channel_banner),
     el('h2', { text: 'Панелі під трансляцією' }), box,
-    el('div', { class: 'row' }, el('button', { type: 'button', text: 'Додати панель', onclick: () => { add({ title: '', text: '', link_url: '', link_title: '' }); draw(); } }),
+    el('div', { class: 'row' }, el('button', { type: 'button', text: 'Додати панель', onclick: () => { add({ id: crypto.getRandomValues(new Uint32Array(1))[0].toString(36), title: '', text: '', link_url: '', link_title: '' }); draw(); } }),
       el('button', { class: 'primary', type: 'button', text: 'Зберегти панелі', onclick: () => saveSettings((next) => { next.panels = editors.map((node) => node.read()); }) })),
     aboutOrderCard()];
 }
@@ -1129,23 +1154,41 @@ function channelPanel() {
 const ABOUT_CARDS = {
   cinema: 'Кінозал', support_board: 'Підтримка каналу', channel: 'Опис каналу, правила й ваші панелі', ratings: 'Рейтинги глядачів',
   fund_goal: 'Ціль збору', channel_goals: 'Цілі каналу', subscribers: 'Підписники', own_site: 'Ваш сайт', latest: 'Останнє відео й допис', site_qr: 'QR-код сайту',
+  // These stand with «Підтримка каналу» and with the description until the constructor moves them.
+  jar: 'Банка', envelope: 'Конверт ПриватБанку', goal_archive: 'Попередні збори', intro: 'Опис каналу й посилання', rules: 'Правила чату',
+  support_ukraine: 'Підтримайте оборону України',
 };
 
-/** «Порядок карток під етером» (В-575): where the built-in cards stand around the streamer's panels. */
+/** «Порядок карток під етером» (В-575): a plain list, and the constructor with sizes and free places. */
 function aboutOrderCard() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
-  api('/api/v1/about-order').then(({ order }) => {
+  const show = (placed) => {
+    const { order } = placed;
     const list = el('div', {});
+    const name = (id) => {
+      // After the constructor every panel has a place of its own, and this one is for the panels to come.
+      if (id === 'channel' && order.includes('intro')) return 'Панелі, які ви додасте пізніше';
+      return ABOUT_CARDS[id] || data.settings.panels.find((panel) => `panel:${panel.id}` === id)?.title || 'Панель';
+    };
     const draw = () => list.replaceChildren(...order.map((id, index) => el('div', { class: 'list-row' },
-      el('b', { class: 'grow', text: ABOUT_CARDS[id] || id }),
-      el('button', { type: 'button', class: 'ghost', text: 'Вище', 'aria-label': `Вище: ${ABOUT_CARDS[id] || id}`, disabled: index === 0, onclick: () => { order.splice(index - 1, 0, order.splice(index, 1)[0]); draw(); } }),
-      el('button', { type: 'button', class: 'ghost', text: 'Нижче', 'aria-label': `Нижче: ${ABOUT_CARDS[id] || id}`, disabled: index === order.length - 1, onclick: () => { order.splice(index + 1, 0, order.splice(index, 1)[0]); draw(); } }))));
+      el('b', { class: 'grow', text: name(id) }),
+      el('button', { type: 'button', class: 'ghost', text: 'Вище', 'aria-label': `Вище: ${name(id)}`, disabled: index === 0, onclick: () => { order.splice(index - 1, 0, order.splice(index, 1)[0]); draw(); } }),
+      el('button', { type: 'button', class: 'ghost', text: 'Нижче', 'aria-label': `Нижче: ${name(id)}`, disabled: index === order.length - 1, onclick: () => { order.splice(index + 1, 0, order.splice(index, 1)[0]); draw(); } }))));
     draw();
+    const open = el('button', { type: 'button', text: 'Відкрити конструктор', onclick: async () => {
+      open.disabled = true;
+      await import('./admin-tiles.js').then((module) => module.openTiles({ names: ABOUT_CARDS, settings: data.settings, placed, saved: show }))
+        .catch((error) => flash(`Конструктор не відкрився: ${error.message}. Оновіть сторінку й спробуйте ще раз.`, true));
+      open.disabled = false;
+    } });
     box.replaceChildren(
       el('p', { class: 'note', text: 'Так глядачі бачать картки під етером, згори донизу. Картку видно, лише коли вона ввімкнена у своєму розділі. «Підтримайте оборону України» стоїть першою чи останньою за власним вибором у розділі «Сайт».' }),
+      el('p', { class: 'note', text: 'У конструкторі картки й ваші панелі переставляються мишею чи пальцем: кожна стає в будь-яку колонку, має свою ширину й відступ згори.' }),
+      el('div', { class: 'row wrap' }, open),
       list,
       el('button', { class: 'primary', type: 'button', text: 'Зберегти порядок', onclick: () => run(() => api('/api/v1/admin/about-order', { method: 'PUT', body: { order } })) }));
-  }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
+  };
+  api('/api/v1/about-order').then(show).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
   return card('Порядок карток під етером', box);
 }
 
@@ -1612,7 +1655,7 @@ const toViewerLayout = (layout) => ({ font: layout.font, textScale: layout.text_
 
 async function lookPanel() {
   const look = window.syrnykLook;
-  const catalogue = await api('/api/v1/look');
+  const [catalogue, { chatMarksCard, placeSiteMarks }] = await Promise.all([api('/api/v1/look'), import('./admin-chat-marks.js')]);
   const s = data.settings;
   const state = { theme: s.theme, palette: s.palette ? { ...s.palette } : null, layout: { ...s.layout }, own: structuredClone(s.own_look) };
   const presetPalette = () => (catalogue.presets.find((preset) => preset.id === state.theme) || catalogue.presets[0]).palette;
@@ -1622,11 +1665,18 @@ async function lookPanel() {
   const colourBox = el('div', { class: 'stack' });
   const gallery = el('div', { class: 'swatches' });
 
+  /** The colours, letters and sizes being edited, on a sample of the chat. */
+  const dress = (sample) => {
+    look.setPalette(sample, colours());
+    paintPreviewNames(sample, colours());
+    look.setLayout(sample, toViewerLayout(state.layout));
+    return showOwnLook(sample, state.own, state.layout.font);
+  };
+  const updates = [];
   const refresh = () => {
-    look.setPalette(preview, colours());
-    paintPreviewNames(preview, colours());
-    look.setLayout(preview, toViewerLayout(state.layout));
-    showOwnLook(preview, state.own, state.layout.font);
+    dress(preview);
+    placeSiteMarks(preview, state.own.marks);
+    for (const update of updates) update();
     const found = look.problems(colours());
     problems.replaceChildren(...(found.length ? [el('p', { class: 'err', text: 'Деякі кольори важко читати. Глядачі зможуть змінити тему для себе, але краще виправити:' }),
       el('ul', { class: 'problems' }, ...found.map(([front, back, ratio]) => el('li', { text: `${CONTRAST_NAMES[front] || front} на «${CONTRAST_NAMES[back] || back}»: ${ratio}:1, потрібно щонайменше 4,5:1` })))]
@@ -1731,6 +1781,8 @@ async function lookPanel() {
       number('text_scale', 'Розмір інтерфейсу', [80, 160, 5], ' %'), number('chat_scale', 'Розмір тексту чату', [80, 220, 5], ' %'),
       number('radius', 'Заокруглення кутів', [0, 16, 1], ' px', '0 — гострі кути.'), select('density', 'Відстань між повідомленнями', DENSITY_NAMES)),
     ownLookCard(state.own, refresh),
+    chatMarksCard({ own: state.own, dress, save, updates, botName: s.bot_name,
+      changed: () => placeSiteMarks(preview, state.own.marks) }),
     card('Розташування', select('chat_side', 'Чат на широкому екрані', { right: 'Праворуч від відео, як на всіх платформах', below: 'Під відео, з вкладками', overlay: 'Поверх відео, напівпрозорий', left: 'Ліворуч від відео' }),
       el('p', { class: 'note', text: 'Глядачі можуть вибрати інше місце для себе. На телефоні у вертикальному положенні чат завжди під відео.' }),
       number('chat_width', 'Ширина чату', [260, 520, 10], ' px')),
@@ -1962,19 +2014,31 @@ async function supportBoardCard() {
         hidden = isHidden(donor.name) ? hidden.filter((item) => key(item) !== key(donor.name)) : [...hidden, donor.name];
         if (await save()) draw();
       } })));
-    const others = hidden.filter((name) => !donors.some((donor) => key(donor.name) === key(name)));
+    const listed = (name) => donors.some((donor) => key(donor.name) === key(name));
+    const gone = hidden.filter((name) => !listed(name));
+    const recent = (settings.others || []).filter((name) => !isHidden(name));
     list.replaceChildren(...(rows.length ? rows : [el('p', { class: 'note', text: 'Donatello ще не віддав список донатерів. Він оновлюється раз на хвилину.' })]),
-      ...others.map((name) => el('div', { class: 'list-row donor-row is-hidden' }, el('span', { class: 'grow', text: name }), el('span', { class: 'note', text: 'приховано' }),
+      ...recent.map((name) => el('div', { class: 'list-row donor-row' }, el('span', { class: 'grow', text: name }), el('span', { class: 'note', text: 'з останніх донатів' }),
+        el('button', { type: 'button', text: 'Приховати', onclick: async () => { hidden = [...hidden, name]; if (await save()) draw(); } }))),
+      ...gone.map((name) => el('div', { class: 'list-row donor-row is-hidden' }, el('span', { class: 'grow', text: name }), el('span', { class: 'note', text: 'приховано' }),
         el('button', { type: 'button', text: 'Повернути', onclick: async () => { hidden = hidden.filter((item) => key(item) !== key(name)); if (await save()) draw(); } }))));
   };
+  const byName = input('', { maxLength: 40, placeholder: 'Ім\'я, як у Donatello' });
+  const hideByName = el('button', { type: 'button', text: 'Приховати', onclick: async () => {
+    const name = byName.value.trim();
+    if (!name) { flash('Впишіть ім\'я донатера.', true); return; }
+    if (!hidden.some((item) => key(item) === key(name))) hidden = [...hidden, name];
+    if (await save()) { byName.value = ''; draw(); }
+  } });
   draw();
   shown.box.addEventListener('change', save);
   return card('Дошка донатерів під етером',
-    el('p', { text: 'Картка показує суму всіх донатів, десятку найщедріших і п\'ять останніх публічних донатів. Дані йдуть з Donatello раз на хвилину.' }),
+    el('p', { text: 'Картка показує суму всіх донатів, десятку найщедріших і п\'ять останніх публічних донатів. Дані йдуть з Donatello раз на хвилину. Більше ніж десятьох найщедріших Donatello сайтові не називає, тож якщо когось із них приховати, у картці буде менше людей.' }),
     shown,
     el('h3', { text: 'Кого не показувати' }),
-    el('p', { class: 'note', text: 'Натисніть «Приховати» біля людини, і вона зникне з обох списків на сайті. На самому Donatello нічого не змінюється.' }),
+    el('p', { class: 'note', text: 'Натисніть «Приховати» біля людини, і вона зникне з обох списків на сайті. На самому Donatello нічого не змінюється. Тут видно лише десятьох найщедріших і тих, хто донатив останнім часом: решту можна приховати за іменем.' }),
     list,
+    field('Приховати за іменем', byName), el('div', { class: 'row' }, hideByName),
     question('Хочу зробити свою гру чи віджет на цих даних', el('p', {}, 'Сторінка ', code('/api/v1/donatello/board'), ' вашого сайту віддає ці самі дані у форматі JSON (без прихованих людей): ',
       code('total'), ', ', code('count'), ', ', code('top'), ' (ім\'я й сума), ', code('recent'), ' і ', code('page_url'), '. Її можна читати зі своєї сторінки чи гри без ключа.')));
 }
@@ -2214,7 +2278,7 @@ async function donatelloPanel() {
       el('p', { class: 'note', text: 'Кожен новий донат з\'являється в чаті рядком «Підтримка», а на Twitch і YouTube іде так само, як інші сповіщення каналу. Сповіщення на екрані етеру показує віджет самого Donatello, налаштований на donatello.to; наші сповіщення можна ввімкнути в розділі «Сповіщення», якщо прибрати віджет Donatello з OBS.' }),
       state, status?.error ? el('p', { class: 'err', text: status.error }) : null,
       status?.error ? donatelloAiReport(status.error) : null,
-      status?.page ? el('p', {}, 'Сторінка для донатів: ', outsideLink(`https://donatello.to/${encodeURIComponent(status.page)}`, `donatello.to/${status.page}`)) : null,
+      status?.page ? el('p', {}, 'Сторінка для донатів: ', outsideLink(`https://donatello.to/${status.page}`, `donatello.to/${status.page}`)) : null,
       donatelloManual(status)),
     card('Ключ API',
       el('ol', {}, li('Увійдіть на donatello.to.'), li('Відкрийте ', outsideLink('https://donatello.to/panel/doc-api', 'панель → API'), ' і скопіюйте токен.'),
@@ -2222,6 +2286,7 @@ async function donatelloPanel() {
       field('Ключ API Donatello', key, 'Сервер зберігає його зашифрованим і більше ніде не показує. Не надсилайте ключ у чат чи листом. Або скриптом: scripts/donatello.sh'),
       el('div', { class: 'row' }, save, remove)),
     await donatelloCallbackCard(),
+    ...await lazy('./admin-donatello.js', 'donatelloExtras')(Boolean(status), () => show('donatello')),
     status ? await supportBoardCard() : null,
     await qrCodesCard(),
     card('Що налаштовується де',

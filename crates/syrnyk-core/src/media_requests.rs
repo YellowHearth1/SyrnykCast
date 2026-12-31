@@ -185,17 +185,18 @@ fn youtube_duration(text: &str) -> Option<i64> {
         }
         let value: i64 = number.parse().ok()?;
         number.clear();
-        total += value
-            * match c {
-                'h' => 3_600,
-                'm' => 60,
-                's' => 1,
-                _ => return None,
-            };
+        let unit = match c {
+            'h' => 3_600,
+            'm' => 60,
+            's' => 1,
+            _ => return None,
+        };
+        // Checked: a link may name any number.
+        total = total.checked_add(value.checked_mul(unit)?)?;
         seen = true;
     }
     if !number.is_empty() {
-        total += number.parse::<i64>().ok()?;
+        total = total.checked_add(number.parse().ok()?)?;
         seen = true;
     }
     seen.then_some(total)
@@ -361,6 +362,7 @@ pub fn instant_refund(paid: i64, length: i64, played: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn links_of_every_shape_give_the_video_id() {
@@ -424,6 +426,17 @@ mod tests {
             Some(42)
         );
         assert_eq!(link_start("https://youtube.com/watch?v=dQw4w9WgXcQ"), None);
+        // Too large a number is no moment.
+        for huge in [
+            "9999999999999999h",
+            "9223372036854775807s1s",
+            "2562047788015215h1h",
+            "9223372036854775807s9223372036854775807",
+            "99999999999999999999h",
+        ] {
+            let link = format!("https://youtu.be/dQw4w9WgXcQ?t={huge}");
+            assert_eq!(link_start(&link), None, "{huge}");
+        }
     }
 
     #[test]
@@ -514,5 +527,48 @@ mod tests {
         assert_eq!(instant_refund(100, 60, 60), 0);
         assert_eq!(instant_refund(100, 60, 999), 0);
         assert_eq!(instant_refund(100, 0, 0), 100);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+
+        #[test]
+        fn a_link_with_any_moment_is_read_or_refused(
+            moment in "([0-9]{1,20}[hms]?){1,4}|[0-9:]{0,12}|\\PC{0,12}",
+            name in "t|start",
+        ) {
+            let link = format!("https://youtu.be/dQw4w9WgXcQ?{name}={moment}");
+            for start in [link_start(&link), parse_time(&moment)].into_iter().flatten() {
+                prop_assert!(start >= 0);
+                let _ = format_time(start);
+            }
+        }
+
+        #[test]
+        fn a_moment_written_back_is_the_same_moment(seconds in 0..360_000_i64) {
+            prop_assert_eq!(parse_time(&format_time(seconds)), Some(seconds));
+        }
+
+        #[test]
+        fn a_video_id_is_eleven_plain_characters(text in any::<String>(), id in "[A-Za-z0-9_-]{9,13}", rest in "[/?&#=a-z0-9]{0,8}") {
+            for link in [
+                text,
+                format!("https://youtu.be/{id}{rest}"),
+                format!("https://www.youtube.com/watch?v={id}{rest}"),
+                format!("https://www.youtube.com/shorts/{id}{rest}"),
+            ] {
+                if let Some(found) = video_id(&link) {
+                    prop_assert!(valid_id(&found), "{} gave {}", link, found);
+                }
+            }
+        }
+
+        #[test]
+        fn a_part_of_a_video_keeps_its_limits(start in any::<i64>(), end in any::<i64>()) {
+            if let Ok(part) = fragment(start, end) {
+                prop_assert!(part.start_s >= 0);
+                prop_assert!((MIN_FRAGMENT_S..=MAX_FRAGMENT_S).contains(&(part.end_s - part.start_s)));
+            }
+        }
     }
 }

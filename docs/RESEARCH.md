@@ -44,6 +44,11 @@ months later, check it again: platform APIs change.
 - `liveChatBans.insert` and `delete` cost 200 units each.
 - `streamList` works over gRPC: `youtube.googleapis.com:443`, the service `youtube.api.v3.V3DataLiveChatMessageService`,
   the method `StreamList`, continued through `next_page_token`.
+- In a quiet chat the stream may stay silent for long (whether YouTube sends anything else then is not checked), so a
+  connection that died without a word cannot be told from it. Asking «are you still there» over HTTP/2 more often than every 5 minutes is not possible: a gRPC server by
+  default closes such a connection after two questions too many
+  ([gRPC](https://github.com/grpc/grpc/blob/master/doc/keepalive.md), checked 2026-12-29). So the system asks often (TCP
+  keepalive: after 30 s of silence, three times every 10 s), and HTTP/2 every 310 s.
 - So a day is enough for at most 500 YouTube messages or 50 bans, if nothing else is done.
 - The `insert` documentation names no maximum length. The code has a careful 200 characters; **this is an assumption**.
 
@@ -87,6 +92,13 @@ panel.
 - Real-time notifications: polling `https://donatello.to/widget/{widget_id}/token/{token}/info`.
 - Donation fields: `clientName`, `message`, `amount`, `currency`, `source`, `image`, `sound`, `video`, `interactionMedia`,
   `interactionMediaStartTime`, `goalWidgetName`, `manuallyApproved`, `ban`, `isPublished`.
+- In real answers (December 2026): `page` in `/me` is either the page's name or its whole address; `pubId` may be empty;
+  a fundraiser's name comes with its templates in braces; `message` may be longer than 300 characters; `/clients` names
+  only the ten who gave most.
+- The callback adds `isSubscription`, `isPaidFee` and `show`. `interactionMedia` is empty when there is no video;
+  `interactionMediaStartTime` is the second to start from, be it as text. How many seconds were paid for is not said.
+- No open client reads `/subscribers` (28.12.2026: donatello-py and one more library know only `me`, `donates` and
+  `clients`), so there is nothing yet to check the names of its fields against, except `twitchName`.
 
 ## Donations and fundraisers (checked 5 December 2026)
 
@@ -206,7 +218,7 @@ traffic, the first 1000 GB a month free, shared with the SFU
 asks `rtc.live.cloudflare.com/v1/turn/keys/<id>/credentials/generate-ice-servers` for a short-lived login and password with
 a given `ttl`, and gives the browser a ready `iceServers`; they can be revoked
 ([credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/)). **SyrnykCast's limitation:** the
-video relay (str0m 0.25) works in ICE-lite mode and starts no checks itself, and has no TURN client. Behind CGNAT, TURN in
+video relay (str0m 0.26) works in ICE-lite mode and starts no checks itself, and has no TURN client. Behind CGNAT, TURN in
 the viewer's browser gives nothing: the server still cannot be reached. A TURN client in the server itself is needed (an
 allocation on TURN, permissions for viewers' addresses, forwarding), separate work, not done. A cost guide: 100 viewers ×
 3 Mbit/s × 2 h ≈ 270 GB, so the free part covers a few such streams a month.
@@ -217,6 +229,8 @@ the home address, and it has to be updated when the address changes.
   `"proxied": false` the record stays «DNS only» and traffic does not go through Cloudflare
   ([API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/edit/),
   [dynamic addresses](https://developers.cloudflare.com/dns/manage-dns-records/how-to/managing-dynamic-ip-addresses/)).
+  The TTL «Auto» of a «DNS only» record is 300 s, the shortest for every plan except Enterprise is 60 s
+  ([TTL](https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/), checked on 30 December 2026).
 - deSEC (a non-profit service, free `dedyn.io` domains): `GET https://update.dedyn.io/?hostname=…&myipv4=…` with the
   header `Authorization: Token …`, the answer `good` by the dyndns2 protocol; updates are rate-limited
   ([deSEC dynDNS](https://desec.readthedocs.io/en/latest/dyndns/update-api.html)).
@@ -353,6 +367,11 @@ repository under GPL-3.0 and talk to the server through the public API.
 - `iptables` and `nftables` were not changed in this session. Applying the rules was checked only on a system imitation.
 - On the test computer `/etc/caddy/Caddyfile` already held another site. The wizard does not overwrite this file, and for
   an existing domain it stops.
+- Firefox shows H.264 over WebRTC through the graphics card or through the OpenH264 module, which Mozilla downloads in an
+  idle moment after the first start and not when it is needed
+  ([bug 1766638](https://bugzilla.mozilla.org/show_bug.cgi?id=1766638)). Playwright's Firefox on a computer without a
+  graphics card (GitHub, 29 December 2026) connects and plays the sound with no picture; ordinary H.264 videos play
+  there through the system's FFmpeg.
 
 ## Twitch clips and shoutouts
 
@@ -640,3 +659,37 @@ with 4 GiB of memory.
 - **What is not checked here.** The agent environment has no Android SDK, and it can be installed only by accepting
   Google's licence (the owner's decision); Google Maven (`dl.google.com`) is not reachable from here. So only the pure
   Kotlin JVM module is built and tested here; the owner builds the Android module.
+
+## A viewer's bad network (В-22, checked 29 December 2026)
+
+Measured with `web-tests/bad-network.mjs`: a server, a test stream of 720p (2.5 Mbit/s) with the server's 480p and 240p,
+and a Chromium viewer whose packets go through a spoilt network. Every row is 35–55 s; «guessed» is the sound the browser
+made up in place of what was lost (heard as crackling).
+
+| Network | Before | After |
+|---|---|---|
+| loses 5 %, delay 60–80 ms | 240p, 3 stops (0.8 s), 2.0 s guessed | 720p, 1 stop (0.2 s), 0.9 s guessed |
+| loses 10 %, delay 25 ms | 240p, 14 stops (3.9 s), 4.8 s guessed | 720p, 2–4 stops (0.5–1.2 s), 2.2–2.8 s guessed |
+| lets 1.8 Mbit/s through | stands still for 4 s, then 240p | stands still for 4 s, then 480p |
+| lets 0.7 Mbit/s through | 240p, a stop of 4 s every half a minute | 240p, tries after 1, 2, 4 and 8 minutes |
+
+- With random losses a lighter quality does not help: at 10 % lost 240p stopped as often as 720p. What helps is 200 ms in
+  hand (`jitterBufferTarget`): at the same 10 % no stops were left at 720p.
+- Chromium does not ask for lost sound again. It does offer RED (RFC 2198), and the str0m library can switch it on for
+  each viewer separately, with no new negotiation. The server does so after two reports with 1 % lost or more (a report
+  on sound comes every 5 s) and switches it off after a calm minute, so the first 10–15 s of sound are still guessed.
+- Firefox, Safari and mobile networks were not checked. A browser that does not offer RED gets the sound as before.
+- **On the way from OBS to the server.** OBS does not offer RTX (a separate stream for packets sent again): when asked,
+  it sends [the same packet once more](https://github.com/obsproject/obs-studio/discussions/10568). Without RTX the str0m
+  library asks for nothing, so every lost packet cost viewers a frame, and the frames up to the next keyframe showed a
+  broken picture. Now the server asks: with 10 % lost, all 300 frames of 300 arrive instead of 210, and all of the sound
+  (the test `crates/syrnyk-media/tests/lost_from_obs.rs`, where a test program repeats packets as OBS does). The order is
+  mended as well: a frame that came the second time, and so late, no longer goes to viewers after the next one.
+- **A start from afar (31 December 2026).** Chromium checks the path to the server with requests about 50 ms apart, and
+  after three of them is silent for about a second. When the way to the server and back takes more than 100 ms, all three
+  leave before the first answer, so the browser names the path it picked only in the fourth, though it has begun the
+  encryption handshake by then. In ICE-lite mode the str0m library sends nothing before that. The server now answers at
+  once by the path the handshake came: with 150 ms to the server and back, 0.3 s pass from the first answered check to a
+  ready connection instead of 1.4. Firefox, Safari and mobile networks were not measured.
+- Whether OBS answers a request to repeat the sound was not checked with a real OBS. A program that cannot repeat leaves
+  the request unanswered, and all goes on as before.

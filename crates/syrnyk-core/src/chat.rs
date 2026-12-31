@@ -1,5 +1,6 @@
 //! Unified chat types: one message shape for every platform.
 
+use crate::alerts::Sound;
 use serde::{Deserialize, Serialize};
 
 /// A chat platform the bridge can talk to.
@@ -168,7 +169,8 @@ pub struct ClipCard {
 pub struct ChatNotice {
     /// What happened.
     pub kind: NoticeKind,
-    /// Number that belongs to the event: months, gifts or raiders. Zero when there is none.
+    /// Number that belongs to the event: months, gifts or raiders; 1 on support that is paid every
+    /// month. Zero when there is none.
     #[serde(default)]
     pub count: u32,
     /// Amount as the platform writes it, for example `5,00 €`.
@@ -183,6 +185,21 @@ pub struct ChatNotice {
     /// Who received a gift subscription, when it is known.
     #[serde(default)]
     pub recipient: String,
+    /// What the donor chose for the alert with a code in the comment of a jar top-up; the pages
+    /// for OBS show it, the chat does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<Box<NoticeChoice>>,
+}
+
+/// A picture and a sound from the streamer's own library for one alert.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeChoice {
+    /// Stored hash of the picture shown in place of the alert's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// The sound played in place of the alert's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Sound>,
 }
 
 impl ChatNotice {
@@ -211,6 +228,9 @@ impl ChatNotice {
             }
             NoticeKind::Raid => format!("Рейд: {name}"),
             NoticeKind::Announcement => format!("Оголошення: {name}"),
+            NoticeKind::Support if self.count > 0 && !self.amount.is_empty() => {
+                format!("Щомісячна підтримка: {name}, {}", self.amount)
+            }
             NoticeKind::Support if !self.amount.is_empty() => {
                 format!("Підтримка: {name}, {}", self.amount)
             }

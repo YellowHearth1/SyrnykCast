@@ -35,7 +35,8 @@ The **Кінозал** (Cinema) section shows the requests:
 
 - **«Зараз дивимось»** (Now watching) — the film appears under the stream with its poster, and the bot writes «Now
   watching: …» in the chat. On the stream screen (the alerts page `/alerts` in OBS) a card with the poster, title and
-  year appears for 9 seconds. If you do not want it, add `?film=0` to the alerts address in OBS.
+  year appears for 9 seconds. Its place and size are chosen in the [constructor of alerts](alerts.md). If you do not
+  want it, add `?film=0` to the alerts address in OBS.
 - **«Переглянуто»** (Watched) — the film goes to «Recently watched».
 - **«Запланувати»** (Schedule) — a date and time (an empty field means «at the next stream»). Viewers see the list of
   what is planned.

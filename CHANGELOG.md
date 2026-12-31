@@ -10,7 +10,11 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 [README](README.md) describes. Added most recently:
 
 - **A short break in OBS** no longer splits the stream: the site waits and goes on with the same broadcast.
-- **Backups** every day and before an update that changes the database, with a way back from the panel.
+  When the streamer's internet goes away, viewers learn of it in 3 seconds instead of 14 seconds of a still picture.
+- **Donatello donations:** the video of a donation plays through the queue of requests, and a subscription payment is
+  called monthly.
+- **Backups** every day and before an update that changes the database, with a way back from the panel. Recordings and the
+  other copies stay in place, and an old version leaves a database that a newer one has changed alone and says how to go back.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.
@@ -24,7 +28,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A recording as one file** for an editor or YouTube: the parts joined, the sound AAC.
 - **A rehearsal:** the Studio shows the picture and the sound from OBS before the start, and viewers, notifications and
   recordings do not; then one press opens the same stream to everyone.
-- **The player on other sites:** the owner names the sites, and they show the stream in a frame.
+- **The player on other sites:** the owner names the sites, and they show the stream in a frame. A small frame takes a
+  lighter quality.
 - **The next stream** goes into a viewer's calendar.
 - **The state of the server:** its processor, memory and network over the last hour, and the latest troubles, in the
   panel.
@@ -35,3 +40,38 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **The panel in two windows:** commands, timers and channel friends added in another window no longer disappear.
 - **Polls with a large audience** load the server less: open pages gather the votes and ask once in a few seconds.
 - **A new version:** the panel says when one is out.
+- **Donations to a monobank jar without a token on the server:** the site reads them from a file another program writes.
+- **A viewer's choice for a jar donation:** a GIF, a sound, a vote or a video by a short code in the comment.
+- **Where alerts stand:** a constructor puts them anywhere on a scene of 1920×1080, resizes and turns them.
+- **One source for OBS:** the chat, the goals, the poll and the alerts on one page, each placed in a constructor.
+- **Badges in the site's chat:** the same constructor as for the chat in OBS moves, resizes and turns them.
+- **Cards under the stream** go anywhere: a constructor gives every card and panel a width, a column and room above.
+- **The start of a broadcast:** when hundreds of viewers open the page together, it appears almost twice as fast.
+  Each of them joining the video no longer holds it up for those who already watch. With 500 viewers the site takes a
+  megabit less of the connection.
+- **Qualities on a weak computer:** when the server cannot make them all in time, it leaves the heaviest out and the rest stays steady.
+- **A viewer's bad network:** when it loses data, the quality no longer falls for nothing, the picture hardly stops and
+  lost sound comes a second time. On a narrow connection the stops every half a minute are gone.
+- **A bad network between OBS and the server:** the server asks OBS for what was lost. Before, every loss spoilt the
+  picture for all viewers until the next keyframe.
+- **The stream on Twitch and YouTube** comes back about 3 seconds after its connection breaks instead of 12.
+- **A busy chat** no longer slows a viewer's weak computer or phone down, and the logos of Twitch and YouTube in the
+  messages are not asked of the server each time anew. A phone's keyboard no longer hides the last messages, and
+  a message that came by two ways is shown once.
+- **The first picture** comes sooner to a viewer who is far from the server or on a mobile network: 2.4 seconds after
+  the page is opened instead of 4 with 150 ms to the server and back, 1.4 instead of 3.1 when the page is opened again.
+- **A changing home address:** the domain follows a new address within a minute or two instead of up to ten.
+- **A connection that dies without a word** (the router reconnected, the phone slept) no longer leaves the chat standing: it
+  comes back by itself within seconds, together with the video, and what was written and did not get through stays in the box. The chat and the alerts in OBS
+  show what they missed in the last 10 minutes. The server's connection to the YouTube chat comes back the same way:
+  before, it stayed silent after such a break until a restart.
+- **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
+  seconds. Before, the page could wait for an answer on a dead connection until somebody reloaded it.
+- **A new domain:** the panel shows which services still have the site's old address (sign-in, donations, OBS) with the
+  new ones to copy. The setup wizard leads visitors of the old domain to the new one by itself.
+- **A restart of the server** under a broadcast, as for an update: the picture is back in two or three seconds instead of ten.
+- **A phone whose storage is full** no longer leaves the site without styles and code: files reach the page even when there
+  is no room to keep them.
+- **Sound without a picture in Firefox:** until the browser has downloaded its H.264 decoder, or when it does not take the stream's profile live, the stream comes the backup way.
+- **A mistake in one request** no longer ends the stream for everybody: it ends only that request, and a mistake in one viewer's connection to the video ends only that connection.
+  A viewer who overloads the server on purpose from their connection does not slow the video down for the rest either.

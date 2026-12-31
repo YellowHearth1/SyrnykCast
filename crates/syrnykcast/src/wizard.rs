@@ -215,12 +215,23 @@ pub fn ensure_config(path: &Path) -> std::io::Result<()> {
     )
 }
 
+/// The old domain that leads to `domain` since an earlier run. Left out of the next plan it would stop
+/// leading anywhere, though the owner only came to change a port.
+fn previous_domain(saved_plan: &str, domain: &str) -> Option<String> {
+    serde_json::from_str::<NetworkPlan>(saved_plan)
+        .ok()
+        .filter(|plan| plan.domain == domain && plan.validate().is_ok())
+        .and_then(|plan| plan.previous_domain)
+}
+
 fn current_values(path: &Path) -> Value {
     let Ok(config) = Config::load(path) else {
         return json!({});
     };
     let local = config.is_local_development();
+    let plan = std::fs::read_to_string(netplan::SAVED_PLAN).unwrap_or_default();
     json!({
+        "previous_domain": previous_domain(&plan, config.base_url.host_str().unwrap_or_default()),
         "domain": if local { String::new() } else { config.base_url.host_str().unwrap_or_default().to_owned() },
         "https_port": if local { 443 } else { config.base_url.port().unwrap_or(443) },
         "app_port": config.bind.port(),
@@ -349,10 +360,12 @@ pub fn parse_gateway(routes: &str) -> Option<Ipv4Addr> {
     })
 }
 
-/// Reads the external address from a NAT-PMP answer (RFC 6886).
+/// Reads the external address from a NAT-PMP answer (RFC 6886). A router without a line at the
+/// moment answers `0.0.0.0`, which is no address.
 #[must_use]
 pub fn parse_nat_pmp(answer: &[u8]) -> Option<Ipv4Addr> {
     match answer {
+        [0, 128, 0, 0, _, _, _, _, 0, 0, 0, 0, ..] => None,
         [0, 128, 0, 0, _, _, _, _, a, b, c, d, ..] => Some(Ipv4Addr::new(*a, *b, *c, *d)),
         _ => None,
     }
@@ -1874,6 +1887,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_old_domain_of_an_earlier_run_is_kept_for_the_same_site() {
+        let plan = |previous: &str| {
+            format!(
+                r#"{{"domain":"stream.example.ua","previous_domain":{previous},"https_port":443,"app_port":8080,"media_port":3478}}"#
+            )
+        };
+        let old = plan(r#""old.example.ua""#);
+        let kept = previous_domain(&old, "stream.example.ua");
+        assert_eq!(kept.as_deref(), Some("old.example.ua"));
+        assert_eq!(previous_domain(&old, "other.example.ua"), None);
+        assert_eq!(previous_domain(&plan("null"), "stream.example.ua"), None);
+        let damaged = plan(r#""old.example.ua { respond }""#);
+        assert_eq!(previous_domain(&damaged, "stream.example.ua"), None);
+        assert_eq!(previous_domain("", "stream.example.ua"), None);
+    }
+
+    #[test]
     fn default_gateway_is_read_from_the_route_table() {
         let routes =
             "Iface Destination Gateway Flags\neth0 0058A8C0 00000000 1\neth0 00000000 0158A8C0 3\n";
@@ -1892,6 +1922,11 @@ mod tests {
             parse_nat_pmp(&[0, 128, 0, 3, 0, 0, 0, 1, 1, 2, 3, 4]),
             None,
             "an error result has no address"
+        );
+        assert_eq!(
+            parse_nat_pmp(&[0, 128, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]),
+            None,
+            "a router that waits for its line has none either"
         );
     }
 

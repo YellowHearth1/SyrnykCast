@@ -20,6 +20,9 @@ Volume=syrnykcast-data:/data
 # Backups on another disk: its folder on the left of the colon.
 # Volume=/srv/backup-disk/syrnykcast:/backups
 # Environment=SYRNYKCAST_BACKUP_DIR=/backups
+# Donations to a monobank jar from a file another program writes (docs/guide/monobank.md).
+# Volume=/var/lib/jar-reader/public:/jar:ro
+# Environment=SYRNYKCAST_MONOBANK_FILE=/jar/donations.json
 ReadOnly=true
 Tmpfs=/tmp:size=64m,noexec,nosuid,nodev
 DropCapability=ALL

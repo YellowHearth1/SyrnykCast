@@ -11,7 +11,7 @@
 //! viewer's wallet or gives a tier only as the streamer set in `foreign_support`.
 
 use crate::app::{App, AppError};
-use crate::donatello::{ANONYMOUS, MAX_MESSAGE_CHARS, MAX_NAME_CHARS, shorten, without_code};
+use crate::donatello::{ANONYMOUS, MAX_NAME_CHARS, donor_words, shorten};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use syrnyk_bridge::now_ms;
@@ -201,10 +201,7 @@ pub async fn receive(app: &App, body: &[u8]) -> Result<Taken, WebhookError> {
     let (name, words) = if payment.is_public {
         (
             shorten(payment.from_name.as_deref().unwrap_or(""), MAX_NAME_CHARS),
-            shorten(
-                &without_code(payment.message.as_deref().unwrap_or("")),
-                MAX_MESSAGE_CHARS,
-            ),
+            donor_words(payment.message.as_deref().unwrap_or("")),
         )
     } else {
         (String::new(), String::new())
@@ -240,6 +237,7 @@ pub async fn receive(app: &App, body: &[u8]) -> Result<Taken, WebhookError> {
             amount,
             message: words,
             source: "Ko-fi",
+            choice: None,
         },
     )
     .await?;

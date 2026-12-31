@@ -69,7 +69,20 @@ fn isolate(config: &Config) -> Result<SandboxState, String> {
             tracing::warn!(%error, folder = %folder.display(), "the folder could not be made");
         }
     }
-    sandbox::restrict(&config.data_dir, &others)
+    // The whole folder, because the file is replaced by a new one on every write.
+    let inboxes: Vec<&Path> = config
+        .monobank_file
+        .iter()
+        .filter_map(|file| file.parent())
+        .collect();
+    for folder in &inboxes {
+        if !folder.is_dir() {
+            tracing::warn!(
+                "the folder of monobank_file is missing or closed; start the server again once it is there"
+            );
+        }
+    }
+    sandbox::restrict(&config.data_dir, &others, &inboxes)
         .map_err(|error| format!("не вдалося ввімкнути ізоляцію: {error}"))
 }
 
@@ -208,6 +221,18 @@ fn serve(args: &[String]) -> Result<(), String> {
         SandboxState::Unavailable => {
             tracing::warn!("this kernel has no Landlock: filesystem isolation is off")
         }
+    }
+    // After an archive has taken its place and before anything writes into the database.
+    if let Some(newer) = syrnykcast::backups::newer_database(&config) {
+        if !std::env::var(syrnykcast::backups::NEWER_DATABASE).is_ok_and(|value| value == "1") {
+            let settings = (!uses_env(args, in_container())).then_some(path.as_path());
+            return Err(newer.explain(&config, settings));
+        }
+        tracing::warn!(
+            stored = newer.stored,
+            known = newer.known,
+            "a newer version changed this database; starting anyway, as asked"
+        );
     }
     syrnykcast::backups::before_update(&config);
     runtime()?
@@ -495,6 +520,7 @@ fn main() -> ExitCode {
         .with(tracing_subscriber::fmt::layer())
         .with(syrnykcast::server_health::Journal)
         .init();
+    syrnykcast::one_request::guard_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("network-apply") {
         let Some(plan) = option(&args, "--plan") else {

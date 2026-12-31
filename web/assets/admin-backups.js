@@ -27,7 +27,7 @@ export function backupsPanel() {
     el('div', { class: 'row' },
       el('a', { class: 'button', href: address(copy.name), download: '', text: 'Завантажити', 'aria-label': `Завантажити копію від ${moment(copy.at)}` }),
       el('button', { type: 'button', text: 'Відновити', 'aria-label': `Відновити з копії від ${moment(copy.at)}`, onclick: async () => {
-        if (!confirm(`Після наступного запуску сервера сайт повернеться до стану на ${moment(copy.at)}. Усе, що сталося пізніше, перейде в теку before-import-… поруч. Продовжити?`)) return;
+        if (!confirm(`Після наступного запуску сервера сайт повернеться до стану на ${moment(copy.at)}. База з усім, що сталося пізніше, перейде в теку before-import-… поруч. Записи етерів і решта копій лишаться на місці. Продовжити?`)) return;
         await act(() => api(address(copy.name, '/restore'), { method: 'POST' }), 'Копію перевірено.');
         restoreSteps.replaceChildren(el('p', { class: 'good', text: 'Перезапустіть сервер, щоб завершити відновлення. Скасувати його можна в розділі «Перенесення сайту».' }),
           commandRow('docker compose restart syrnykcast'), commandRow('sudo systemctl restart syrnykcast'), commandRow('sudo dinitctl restart syrnykcast'));

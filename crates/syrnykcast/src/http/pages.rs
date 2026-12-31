@@ -13,6 +13,7 @@ use quick_xml::escape::escape;
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use syrnyk_bridge::now_ms;
@@ -50,6 +51,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/goals-overlay",
             get(|state| page(state, "goals-overlay.html")),
         )
+        .route("/scene", get(|state| page(state, "scene.html")))
         .route("/qr", get(|state| page(state, "qr.html")))
         .route("/api/v1/qr", get(qr_codes))
         .route("/check", get(|state| page(state, "check.html")))
@@ -248,9 +250,35 @@ reach other SyrnykCast sites directly, not through Cloudflare.</p></section>";
 /// Fills a page template with the site's settings; `footer_note` follows the streamer's footer,
 /// `share_tags` describe the page to messengers.
 fn render_page(app: &App, name: &str, footer_note: &str, share_tags: &str) -> Response {
-    let Some(template) = embedded_text(name) else {
-        return StatusCode::NOT_FOUND.into_response();
+    page_answer(filled_page(app, name, footer_note, share_tags))
+}
+
+/// A page that plays the broadcast. It brings the state of the broadcast along and names the words of
+/// the visitor's language, so the picture waits for no other question to the server.
+fn render_player_page(app: &App, name: &str, headers: &HeaderMap, footer_note: &str) -> Response {
+    let language = if prefers_ukrainian(headers) {
+        "uk"
+    } else {
+        "en"
     };
+    let status = serde_json::to_string(&public_status(app)).unwrap_or_default();
+    let html =
+        filled_page(app, name, footer_note, &super::share::page_tags(app, name)).map(|html| {
+            html.replace("{{LOCALE}}", language)
+                .replace("{{STATUS}}", &escape(status.as_str()))
+        });
+    page_answer(html)
+}
+
+fn page_answer(html: Option<String>) -> Response {
+    html.map_or_else(
+        || StatusCode::NOT_FOUND.into_response(),
+        |html| ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
+    )
+}
+
+fn filled_page(app: &App, name: &str, footer_note: &str, share_tags: &str) -> Option<String> {
+    let template = embedded_text(name)?;
     let site = app.site();
     let html = template
         .replace("{{SHARE_TAGS}}", share_tags)
@@ -271,7 +299,7 @@ fn render_page(app: &App, name: &str, footer_note: &str, share_tags: &str) -> Re
         .replace("{{THIRD_PARTIES_EN}}", third_parties_line(app, false))
         .replace("{{PROXY_PRIVACY_UK}}", proxy_privacy_section(app, true))
         .replace("{{PROXY_PRIVACY_EN}}", proxy_privacy_section(app, false));
-    ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response()
+    Some(html)
 }
 
 /// Whether an `If-None-Match` header names `etag`. The comparison is weak, as the standard asks
@@ -291,14 +319,34 @@ pub(crate) async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Respo
         return StatusCode::NOT_FOUND.into_response();
     };
     let etag = format!("\"{}\"", hex::encode(file.metadata.sha256_hash()));
-    let Ok(etag_value) = HeaderValue::from_str(&etag) else {
+    let mime = mime_guess::from_path(&name).first_or_octet_stream();
+    part_of_program(&name, &etag, &mime, file.data, &headers)
+}
+
+/// Answers with a file that changes only with the program: «not modified» to a browser that has it,
+/// packed once for the rest.
+fn part_of_program(
+    name: &str,
+    etag: &str,
+    mime: &mime_guess::Mime,
+    data: Cow<'static, [u8]>,
+    headers: &HeaderMap,
+) -> Response {
+    let Ok(etag_value) = HeaderValue::from_str(etag) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let revalidate = HeaderValue::from_static("no-cache");
+    // Browsers ask again about a file with symbols for every new element that shows one of them: a
+    // platform's logo in each chat message was a request to the server from every viewer. So these
+    // files stay fresh for a minute; everything else is asked about, so no page mixes two versions.
+    let revalidate = HeaderValue::from_static(if *mime == mime_guess::mime::IMAGE_SVG {
+        "max-age=60"
+    } else {
+        "no-cache"
+    });
     if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| etag_matches(value, &etag))
+        .is_some_and(|value| etag_matches(value, etag))
     {
         return (
             StatusCode::NOT_MODIFIED,
@@ -309,7 +357,6 @@ pub(crate) async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Respo
         )
             .into_response();
     }
-    let mime = mime_guess::from_path(&name).first_or_octet_stream();
     let Ok(content_type) = HeaderValue::from_str(mime.as_ref()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -317,8 +364,8 @@ pub(crate) async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Respo
         .get(header::ACCEPT_ENCODING)
         .and_then(|value| value.to_str().ok())
         .is_some_and(accepts_gzip);
-    let packed = (takes_gzip && compressible(&mime))
-        .then(|| gzipped(&name, &file.data))
+    let packed = (takes_gzip && compressible(mime))
+        .then(|| gzipped(name, &data))
         .flatten();
     let mut response = (
         [
@@ -328,7 +375,7 @@ pub(crate) async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Respo
         ],
         match &packed {
             Some(bytes) => axum::body::Body::from(bytes.clone()),
-            None => axum::body::Body::from(file.data),
+            None => axum::body::Body::from(data),
         },
     )
         .into_response();
@@ -358,14 +405,19 @@ fn accepts_gzip(value: &str) -> bool {
 
 /// Text that gzip shrinks; fonts and pictures are compressed already.
 fn compressible(mime: &mime_guess::Mime) -> bool {
+    // `subtype()` leaves out what follows the «+», so the whole name is compared.
     mime.type_() == mime_guess::mime::TEXT
         || matches!(
-            mime.subtype().as_str(),
-            "javascript" | "json" | "manifest+json" | "svg+xml" | "xml"
+            mime.essence_str(),
+            "application/javascript"
+                | "application/json"
+                | "application/manifest+json"
+                | "application/xml"
+                | "image/svg+xml"
         )
 }
 
-/// Each embedded file packed once with the strongest gzip, instead of again for every visitor:
+/// Each file of the program packed once with the strongest gzip, instead of again for every visitor:
 /// a raid of new viewers then costs the server no compression at all. The files are part of the
 /// program, so the list cannot grow past them.
 fn gzipped(name: &str, data: &[u8]) -> Option<axum::body::Bytes> {
@@ -511,11 +563,11 @@ async fn viewer_page(state: State<Arc<App>>, headers: HeaderMap) -> Response {
     if crate::latest::spotify_shown(&state).await.unwrap_or(false) {
         frames.push("https://open.spotify.com".into());
     }
-    let mut response = render_page(
+    let mut response = render_player_page(
         &state,
         "index.html",
+        &headers,
         proxy_footer_note(&state, &headers),
-        &super::share::page_tags(&state, "index.html"),
     );
     if !frames.is_empty() {
         let policy = format!(
@@ -553,13 +605,13 @@ async fn request_player_page(state: State<Arc<App>>) -> Response {
 /// The player for other sites. Only the sites the owner named may show it, and only this page: the
 /// rest of the site stays closed to frames, so nobody can lay an invisible chat or panel under a
 /// button of theirs. Without named sites there is no such page.
-async fn embed_page(state: State<Arc<App>>) -> Response {
+async fn embed_page(state: State<Arc<App>>, headers: HeaderMap) -> Response {
     let sites = state.site().embed_sites.clone();
     if sites.is_empty() {
         return StatusCode::NOT_FOUND.into_response();
     }
     let origin = super::local::request_origin(&state);
-    let mut response = page(state, "embed.html").await;
+    let mut response = render_player_page(&state, "embed.html", &headers, "");
     let policy = super::policy_for(&origin).replace(
         "frame-ancestors 'none'",
         &format!("{} {}", super::SHOWN_IN_FRAMES, sites.join(" ")),
@@ -632,11 +684,23 @@ async fn custom_css(State(app): State<Arc<App>>) -> Response {
     css_response(app.site().custom_css.clone())
 }
 
-static PRESETS_CSS: LazyLock<String> = LazyLock::new(look::presets_css);
+/// The style sheet of the built-in themes and its tag.
+static PRESETS_CSS: LazyLock<(String, String)> = LazyLock::new(|| {
+    let css = look::presets_css();
+    let tag = format!("\"{}\"", crate::crypto::sha256_hex(css.as_bytes()));
+    (css, tag)
+});
 
 /// Every built-in theme, for viewers who pick their own.
-pub(crate) async fn themes_css() -> Response {
-    css_response(PRESETS_CSS.clone())
+pub(crate) async fn themes_css(headers: HeaderMap) -> Response {
+    let (css, etag) = &*PRESETS_CSS;
+    part_of_program(
+        "themes.css",
+        etag,
+        &mime_guess::mime::TEXT_CSS_UTF_8,
+        Cow::Borrowed(css.as_bytes()),
+        &headers,
+    )
 }
 
 /// The setup helper has no streamer settings yet, so its pages keep the default look.
@@ -1014,6 +1078,13 @@ mod tests {
             );
             assert_eq!(plain, original, "{refusing:?}");
         }
+        // The icons are text too, though their type begins with «image».
+        let (headers, _) = fetched("icons.svg", Some("gzip")).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        // A chat message with a logo asks for nothing within a minute; code is asked about each time.
+        assert_eq!(headers[header::CACHE_CONTROL], "max-age=60");
+        let (headers, _) = fetched("viewer.js", None).await;
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
         let (headers, _) = fetched("fonts/FixelText-Regular.woff2", Some("gzip")).await;
         assert!(!headers.contains_key(header::CONTENT_ENCODING));
         assert!(accepts_gzip("br;q=1.0, gzip;q=0.8, *;q=0.1"));

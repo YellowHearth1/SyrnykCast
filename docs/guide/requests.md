@@ -37,6 +37,9 @@ replace it in OBS.
 - Subscription minutes are spent first, then bought ones.
 - **What did not play comes back:** if the video ended earlier, or you pressed «Пропустити» (Skip) or «Прибрати»
   (Remove), the unused seconds return to the viewer (bought ones first).
+- **A video of a donation** on Donatello spends no minutes: it was paid for there. It joins the same queue if you turned
+  that on ([Donatello](donatello.md#videos-of-donations)). A video chosen
+  [with a code in the jar's comment](jar-choice.md) works the same way.
 
 ## How a viewer makes a request
 

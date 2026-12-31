@@ -4,12 +4,12 @@
 //! while nobody does.
 
 use crate::app::App;
+use crate::aside;
 use axum::body::Bytes;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use syrnyk_media::clip_buffer::KeyPicture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
 
 /// How long one picture serves everyone.
 pub const FRESH: Duration = Duration::from_secs(60);
@@ -72,7 +72,7 @@ pub async fn current(app: &App) -> Option<Bytes> {
 
 /// Turns the first picture of a piece into a JPEG at most 1280 pixels wide.
 async fn decode(ffmpeg: &str, source: KeyPicture) -> std::io::Result<Bytes> {
-    let mut child = Command::new(ffmpeg)
+    let mut child = aside::command(ffmpeg, aside::LATER)
         .args(["-hide_banner", "-loglevel", "error"])
         .args(["-threads", "1", "-f", "mp4", "-i", "pipe:0"])
         .args(["-an", "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2"])

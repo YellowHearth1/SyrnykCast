@@ -71,8 +71,10 @@ RTMP does not encrypt the connection; RTMPS does, as on Twitch and YouTube. Both
 
 OBS connects again by itself. The site waits for it for 2 minutes: it is the same stream, so Discord gets no second
 notice, the statistics count one stream, and reward limits «per stream» do not start over. Viewers see that the
-connection broke and that the stream goes on by itself. How long to wait (0 to 15 minutes) is chosen in the panel:
-«Сайт» (Site), card **«Коли зв'язок з OBS обривається»** (When the connection with OBS breaks).
+connection broke and that the stream goes on by itself. When your computer loses the internet and OBS falls silent
+without a word, they see it within 3 seconds, and the studio says «ЧЕКАЄМО НА OBS» (Waiting for OBS) instead of
+«НАЖИВО» (Live). How long to wait (0 to 15 minutes) is chosen in the panel: «Сайт» (Site), card **«Коли зв'язок з OBS
+обривається»** (When the connection with OBS breaks).
 
 When you press «Stop Streaming» in OBS, the stream ends at once. A recording after a break starts as a new file.
 
@@ -83,7 +85,7 @@ Open **Settings → Output** and choose the **Advanced** mode:
 - keyframe interval: **1 s**;
 - B-frames: **0**;
 - profile: **baseline** or **main** (Firefox plays only baseline in WebRTC; with the main profile it gets only the
-  qualities the server makes in «Server» mode).
+  qualities the server makes in «Server» mode, and without them the stream the backup way, a few seconds later).
 
 The **«Перевірити комп'ютер»** (Check the computer) button on the «Трансляція» (Broadcast) tab finds the graphics card,
 tries the encoders and suggests a quality for each chosen platform. **«Виміряти навантаження»** (Measure the load) checks
@@ -120,9 +122,20 @@ cannot be turned on.
 
 A viewer chooses the quality in the menu under the video: **«Auto»**, each height separately (for example 1080p, 720p,
 480p, 360p, 144p) or **«Audio only»**. «Auto» takes the lowest quality that is enough for the player's size on this
-screen: on a phone that is usually 360p, in a laptop window 720p, full screen 1080p. When the internet can't keep up,
-«Auto» lowers the quality. That way the site does not load a weak device with a frame bigger than its screen. If data
-saving is on in the browser, «Auto» starts with the lightest quality.
+screen: on a phone that is usually 360p, in a laptop window 720p, full screen 1080p. That way the site does not load a
+weak device with a frame bigger than its screen. If data saving is on in the browser, «Auto» starts with the lightest
+quality.
+
+When a viewer's internet gets worse, «Auto» looks at what exactly happened:
+
+- **The connection is narrow:** the quality goes down to the one that comes through. «Auto» tries a higher one again in
+  half a minute, and after every failure it waits longer, up to 8 minutes, because every try costs a few seconds of a
+  picture that stands still.
+- **The network loses a part of the data** (a mobile network, weak Wi-Fi): a lighter quality does not help with that, so
+  the quality stays, and the picture and the sound come 0.2–0.4 s later: in that time what was lost comes again. After
+  two minutes without losses the delay goes away.
+- **The sound:** a viewer who loses packets gets every piece of the sound twice, so that the voice does not crackle. This
+  doubles the traffic of the sound (not of the video) for that viewer only, and only while the network loses packets.
 
 These qualities are made either by the computer with OBS or by the SyrnykCast server. The choice is in the owner panel:
 **Трансляція → «Хто робить якості для глядачів»** (Broadcast → Who makes the qualities for viewers).
@@ -172,12 +185,22 @@ With driver 580 `scale_cuda` does not work (`CUDA_ERROR_UNSUPPORTED_PTX_VERSION`
 before. If the graphics card path breaks during a stream, the next try 20 seconds later goes through the processor.
 Nothing needs turning on: the server chooses itself.
 
-If FFmpeg stopped, the card says in plain words what happened, shows FFmpeg's own words and tries again in 20 seconds. If
-the server can't keep up, it skips frames until the next keyframe and says how many times it fell behind.
+If FFmpeg stopped, the card says in plain words what happened, shows FFmpeg's own words and tries again in 20 seconds.
+
+**When the computer cannot keep up.** Encoding on the processor gets less of it than OBS, the game and the stream itself
+on the same computer: they go first. If the qualities still fall behind twice in a row (by more than 3 seconds at once, or
+by more than 0.7 seconds for 8 seconds without a break), the server leaves out the heaviest one and makes the rest: a steady
+360p is better than a 720p that keeps stopping. A viewer who chose the quality left out gets the nearest lighter one, and
+the chosen one again when it returns. After 10 minutes the server tries to make it again; if it still falls behind, it waits
+20 minutes, then 40, up to 80. When even the lightest one is too much, viewers get the original. The card says which quality
+is missing now and why. There is nothing to set; a new stream after a break of 10 minutes and the «Зберегти» (Save)
+button start with every quality.
 
 | What the card says | What to do |
 |---|---|
-| «Відеокарта не дозволяє стільки кодувань одночасно» (The graphics card does not allow that many encodings at once) | Each server quality is a separate encoding. GeForce drivers limit the number of simultaneous NVENC encodings per computer: driver 580 to 8, driver 620 to 12, older ones to 3 or 5. If the site runs on the same computer as OBS, the OBS encoding and each obs-multi-rtmp output with its own encoder count too. Untick one or two, or update the NVIDIA driver. |
+| «Відеокарта не дозволяє стільки кодувань одночасно» (The graphics card does not allow that many encodings at once) | Each server quality is a separate encoding. GeForce drivers limit the number of simultaneous NVENC encodings per computer: driver 580 to 8, driver 620 to 12, older ones to 3 or 5. If the site runs on the same computer as OBS, the OBS encoding and each obs-multi-rtmp output with its own encoder count too. The server makes as many qualities as the graphics card allows, the lightest first. To have them all, untick one or two, or update the NVIDIA driver. |
+| «Зараз без 720p: комп'ютер не встигав робити всі якості» (Without 720p for now: the computer could not make every quality in time) | Untick the qualities you can do without, choose a graphics card encoder or close heavy programs on this computer. |
+| «Цей комп'ютер не встигає робити навіть найлегшу якість» (This computer cannot make even the lightest quality in time) | The same, or go back to «Комп'ютер з OBS» (The computer with OBS), or give the encoding to [another computer](encoder-computer.md). |
 | «Драйвер відеокарти застарий для цього FFmpeg» (The graphics card driver is too old for this FFmpeg) | Update the NVIDIA driver or choose the «Процесор (libx264)» (Processor) encoder. |
 | «Сервер не бачить відеокарти для цього кодувальника» (The server does not see a graphics card for this encoder) | Choose «Самостійно (спершу відеокарта)» (By itself, graphics card first) or «Процесор (libx264)» (Processor), or check that the graphics card driver is installed. |
 

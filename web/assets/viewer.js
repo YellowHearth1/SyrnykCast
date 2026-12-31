@@ -2,7 +2,9 @@
 import { api, apiRecent, el, $, trackViewport, registerServiceWorker, addLookButton, openLook, icon, setIcon } from './common.js';
 import { t, count, language, money } from './i18n.js';
 import { Chat, chatMarkup, loadSubscriptionOffer } from './chat.js';
-import { Player } from './player.js';
+import { Player, carriedStatus } from './player.js';
+import { chosenAmong } from './quality-steps.js';
+import { playableLayers } from './codecs.js';
 import { setupBackgroundPlay, setMediaInfo } from './background-play.js';
 import { guardRegion } from './region-gate.js';
 import { outsideHref } from './trusted-domains.js';
@@ -16,7 +18,7 @@ trackViewport();
 registerServiceWorker();
 
 const video = $('#video');
-const player = new Player({ video, message: $('#player-message'), latency: $('#latency'), quality: $('#quality'), frame: $('#player'), onFallback: () => fallBack() });
+const player = new Player({ video, message: $('#player-message'), latency: $('#latency'), quality: $('#quality'), frame: $('#player'), onFallback: () => fallBack(), onDirect: () => rewind?.endFallback() });
 // Economy mode (В-486) changes the automatic quality at once.
 document.addEventListener('syrnyk-look-change', () => player.fitScreen());
 
@@ -128,6 +130,7 @@ function setupControls() {
   });
   video.addEventListener('volumechange', show);
   $('#quality').append(...['auto', 'high', 'medium', 'low', 'audio'].map((value) => el('option', { value, text: t(value === 'audio' ? 'audioOnly' : value) })));
+  $('#quality').addEventListener('change', (event) => { wishedQuality = event.target.value; });
   $('#quality').addEventListener('auto-changed', () => { if (lastStatus) showQualities(lastStatus); });
   $('#cover-audio-label').textContent = t('audioOnly');
   const fullscreen = $('#fullscreen');
@@ -172,39 +175,8 @@ function setupGameStrip() {
 }
 
 let lastStatus = null;
-
-/** H.264 profiles from the lightest; a decoder of one plays the lighter ones too. */
-const H264_PROFILES = ['baseline', 'main', 'extended', 'high'];
-const PROFILE_IDS = { 42: 'baseline', '4d': 'main', 58: 'extended', 64: 'high' };
-
-/** Codecs this browser receives over WebRTC, and the strongest H.264 profile it takes. */
-const receivable = (() => {
-  const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('video')?.codecs || [];
-  const names = new Set();
-  let profile = -1;
-  for (const codec of codecs) {
-    const name = codec.mimeType.split('/')[1]?.toLowerCase();
-    names.add(name);
-    const id = /profile-level-id=([0-9a-f]{2})/i.exec(codec.sdpFmtpLine || '')?.[1]?.toLowerCase();
-    if (name === 'h264' && PROFILE_IDS[id]) profile = Math.max(profile, H264_PROFILES.indexOf(PROFILE_IDS[id]));
-  }
-  return { names, profile };
-})();
-
-/** Whether this browser plays a quality: its codec and, for H.264, its profile. Unknown means yes. */
-function playable(layer) {
-  if (!layer.codec || !receivable.names.size) return true;
-  if (!receivable.names.has(layer.codec)) return false;
-  if (layer.codec !== 'h264' || !layer.profile || receivable.profile < 0) return true;
-  return H264_PROFILES.indexOf(layer.profile) <= receivable.profile;
-}
-
-/** «AV1», «HEVC», «H.264 High». */
-function codecLabel(layer) {
-  const names = { h264: 'H.264', h265: 'HEVC', h266: 'VVC', vp8: 'VP8', vp9: 'VP9', av1: 'AV1' };
-  const name = names[layer?.codec] || layer?.codec || '?';
-  return layer?.profile && layer.profile !== 'baseline' ? `${name} ${layer.profile[0].toUpperCase()}${layer.profile.slice(1)}` : name;
-}
+/** What the viewer chose in the menu, also while the broadcast does not have it. */
+let wishedQuality = 'auto';
 
 /**
  * The quality menu (requirements В-487 and В-490). When the broadcast
@@ -216,12 +188,9 @@ function codecLabel(layer) {
 function showQualities(status) {
   lastStatus = status;
   const select = $('#quality');
-  const offered = status.live ? status.layers || [] : [];
   // Only what this browser plays (В-498…В-500): the relay sends nothing else either.
-  const layers = offered.filter(playable);
-  const unplayable = offered.find((layer) => !playable(layer));
-  player.setNotice(offered.length && !layers.length ? t('unplayable').replace('{codec}', codecLabel(unplayable)) : '');
-  const sized = layers.length > 0 && layers.every((layer) => layer.height > 0);
+  const { layers, sized, reason } = playableLayers(status);
+  player.setUnplayable(reason);
   const decimal = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 1 });
   const rate = (kbps) => (kbps >= 1000 ? `${decimal.format(kbps / 1000)} ${t('mbps')}` : `${kbps} ${t('kbps')}`);
   // «1080p60», «2160p144»: the frame rate is named from 45 up (В-493, В-494); a measured
@@ -230,18 +199,18 @@ function showQualities(status) {
   const last = layers.length - 1;
   const named = { high: layers[0], medium: layers[Math.ceil(last / 2)], low: layers[last] };
   // When the browser plays none of the qualities, only the sound is left to choose.
-  const choices = offered.length && !layers.length ? [['auto'], ['audio']] : sized
+  const choices = reason ? [['auto'], ['audio']] : sized
     ? [['auto'], ...layers.map((layer) => [`h:${layer.height}`, layer]), ['audio']]
     : [['auto'], ['high', named.high], ['medium', named.medium], ['low', named.low], ['audio']];
   const values = choices.map(([value]) => value);
   if (values.join() !== [...select.options].map((option) => option.value).join()) {
     const chosen = select.value;
     select.replaceChildren(...values.map((value) => el('option', { value })));
-    select.value = values.includes(chosen) ? chosen : 'auto';
+    select.value = chosenAmong(values, wishedQuality);
     if (select.value !== chosen) player.chooseQuality(select.value);
   }
   // After the broadcast ends the player keeps the last heights: nothing is left to switch.
-  if (status.live) player.setLayers(sized ? layers.map((layer) => layer.height) : []);
+  if (status.live) player.setLayers(layers);
   choices.forEach(([value, layer], index) => {
     const parts = [];
     if (value === 'auto') {
@@ -261,14 +230,16 @@ function showQualities(status) {
 
 function showStatus(status) {
   const live = $('#live');
-  live.textContent = status.live ? t('live') : t(status.returning ? 'reconnecting' : 'offline');
-  live.classList.toggle('on', status.live);
+  // OBS may still count as connected while nothing comes from it (`returning` together with `live`).
+  const onAir = status.live && !status.returning;
+  live.textContent = t(status.returning ? 'reconnecting' : status.live ? 'live' : 'offline');
+  live.classList.toggle('on', onAir);
   $('.channel-avatar-wrap').classList.toggle('is-live', status.live);
   const viewers = count(status.viewers, 'viewers');
   $('#viewers').textContent = viewers;
   $('#viewers-stat').hidden = !status.live;
   $('#live-pill').textContent = t('live');
-  $('#live-pill').hidden = !status.live;
+  $('#live-pill').hidden = !onAir;
   $('#viewer-pill-count').textContent = String(status.viewers);
   $('#viewer-pill').hidden = !status.live;
   $('#viewer-pill').title = viewers;
@@ -283,7 +254,7 @@ function showStatus(status) {
   showGame(status);
   const next = $('#next-stream');
   next.hidden = status.live || status.returning || !next.dataset.ready;
-  if (status.live) player.setLive(true);
+  if (status.live) player.setLive(true, status.returning, status.run);
   showRewind(status.live);
 }
 
@@ -465,24 +436,13 @@ function aboutPart(key, path, fallback = null) {
 }
 
 /**
- * The streamer's order of the cards under the stream (В-575): each built-in card has its place in
- * the list from «Порядок карток під етером», and the streamer's own panels sit together at
- * «channel». «Підтримайте оборону України» keeps its own first-or-last choice.
+ * The streamer's order of the cards under the stream and their places on the free grid (В-575,
+ * about-tiles.js). Cards come one after another, so each new one is laid out when it appears.
  */
-const CARD_CLASSES = [['cinema-card', 'cinema'], ['fund-goal-card', 'fund_goal'], ['channel-goals-card', 'channel_goals'],
-  ['subscribers-card', 'subscribers'], ['site-qr-card', 'site_qr'], ['own-site', 'own_site'], ['latest-card', 'latest'], ['about-ratings', 'ratings'], ['support-board', 'support_board']];
-let cardOrder = null;
-function cardPlace(card, order) {
-  if (card.classList.contains('support-ukraine')) return card.classList.contains('at-end') ? 1000 : -1;
-  const id = CARD_CLASSES.find(([name]) => card.classList.contains(name))?.[1] || 'channel';
-  const index = order.indexOf(id);
-  return index < 0 ? order.length : index;
-}
+let cardPlaces = null;
 function keepCardOrder(panels) {
-  cardOrder ??= aboutPart('order', '/api/v1/about-order').then((answer) => answer.order).catch(() => []);
-  const place = () => cardOrder.then((order) => {
-    for (const card of panels.children) card.style.order = String(cardPlace(card, order));
-  });
+  cardPlaces ??= Promise.all([aboutPart('order', '/api/v1/about-order', {}), import('./about-tiles.js')]).catch(() => null);
+  const place = () => cardPlaces.then((places) => places?.[1].layOut(panels, places[0]));
   new MutationObserver(place).observe(panels, { childList: true });
   place();
 }
@@ -648,14 +608,19 @@ async function addSupportBoard(target) {
   panels.prepend(card);
 }
 
-/** The streamer's monobank jar (В-629): how full it is and where to top it up. */
-function jarCard(jar) {
-  const sum = jar.goal ? t('jarProgress').replace('{raised}', jar.raised).replace('{goal}', jar.goal) : t('jarRaised').replace('{raised}', jar.raised);
+/** The streamer's monobank jar (В-629): how full it is and where to top it up. With `choice` the
+ * button opens the window where a viewer picks a GIF, a sound, a vote or a video (В-578); `jar` is
+ * null when the site does not know how full the jar is. */
+function jarCard(jar, choice) {
+  const sum = !jar ? null : jar.goal ? t('jarProgress').replace('{raised}', jar.raised).replace('{goal}', jar.goal) : t('jarRaised').replace('{raised}', jar.raised);
+  const button = choice
+    ? el('button', { type: 'button', class: 'primary support-button', text: t('jarButton'), onclick: () => import('./jar-dialog.js').then((module) => module.openJar(choice)).catch(() => {}) })
+    : jar.url ? el('a', { class: 'button primary support-button', href: jar.url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null;
   return el('article', { class: 'panel support-board jar-card' },
-    el('h3', { text: jar.title || t('jarTitle') }),
-    jar.goal ? el('progress', { class: 'goal-bar', max: String(jar.goal), value: String(Math.min(Math.max(jar.raised, 0), jar.goal)), 'aria-label': sum }) : null,
-    el('small', { class: 'goal-sum', text: sum }),
-    jar.url ? el('a', { class: 'button primary support-button', href: jar.url, rel: 'noopener noreferrer', target: '_blank', text: t('jarButton') }) : null);
+    el('h3', { text: jar?.title || choice?.title || t('jarTitle') }),
+    jar?.goal ? el('progress', { class: 'goal-bar', max: String(jar.goal), value: String(Math.min(Math.max(jar.raised, 0), jar.goal)), 'aria-label': sum }) : null,
+    sum ? el('small', { class: 'goal-sum', text: sum }) : null,
+    button);
 }
 
 /** The streamer's ПриватБанк envelope (В-628): its link, a QR code for a phone and the sums they enter by hand. */
@@ -712,7 +677,7 @@ async function addFundGoal(target) {
       : null;
     const card = answer?.goal ? el('article', { class: 'panel support-board fund-goal-card' }, el('h3', { text: t('goalTitle') }), goalBlock(answer.goal, answer.currency), give) : null;
     place('.fund-goal-card', card);
-    place('.jar-card', answer?.jar ? jarCard(answer.jar) : null);
+    place('.jar-card', answer?.jar || answer?.jar_choice ? jarCard(answer.jar, answer.jar_choice) : null);
     place('.envelope-card', answer?.envelope ? await envelopeCard(answer.envelope) : null);
     place('.goal-archive-card', answer?.archive?.length ? archiveCard(answer.archive, answer.currency) : null);
   };
@@ -864,7 +829,7 @@ function aboutContent(channel) {
     // The picture leads where the panel's link does, as on Twitch (В-572).
     const picture = panel.image ? el('img', { class: 'panel-picture', src: `/avatars/${panel.image}`, alt: panel.image_alt || '', loading: 'lazy' }) : null;
     const linkedPicture = picture && panel.link_url ? el('a', { class: 'panel-picture-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, picture) : picture;
-    cards.push(el('article', { class: panel.wide ? 'panel is-wide' : 'panel' }, panel.title ? el('h3', { text: panel.title }) : null, linkedPicture, panelBody(panel.text || ''),
+    cards.push(el('article', { class: panel.wide ? 'panel is-wide' : 'panel', 'data-tile': `panel:${panel.id}` }, panel.title ? el('h3', { text: panel.title }) : null, linkedPicture, panelBody(panel.text || ''),
       panel.link_url ? el('a', { class: 'panel-link', href: outsideHref(panel.link_url), rel: 'noopener noreferrer', target: '_blank' }, linkIcon(panel.link_url), el('span', { text: panel.link_title || panel.link_url })) : null));
   }
   // The viewers' ratings: their own module, loaded only with the description.
@@ -945,6 +910,9 @@ async function main() {
   setupTabs();
   setupGameStrip();
   player.show(t('waiting'));
+  // The page brings the state of the broadcast along: the picture waits neither for the account nor for the chat.
+  const status = carriedStatus($('#player'));
+  if (status) showStatus(status);
   showRecordingsLink();
   showClipsLink();
   const me = await api('/api/v1/me');

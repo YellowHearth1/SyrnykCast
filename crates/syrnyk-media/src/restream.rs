@@ -47,10 +47,20 @@ const SOURCE_GONE: Duration = Duration::from_secs(3);
 /// layer vanished, say after the server's encoder failed): the platform would show a frozen
 /// picture. It starts again with the next keyframe.
 const VIDEO_GONE: Duration = Duration::from_secs(5);
-/// Waiting time before connecting again after a network failure.
-const RETRY_AFTER: Duration = Duration::from_secs(10);
+/// Waiting time before connecting again after a network failure, by how many came in a row. The
+/// first tries follow at once: the platform's viewers sit before a stopped picture, and a platform
+/// ends a broadcast that stays away.
+const RETRY_AFTER: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
+/// After this long on air a failure is a new one, not the last one again.
+const WENT_WELL: Duration = Duration::from_secs(60);
 /// Waiting time after the platform refused the key: asking again at once would not help, and the
-/// streamer may be fixing the key meanwhile.
+/// streamer may be fixing the key meanwhile. A key that has worked in this broadcast is right: after a
+/// break the platform may still hold the connection before, so that refusal is one of the network.
 const KEY_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// Without sender reports, the arrival times of this long tie the clocks before the first start.
 const WARM_UP: Duration = Duration::from_millis(800);
@@ -225,6 +235,8 @@ impl Restreamer {
             audio: Clock::default(),
             job: None,
             retry_after: None,
+            failures: 0,
+            key_works: false,
             hold: false,
             last_seq: None,
             need_keyframe: true,
@@ -270,6 +282,7 @@ struct Picture {
 
 /// One forwarding from a keyframe until the broadcast ends or fails.
 struct Job {
+    started: Instant,
     stdin: Option<ChildStdin>,
     child: Arc<Mutex<Child>>,
     task: tokio::task::JoinHandle<()>,
@@ -296,6 +309,10 @@ struct Worker {
     audio: Clock,
     job: Option<Job>,
     retry_after: Option<Instant>,
+    /// Network failures in a row.
+    failures: usize,
+    /// The platform has taken the key in this broadcast.
+    key_works: bool,
     /// A refused key or a wrong codec waits for the next broadcast instead of retrying.
     hold: bool,
     last_seq: Option<u64>,
@@ -330,24 +347,42 @@ impl Worker {
                     words: String::new(),
                 });
             }
-            if self
+            if matches!(*self.state.borrow(), RestreamState::Live { .. }) {
+                self.key_works = true;
+            }
+            if let Some(job) = self
                 .job
                 .as_ref()
-                .is_some_and(|job| job.failed.load(Ordering::Relaxed))
+                .filter(|job| job.failed.load(Ordering::Relaxed))
             {
+                if job.started.elapsed() >= WENT_WELL {
+                    self.failures = 0;
+                }
                 // The network side failed and said why; start again at a later keyframe.
                 self.end_job();
-                let wait = match &*self.state.borrow() {
+                let refused = matches!(
+                    &*self.state.borrow(),
                     RestreamState::Failed {
                         problem: Problem::KeyRefused | Problem::ClosedAtKey | Problem::Refused,
                         ..
-                    } => KEY_RETRY_AFTER,
-                    _ => RETRY_AFTER,
+                    }
+                );
+                let wait = if refused && !self.key_works {
+                    KEY_RETRY_AFTER
+                } else {
+                    self.pause()
                 };
                 self.retry_after = Some(Instant::now() + wait);
             }
         }
         self.end_job();
+    }
+
+    /// How long to wait after one more network failure.
+    fn pause(&mut self) -> Duration {
+        let wait = RETRY_AFTER[self.failures.min(RETRY_AFTER.len() - 1)];
+        self.failures += 1;
+        wait
     }
 
     fn broadcast_ended(&mut self) {
@@ -359,6 +394,8 @@ impl Worker {
         self.last_video = None;
         self.last_seq = None;
         self.retry_after = None;
+        self.failures = 0;
+        self.key_works = false;
         self.hold = false;
         self.behind = 0;
         if had_job || !matches!(*self.state.borrow(), RestreamState::Failed { .. }) {
@@ -491,7 +528,7 @@ impl Worker {
                 true
             }
             Err(words) => {
-                self.retry_after = Some(Instant::now() + RETRY_AFTER);
+                self.retry_after = Some(Instant::now() + self.pause());
                 self.state.send_replace(RestreamState::Failed {
                     problem: Problem::NoFfmpeg,
                     words,
@@ -539,6 +576,7 @@ impl Worker {
             log: self.log.clone(),
         }));
         Ok(Job {
+            started: Instant::now(),
             stdin,
             child,
             task,
@@ -857,6 +895,7 @@ mod tests {
     use crate::h264::{AccessUnits, is_keyframe};
     use crate::timeline::{START, epoch};
     use std::time::Duration;
+    use str0m::media::Frequency;
 
     fn frame(time: MediaTime, network_time: Instant) -> SourceFrame {
         SourceFrame {
@@ -886,18 +925,12 @@ mod tests {
                 made + Duration::from_millis(delay),
             ));
             audio.observe(&frame(
-                MediaTime::new(
-                    7_000_000 + step * 1_584,
-                    str0m::media::Frequency::FORTY_EIGHT_KHZ,
-                ),
+                MediaTime::new(7_000_000 + step * 1_584, Frequency::FORTY_EIGHT_KHZ),
                 made + Duration::from_millis(5),
             ));
         }
         let video_start = MediaTime::from_90khz(1_000_000 + 10 * 2_970);
-        let audio_same = MediaTime::new(
-            7_000_000 + 10 * 1_584,
-            str0m::media::Frequency::FORTY_EIGHT_KHZ,
-        );
+        let audio_same = MediaTime::new(7_000_000 + 10 * 1_584, Frequency::FORTY_EIGHT_KHZ);
         let mut timing = Timing {
             reports: false,
             start_capture: video.capture(video_start, false).unwrap(),
@@ -908,10 +941,7 @@ mod tests {
         let pts = timing.audio_pts(audio_same, &audio).unwrap();
         assert!(pts.abs_diff(START) <= 9, "{pts}: within 0.1 ms");
         // Later sound follows its own clock, so the timestamps never jump.
-        let later = MediaTime::new(
-            7_000_000 + 10 * 1_584 + 48_000,
-            str0m::media::Frequency::FORTY_EIGHT_KHZ,
-        );
+        let later = MediaTime::new(7_000_000 + 10 * 1_584 + 48_000, Frequency::FORTY_EIGHT_KHZ);
         assert_eq!(timing.audio_pts(later, &audio).unwrap(), pts + 90_000);
     }
 
@@ -927,18 +957,12 @@ mod tests {
         // The report says sound time 2 000 000 was made at the same wall moment, and it wraps
         // around 32 bits in between.
         let mut sound = frame(
-            MediaTime::new(
-                u64::from(u32::MAX) - 1_000,
-                str0m::media::Frequency::FORTY_EIGHT_KHZ,
-            ),
+            MediaTime::new(u64::from(u32::MAX) - 1_000, Frequency::FORTY_EIGHT_KHZ),
             now,
         );
         sound.sender = Some((
             wall,
-            MediaTime::new(
-                u64::from(u32::MAX) - 49_000,
-                str0m::media::Frequency::FORTY_EIGHT_KHZ,
-            ),
+            MediaTime::new(u64::from(u32::MAX) - 49_000, Frequency::FORTY_EIGHT_KHZ),
         ));
         audio.observe(&sound);
         // Video 500 000 is 1 s after its report; sound «MAX − 1000» is 1 s after its report.
@@ -957,7 +981,7 @@ mod tests {
         };
         let old = MediaTime::new(
             u64::from(u32::MAX) - 1_000 - 96_000,
-            str0m::media::Frequency::FORTY_EIGHT_KHZ,
+            Frequency::FORTY_EIGHT_KHZ,
         );
         assert_eq!(early.audio_pts(old, &audio), None);
     }
@@ -1127,7 +1151,7 @@ mod tests {
                         data: Arc::from(&[0xfc, 0xff, 0xfe][..]),
                         time: MediaTime::new(
                             123_456 + audio_sent * 960,
-                            str0m::media::Frequency::FORTY_EIGHT_KHZ,
+                            Frequency::FORTY_EIGHT_KHZ,
                         ),
                         network_time: Instant::now(),
                         keyframe: false,
@@ -1205,6 +1229,121 @@ mod tests {
         assert!(gap < 0.1, "sound and pictures start {gap} s apart");
         drop(restreamer);
     }
+
+    /// A connection that broke is made again within seconds, while the platform still waits for the
+    /// broadcast. Skipped without FFmpeg.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_ffmpeg_broadcast_is_back_soon_after_a_broken_connection() {
+        let found = Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(Stdio::null())
+            .status();
+        if !found.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("syrnyk-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.h264");
+        let made = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc2=size=320x240:rate=30:duration=1"])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "30"])
+            .args(["-bf", "0", "-bsf:v", "h264_metadata=aud=insert"])
+            .args(["-f", "h264"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut splitter = AccessUnits::default();
+        let mut pictures = splitter.push(&std::fs::read(&source).unwrap());
+        pictures.extend(splitter.push(&[0, 0, 0, 1, 0x09, 0xf0]));
+        // The platform: the first broadcaster is cut off after some pictures, the second is refused, as
+        // if the first were still there, and the next ones stay.
+        let platform = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = platform.local_addr().unwrap().port();
+        let (told, mut events) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            for visit in 0..10 {
+                let (socket, _) = platform.accept().await.unwrap();
+                let accepted = crate::rtmp::ingest::accept(socket, |_| visit != 1).await;
+                let Ok(mut session) = accepted else {
+                    continue;
+                };
+                let mut got = 0;
+                while let Ok(Some(_)) = session.next().await {
+                    got += 1;
+                    if got == 40 {
+                        told.send(Instant::now()).unwrap();
+                        if visit == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let target = Target {
+            url: format!("rtmp://127.0.0.1:{port}/live"),
+            key: "broken_key".into(),
+            quality: QualityChoice::High,
+            audio_kbps: 128,
+            allowed: |_| true,
+        };
+        let (restreamer, link) = Restreamer::start(
+            "ffmpeg",
+            target,
+            crate::rtmp::system_tls().unwrap(),
+            &dir,
+            tokio::runtime::Handle::current(),
+        )
+        .unwrap();
+        let started = Instant::now();
+        let feeder = tokio::spawn(async move {
+            let mut seq = 0;
+            // Sound every 20 ms and thirty pictures a second.
+            for step in 0..u64::MAX {
+                tokio::time::sleep_until((started + Duration::from_millis(step * 20)).into()).await;
+                seq += 1;
+                let sound = SourceFrame {
+                    seq,
+                    data: Arc::from(&[0xfc, 0xff, 0xfe][..]),
+                    time: MediaTime::new(500 + step * 960, Frequency::FORTY_EIGHT_KHZ),
+                    network_time: Instant::now(),
+                    keyframe: false,
+                    sender: None,
+                    codec: "opus",
+                    channels: 2,
+                };
+                if link.frames.send(RestreamFrame::Audio(sound)).is_err() {
+                    return;
+                }
+                for index in (step * 3).div_ceil(5)..((step + 1) * 3).div_ceil(5) {
+                    seq += 1;
+                    let picture = &pictures[usize::try_from(index).unwrap() % pictures.len()];
+                    let frame = SourceFrame {
+                        seq,
+                        data: Arc::from(picture.as_slice()),
+                        time: MediaTime::from_90khz(index * 3_000),
+                        network_time: Instant::now(),
+                        keyframe: is_keyframe(picture),
+                        sender: None,
+                        codec: "h264",
+                        channels: 2,
+                    };
+                    let _ = link.frames.send(RestreamFrame::Video(frame));
+                }
+            }
+        });
+        let on_air = tokio::time::timeout(Duration::from_secs(20), events.recv());
+        let cut = on_air.await.expect("the broadcast begins").unwrap();
+        let again = tokio::time::timeout(Duration::from_secs(20), events.recv());
+        let back = again.await.expect("the broadcast comes back").unwrap();
+        feeder.abort();
+        drop(restreamer);
+        let _ = std::fs::remove_dir_all(&dir);
+        let away = back - cut;
+        assert!(away < Duration::from_secs(8), "it was away for {away:?}");
+    }
+
     /// Pictures that stop while the sound goes on end the platform's stream instead of leaving a
     /// frozen picture there. Skipped without FFmpeg.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1285,7 +1424,7 @@ mod tests {
             RestreamFrame::Audio(SourceFrame {
                 seq,
                 data: Arc::from(&[0xfc, 0xff, 0xfe][..]),
-                time: MediaTime::new(500 + count * 960, str0m::media::Frequency::FORTY_EIGHT_KHZ),
+                time: MediaTime::new(500 + count * 960, Frequency::FORTY_EIGHT_KHZ),
                 network_time: Instant::now(),
                 keyframe: false,
                 sender: None,

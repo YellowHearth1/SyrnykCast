@@ -16,6 +16,8 @@ person's badges from it, so viewers see at once who writes from where.
 One source can show just one platform. For that, add `?platforms=twitch`, `?platforms=youtube` or
 `?platforms=syrnykcast` to the address.
 
+The chat can also come together with the alerts, the goals and the poll at one address: [the scene for OBS](scene.md).
+
 ## What you can set up
 
 - **What to show:** which platforms, how many messages on screen, after how many seconds a message disappears. You turn
@@ -44,9 +46,9 @@ screen), OBS updates by itself.
 
 ## The badge editor
 
-The platform logo and each role badge (owner, moderator, VIP, subscriber, channel member, verified account, bot) can be
-moved to the pixel, resized and rotated. While nothing is changed, the badges stand level with the capital letters of
-the name.
+The platform logo and each role badge (owner, moderator, VIP, subscriber, channel member, follower, verified account,
+bot) can be moved to the pixel, resized and rotated. While nothing is changed, the badges stand level with the capital
+letters of the name.
 
 1. Open **creator's panel → Чат на екрані**, card **«Конструктор значків»** (Badge editor) → **«Відкрити
    конструктор»** (Open the editor). It fills the whole window: a scene with sample messages on the left, hints on the
@@ -63,7 +65,8 @@ the name.
    level places (until saved, this can be undone with ↶).
 
 The offset is kept in fractions of the capital-letter height, so after the text size changes the badges stay in the
-same places relative to the name.
+same places relative to the name. The chat on the site itself has places of its own: **«Вигляд» → «Значки в чаті сайту»**
+([more](admin.md#вигляд-look)).
 
 | Shortcut | What it does |
 |---|---|
@@ -94,6 +97,9 @@ If your own account serves as the bot, its messages stay yours and are signed wi
 
 - Messages hidden by the filter do not reach the screen. A message deleted by a moderator disappears from the screen
   too.
+- When the connection between OBS and the site breaks, the page comes back by itself, also when it broke without a word
+  (the router reconnected, the computer slept), and shows the messages it missed in the last 10 minutes. The source
+  needs no reload.
 - Twitch and YouTube badges are drawn with the site's own icons. On plates («Кольори значків» → «Свої кольори ролей»,
   Badge colours → Own role colours) each role has its own colour, the same for all platforms: owner amber, moderator
   turquoise, VIP orange, subscriber blue, verified and bot grey. The platform logo before the name shows where the

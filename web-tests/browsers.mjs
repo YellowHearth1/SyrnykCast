@@ -7,7 +7,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from 'playwright-core';
-import { check, until, startProcess, watchConsole, publishTestVideo, measureLatency, median, webrtcWorks } from './support.mjs';
+import { check, until, startProcess, watchConsole, publishTestVideo, measureLatency, median, webrtcWorks, livePicture, skip, withoutDecoder } from './support.mjs';
 
 const engine = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -237,6 +237,24 @@ async function testPhone(browser) {
   await context.close();
 }
 
+/** The picture waits neither for the account nor for the chat: here the account's answer does not come. */
+async function testPictureFirst(browser) {
+  const context = await browser.newContext({ locale: 'uk-UA' });
+  if (process.env.NO_DECODER) await withoutDecoder(context);
+  const page = await context.newPage();
+  watchConsole(page, `${engine} first picture`, problems);
+  let answer = null;
+  const held = new Promise((resolve) => { answer = resolve; });
+  await page.route('**/api/v1/me', async (route) => { await held; await route.continue(); });
+  await page.goto(base);
+  await page.waitForSelector('#live-pill:not([hidden])');
+  if (report.picture) await livePicture(page);
+  check(await page.locator('#chat .composer').count() === 0, 'the account answered too early for this check');
+  answer();
+  await page.waitForSelector('#chat[data-connected]');
+  await context.close();
+}
+
 async function main() {
   const server = start((process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast')), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -248,6 +266,7 @@ async function main() {
   const browser = openBrowser = await launch();
   report.version = browser.version();
   const context = await browser.newContext({ viewport: { width: 1366, height: 800 }, locale: 'uk-UA' });
+  if (process.env.NO_DECODER) await withoutDecoder(context);
   const page = await context.newPage();
   watchConsole(page, engine, problems);
   await page.goto(base);
@@ -263,13 +282,16 @@ async function main() {
 
   report.videoTested = await webrtcWorks(page);
   if (report.videoTested) {
-    await until('video', () => page.evaluate(() => { const v = document.querySelector('video'); return v.videoWidth > 0 && v.currentTime > 0.3; }), 20000)
+    report.picture = await livePicture(page)
       .catch(async (error) => { await page.screenshot({ path: join(results, `${engine}-video-failed.png`) }); throw new Error(`${error.message}\nserver: ${server.log}`); });
-    const latency = await measureLatency(page, LATENCY_SAMPLES);
-    report.latencyMs = { median: Math.round(median(latency)), samples: latency.map(Math.round) };
+    if (report.picture === 'direct') {
+      const latency = await measureLatency(page, LATENCY_SAMPLES);
+      report.latencyMs = { median: Math.round(median(latency)), samples: latency.map(Math.round) };
+    } else skip(`затримка прямого етеру в ${engine}: браузер не має H.264 для WebRTC, картинка йде запасним шляхом`);
   }
   await page.screenshot({ path: join(results, `${engine}-desktop.png`) });
 
+  await testPictureFirst(browser);
   await testEmojiWall(context, page);
   await testAlerts(context);
   await testAppearanceWindow(page);
@@ -284,7 +306,8 @@ async function main() {
   await page.goto(`${base}/admin#alerts`);
   await page.waitForSelector('.alert-preview .alert-card .alert-title');
   const previews = await page.locator('.alert-preview .alert-card').count();
-  check(previews === 10, `the alerts editor shows ${previews} previews instead of 10`);
+  // Ten kinds of alerts and the shared look.
+  check(previews === 11, `the alerts editor shows ${previews} previews instead of 11`);
   await page.screenshot({ path: join(results, `${engine}-admin-alerts.png`) });
   await context.close();
 

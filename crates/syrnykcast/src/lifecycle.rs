@@ -10,7 +10,7 @@ use crate::crypto::random_id;
 use crate::webhooks::{Job, enqueue};
 use serde::Serialize;
 use serde_json::json;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 use syrnyk_bridge::now_ms;
 use syrnyk_media::{RelayStatus, relay::LayerStatus};
@@ -52,6 +52,14 @@ impl BroadcastState {
             .is_some_and(|at| at.elapsed() < STOP_REACHES)
     }
 
+    /// The same without taking the note away: for readers, not for [`follow`].
+    fn stopped_lately(&self) -> bool {
+        self.stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() < STOP_REACHES)
+    }
+
     pub(crate) fn now(&self) -> Option<(i64, bool)> {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -63,11 +71,12 @@ impl BroadcastState {
 }
 
 /// What every visitor may know about the stream.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PublicStatus {
     /// Broadcasting now.
     pub live: bool,
-    /// The connection with OBS broke and the broadcast waits for it to come back.
+    /// The connection with OBS broke and the broadcast waits for it to come back. Together with `live`,
+    /// OBS still counts as connected, but nothing comes from it and the picture stands still.
     pub returning: bool,
     /// Title.
     pub title: String,
@@ -88,6 +97,66 @@ pub struct PublicStatus {
     /// The intermediary the site runs behind, such as `cloudflare` (В-738, В-739). Viewers see a
     /// note about it, and other sites and apps learn that what they send here passes through it.
     pub proxy: Option<&'static str>,
+    /// Which start of the server this is ([`RUN`]).
+    pub run: &'static str,
+}
+
+/// Another at each start of the server. The video of a viewer ends with the server that sent it, but the
+/// browser waits six seconds before it believes that. The page hears of the new server sooner, and by this
+/// knows that its video came from the old one. It says nothing else, not even when the server started.
+pub static RUN: LazyLock<String> = LazyLock::new(|| {
+    let mut run = random_id().unwrap_or_default();
+    run.truncate(8);
+    run
+});
+
+/// The bitrate, the frame rate and the number of viewers change by themselves every second, and each
+/// change went to everybody on the site: five hundred viewers cost the streamer's connection a
+/// megabit or two. Now such numbers alone are told this often at most.
+const NUMBERS_EVERY: Duration = Duration::from_secs(5);
+/// Fewer frames a second than this bring the streamer advice (`studio-health.js`), which comes and goes
+/// at once.
+const FEW_FRAMES: u32 = 20;
+
+impl PublicStatus {
+    /// The state without the numbers that change by themselves.
+    fn steady(&self) -> Self {
+        let mut state = self.clone();
+        state.viewers = 0;
+        // Sound or a picture that came or went is news.
+        state.audio_kbps = state.audio_kbps.min(1);
+        for layer in &mut state.layers {
+            layer.kbps = layer.kbps.min(1);
+            layer.fps = layer.fps.div_ceil(FEW_FRAMES).min(2);
+        }
+        state
+    }
+
+    /// When to tell this state to everybody who heard `told` at the moment beside it; `None` when there is
+    /// nothing new in it.
+    fn tell_at(&self, told: Option<&(Self, Instant)>, now: Instant) -> Option<Instant> {
+        let Some((last, at)) = told else {
+            return Some(now);
+        };
+        if self == last {
+            None
+        } else if self.steady() == last.steady() {
+            Some(*at + NUMBERS_EVERY)
+        } else {
+            Some(now)
+        }
+    }
+}
+
+/// Whether a broadcast the relay no longer carries waits for OBS. The relay notices a broken
+/// connection a moment before [`run`] notes it, longer on a busy computer: until then the broadcast
+/// still counts as waiting if it is going to wait, so nobody hears in between that it is over.
+const fn waits_for_obs(now: Option<(i64, bool)>, stopped: bool, wait: Duration) -> bool {
+    match now {
+        Some((_, true)) => true,
+        Some((_, false)) => !stopped && !wait.is_zero(),
+        None => false,
+    }
 }
 
 /// Builds the public status from settings and the relay.
@@ -102,7 +171,11 @@ pub fn public_status(app: &App) -> PublicStatus {
     let started = now.and_then(|(started, _)| u64::try_from(started).ok());
     PublicStatus {
         live: relay.live,
-        returning: !relay.live && now.is_some_and(|(_, waits)| waits),
+        returning: if relay.live {
+            relay.silent
+        } else {
+            waits_for_obs(now, app.broadcast.stopped_lately(), reconnect_wait(app))
+        },
         title: site.stream_title.clone(),
         game: site.game_title.clone(),
         game_url: site.game_url.clone(),
@@ -114,6 +187,7 @@ pub fn public_status(app: &App) -> PublicStatus {
         layers: relay.layers,
         audio_kbps: relay.audio_kbps,
         proxy: app.config.tunnel.provider.public_name(),
+        run: RUN.as_str(),
     }
 }
 
@@ -334,9 +408,8 @@ pub async fn run(app: Arc<App>) {
         tracing::error!(%error, "could not read the unfinished stream record");
         None
     });
-    let mut rehearsing = false;
+    let mut told = None;
     loop {
-        let rehearsed = std::mem::replace(&mut rehearsing, app.rehearsal.is_on());
         let snapshot = app
             .rehearsal
             .for_everyone(status.borrow_and_update().clone());
@@ -344,12 +417,17 @@ pub async fn run(app: Arc<App>) {
             tracing::error!(%error, "could not update the stream record");
         }
         app.broadcast.set(current.as_ref());
-        // The bitrate of a rehearsal changes every second, and nobody is told anything of it.
-        if !(rehearsed && rehearsing) {
+        let (state, now) = (public_status(&app), Instant::now());
+        let tell_at = state.tell_at(told.as_ref(), now);
+        let tell_at = if tell_at.is_some_and(|at| at <= now) {
             app.publish(ServerEvent::Status {
-                status: public_status(&app),
+                status: state.clone(),
             });
-        }
+            told = Some((state, now));
+            None
+        } else {
+            tell_at
+        };
         // The relay is quiet while OBS is away, so the end of the wait comes by the clock.
         let wait = current
             .as_ref()
@@ -359,9 +437,85 @@ pub async fn run(app: Arc<App>) {
             changed = status.changed() => changed.is_err(),
             () = app.broadcast.wake.notified() => false,
             () = tokio::time::sleep_until(wait.unwrap_or_else(Instant::now)), if wait.is_some() => false,
+            () = tokio::time::sleep_until(tell_at.unwrap_or_else(Instant::now)), if tell_at.is_some() => false,
         };
         if relay_stopped {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn news_is_told_at_once_and_mere_numbers_now_and_then() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(1);
+        let state = PublicStatus {
+            live: true,
+            returning: false,
+            title: "Етер".into(),
+            game: String::new(),
+            game_url: String::new(),
+            game_card: None,
+            viewers: 3,
+            live_since_ms: Some(1),
+            layers: vec![LayerStatus {
+                rid: String::new(),
+                kbps: 2_500,
+                width: 1280,
+                height: 720,
+                fps: 30,
+                codec: "h264".into(),
+                profile: "baseline".into(),
+            }],
+            audio_kbps: 96,
+            proxy: None,
+            run: "",
+        };
+        assert_eq!(state.tell_at(None, now), Some(now));
+        let told = Some((state.clone(), now));
+        let when = |change: &dyn Fn(&mut PublicStatus)| {
+            let mut next = state.clone();
+            change(&mut next);
+            next.tell_at(told.as_ref(), later)
+        };
+        assert_eq!(when(&|_| ()), None);
+        let numbers: [&dyn Fn(&mut PublicStatus); 4] = [
+            &|state| state.viewers = 4,
+            &|state| state.layers[0].kbps = 2_400,
+            &|state| state.layers[0].fps = 29,
+            &|state| state.audio_kbps = 97,
+        ];
+        for change in numbers {
+            assert_eq!(when(change), Some(now + NUMBERS_EVERY));
+        }
+        let news: [&dyn Fn(&mut PublicStatus); 8] = [
+            &|state| state.layers[0].fps = 12,
+            &|state| state.layers[0].kbps = 0,
+            &|state| state.live = false,
+            &|state| state.returning = true,
+            &|state| state.title = "Інший".into(),
+            &|state| state.audio_kbps = 0,
+            &|state| state.layers[0].height = 1080,
+            &|state| state.layers.clear(),
+        ];
+        for change in news {
+            assert_eq!(when(change), Some(later));
+        }
+    }
+
+    #[test]
+    fn a_broken_connection_is_never_taken_for_the_end() {
+        let wait = Duration::from_secs(120);
+        // The relay has lost OBS and the record does not know it yet.
+        assert!(waits_for_obs(Some((1, false)), false, wait));
+        assert!(waits_for_obs(Some((1, true)), false, wait));
+        // «Stop» in OBS, no wait chosen, and no broadcast at all: it is over.
+        assert!(!waits_for_obs(Some((1, false)), true, wait));
+        assert!(!waits_for_obs(Some((1, false)), false, Duration::ZERO));
+        assert!(!waits_for_obs(None, false, wait));
     }
 }

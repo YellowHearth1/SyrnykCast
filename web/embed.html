@@ -12,10 +12,18 @@
 <link rel="stylesheet" href="/assets/embed.css">
 <script src="/assets/look.js"></script>
 <script type="module" src="/assets/embed.js"></script>
+<link rel="modulepreload" href="/assets/common.js">
+<link rel="modulepreload" href="/assets/i18n.js">
+<link rel="modulepreload" href="/assets/locales/{{LOCALE}}.js">
+<link rel="modulepreload" href="/assets/region-gate.js">
+<link rel="modulepreload" href="/assets/player.js">
+<link rel="modulepreload" href="/assets/player-keys.js">
+<link rel="modulepreload" href="/assets/quality-steps.js">
+<link rel="modulepreload" href="/assets/codecs.js">
 </head>
 <body class="embed">
 <!-- Focus styles live in /assets/app.css (:focus-visible). avoid-ai-design-ignore-file: K7 -->
-<main class="player offline" id="player">
+<main class="player offline" id="player" data-status="{{STATUS}}">
   <video id="video" autoplay playsinline muted></video>
   <div class="player-cover">
     <h1 class="cover-name">{{SITE_NAME}}</h1>

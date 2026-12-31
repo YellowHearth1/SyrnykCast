@@ -13,7 +13,7 @@
 //! decision.
 
 use crate::app::{App, AppError};
-use crate::donatello::{ANONYMOUS, MAX_MESSAGE_CHARS, MAX_NAME_CHARS, shorten};
+use crate::donatello::{ANONYMOUS, MAX_NAME_CHARS, donor_words, shorten};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -217,10 +217,7 @@ pub async fn receive(
     let words = if hidden {
         String::new()
     } else {
-        shorten(
-            &crate::donatello::without_code(payment.support_note.as_deref().unwrap_or("")),
-            MAX_MESSAGE_CHARS,
-        )
+        donor_words(payment.support_note.as_deref().unwrap_or(""))
     };
     let amount = amount_of(&payment.amount)
         .and_then(|amount| crate::kofi::amount_text(&amount, &payment.currency))
@@ -278,6 +275,7 @@ pub async fn receive(
             amount,
             message: words,
             source: "Buy Me a Coffee",
+            choice: None,
         },
     )
     .await?;
