@@ -930,7 +930,7 @@ async function sharedLinks(session) {
   db.close();
   const shown = await inPage(session, `(async () => {
     const { settings } = await (await fetch('/api/v1/admin/recordings')).json();
-    return (await fetch('/api/v1/admin/recordings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...settings, show_chat: true }) })).status;
+    return (await fetch('/api/v1/admin/recordings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...settings, show_chat: true, min_free_gb: 1 }) })).status;
   })().then(arguments[0]);`, []);
   check(shown === 200, `the chat beside recordings: ${shown}`);
   let errors = await visit(session, '/recordings?id=900&t=2', '.recording-item', 'recording-link');
@@ -966,6 +966,15 @@ async function sharedLinks(session) {
   const tiles = await until('both clips', async () => js('const names = [...document.querySelectorAll(".clip-tile h2")].map((node) => node.textContent); return names.length === 2 ? names : null;'));
   check(tiles[0] === 'Стрибок' && tiles[1] === 'Падіння', `the clip of the link stands first: ${tiles}`);
   writeFileSync(join(results, 'webkit-clip-link.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // The owner takes the recording away as one file: made on a press, offered under the title and the day.
+  errors = errors.concat(await visit(session, '/admin#stream', '#recordings .recording-admin-list', 'recording-whole'));
+  const line = `const line = [...document.querySelectorAll('#recordings .recording-admin-list li')].find((node) => node.textContent.includes('Перший бос'));`;
+  await js(`${line} line.scrollIntoView(); [...line.querySelectorAll('button')].find((button) => /^(Одним файлом|As one file)$/.test(button.textContent)).click();`);
+  const offered = await until('the recording as one file', () => js(`${line} const link = line.querySelector('a[download]'); return link && [link.download, link.getAttribute('href'), link.textContent];`))
+    .catch(async (error) => { throw new Error(`${error.message}: ${await js(`${line} return line.textContent;`)}`); });
+  check(offered[0] === 'Перший бос 2023-11-14.mp4' && offered[1] === '/api/v1/admin/recordings/900/whole/file', `the one file: ${JSON.stringify(offered)}`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  writeFileSync(join(results, 'webkit-recording-whole.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   if (errors.length) throw new Error(`links: ${errors.join('; ')}`);
 }
 

@@ -1466,6 +1466,14 @@ export default {
   recAdminUntitled: 'Untitled stream',
   // The unit after a size, as in «2,8 ГБ».
   recAdminGigabytes: 'GB',
+  recAdminMegabytes: 'MB',
+  recAdminWhole: 'As one file',
+  recAdminWholeHint: '“As one file” joins a recording for an editor or YouTube: the video unchanged, the sound AAC. The copy waits for you for a day, and the recording itself stays.',
+  recAdminWholeMaking: 'Making the file: {percent}%',
+  recAdminWholeStop: 'Cancel',
+  recAdminWholeReady: 'Download ({size})',
+  recAdminWholeUntil: 'waits until {time}',
+  recAdminWholeRemove: 'Remove the file',
   // «Вручну» and «Скопіювати опис для ШІ» of the recordings card (В-757, В-758)
   recAdminMFolder: "Recordings folder",
   recAdminMEnabled: "Recordings",

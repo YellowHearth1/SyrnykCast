@@ -1466,6 +1466,14 @@ export default {
   recAdminUntitled: 'Етер без назви',
   // The unit after a size, as in «2,8 ГБ».
   recAdminGigabytes: 'ГБ',
+  recAdminMegabytes: 'МБ',
+  recAdminWhole: 'Одним файлом',
+  recAdminWholeHint: '«Одним файлом» збирає запис для монтажу чи YouTube: відео без змін, звук AAC. Копія чекає на вас добу, а сам запис лишається.',
+  recAdminWholeMaking: 'Готую файл: {percent} %',
+  recAdminWholeStop: 'Скасувати',
+  recAdminWholeReady: 'Завантажити ({size})',
+  recAdminWholeUntil: 'чекає до {time}',
+  recAdminWholeRemove: 'Прибрати файл',
   // «Вручну» and «Скопіювати опис для ШІ» of the recordings card (В-757, В-758)
   recAdminMFolder: "Тека записів",
   recAdminMEnabled: "Записи",

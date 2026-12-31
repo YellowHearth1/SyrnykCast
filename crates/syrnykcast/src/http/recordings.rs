@@ -8,6 +8,7 @@ use super::{ApiError, ApiResult, require_owner, require_viewer};
 use crate::app::App;
 use crate::recordings::clips::{self, Refusal, Source};
 use crate::recordings::kept::{self, KeepRefusal, RemoveRefusal};
+use crate::recordings::whole::{self, WholeError, WholeState};
 use crate::recordings::{self, RecordingSettings};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
@@ -48,6 +49,10 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
             "/api/v1/admin/recordings/{id}",
             axum::routing::delete(remove),
         )
+        .route(
+            "/api/v1/admin/recordings/{id}/whole",
+            get(whole_state).post(make_whole).delete(remove_whole),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(app),
             super::require_watcher,
@@ -60,6 +65,7 @@ pub(super) fn file_routes(app: &Arc<App>) -> Router<Arc<App>> {
     Router::new()
         .route("/api/v1/recordings/{id}/parts/{part}", get(part_file))
         .route("/api/v1/recordings/{id}/cover", get(cover))
+        .route("/api/v1/admin/recordings/{id}/whole/file", get(whole_file))
         .route("/api/v1/rewind/parts/{part}", get(rewind_part))
         .route("/api/v1/rewind/window/{file}", get(rewind_window))
         .route("/api/v1/rewind/buffer/{file}", get(rewind_buffer))
@@ -490,6 +496,77 @@ async fn keep(
         return Err(ApiError::NotFound);
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+impl From<WholeError> for ApiError {
+    fn from(error: WholeError) -> Self {
+        match error {
+            WholeError::Missing => Self::NotFound,
+            WholeError::Internal(error) => error.into(),
+            other => Self::BadRequest(other.to_string()),
+        }
+    }
+}
+
+/// How the one file of a recording stands.
+async fn whole_state(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<WholeState>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(whole::state(&app, id)))
+}
+
+/// Joins the parts of a recording into one file, for an editor or YouTube.
+async fn make_whole(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<WholeState>> {
+    require_owner(&app, &headers).await?;
+    whole::start(&app, id).await?;
+    Ok(Json(whole::state(&app, id)))
+}
+
+/// Stops the joining or removes the ready file; the recording itself stays.
+async fn remove_whole(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<WholeState>> {
+    require_owner(&app, &headers).await?;
+    whole::remove(&app, id).await;
+    Ok(Json(whole::state(&app, id)))
+}
+
+/// The one file, with byte ranges and a tag, so the browser goes on with a broken download from
+/// where it stopped.
+async fn whole_file(
+    State(app): State<Arc<App>>,
+    mut headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Response> {
+    require_owner(&app, &headers).await?;
+    let WholeState::Ready { bytes, until_ms } = whole::state(&app, id) else {
+        return Err(ApiError::NotFound);
+    };
+    let tag =
+        HeaderValue::try_from(format!("\"{bytes}-{until_ms}\"")).map_err(|_| ApiError::Internal)?;
+    // The rest of a file made anew would not fit the beginning of the old one.
+    if headers.get(header::IF_RANGE).is_some_and(|had| had != tag) {
+        headers.remove(header::RANGE);
+    }
+    let path = whole::file(&app, id).ok_or(ApiError::NotFound)?;
+    let mut response = send_file(&path, &headers, "video/mp4").await?;
+    let given = response.headers_mut();
+    given.insert(header::ETAG, tag);
+    // The page gives the file its name, after the broadcast.
+    given.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment"),
+    );
+    Ok(response)
 }
 
 async fn remove(

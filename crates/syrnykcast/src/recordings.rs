@@ -9,6 +9,7 @@
 
 pub mod clips;
 pub mod kept;
+pub mod whole;
 
 use crate::app::{App, AppError};
 use serde::{Deserialize, Serialize};
@@ -139,6 +140,8 @@ pub struct RecordingControl {
     pub(crate) clips: clips::ClipJobs,
     /// Held while a recording's cover is made, one at a time.
     covers: tokio::sync::Mutex<()>,
+    /// Recordings joined into one file for the owner.
+    pub(crate) wholes: whole::Wholes,
 }
 
 /// One recording as the pages list it.
@@ -799,6 +802,7 @@ pub async fn remove(app: &App, id: i64) -> Result<bool, AppError> {
     let Some((_, path)) = find(app, id).await? else {
         return Ok(false);
     };
+    whole::remove(app, id).await;
     remove_folder(&path).await;
     app.db
         .run(move |db| db.execute("DELETE FROM recordings WHERE id = ?1", [id]))
@@ -850,6 +854,7 @@ pub fn plan_removal(
 /// # Errors
 /// Fails when the database fails.
 pub async fn cleanup(app: &App) -> Result<(), AppError> {
+    whole::tidy(app);
     cleanup_for(app, 0).await
 }
 
@@ -991,6 +996,8 @@ pub struct RecordingsView {
     pub used_bytes: u64,
     /// Number of recordings.
     pub count: usize,
+    /// Recordings joined into one file for the owner, ready or on their way.
+    pub wholes: std::collections::BTreeMap<i64, whole::WholeState>,
     /// What the clip buffer holds now: seconds and bytes; absent while it holds nothing.
     pub buffer: Option<BufferHeld>,
     /// Why the clip buffer holds nothing, in FFmpeg's or the codec's own words.
@@ -1102,6 +1109,7 @@ pub async fn view(app: &App) -> Result<RecordingsView, AppError> {
             .map(|r| u64::try_from(r.bytes).unwrap_or(0))
             .sum(),
         count: recordings.len(),
+        wholes: whole::all(app, recordings.iter().map(|r| r.id)),
     })
 }
 

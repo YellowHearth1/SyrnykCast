@@ -92,6 +92,19 @@ At the bottom of the card there is a list of recordings. **«Зберегти н
 the site deletes it neither by age nor when space runs short. **«Видалити»** (Delete) removes a recording at once, after
 confirmation; it cannot be brought back.
 
+## A recording as one file: for editing and YouTube
+
+The site keeps a recording in parts, with the sound as browsers send it (Opus), which not every video editor opens. Next
+to a recording in the **«Записи етерів»** (Stream recordings) card press **«Одним файлом»** (As one file): FFmpeg joins the
+parts without touching the video and turns the sound into AAC. It hardly loads the processor and takes as long as the disk
+needs to copy the file.
+
+- The ready file, **«Завантажити»** (Download), waits for a day, then the site removes it; the recording itself stays.
+- The copy takes as much space again as the recording. If less than **«Лишати вільними на диску»** (Keep free on the disk)
+  would remain, the site does not start it.
+- The browser goes on with a broken download from the same place.
+- Files are made one at a time, and only the owner can ask for them.
+
 ## Rewinding the stream
 
 While recordings are on, viewers can go back to any moment of a live stream (В-733). A stream timeline appears under the

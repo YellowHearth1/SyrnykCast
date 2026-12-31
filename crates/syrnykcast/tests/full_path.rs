@@ -6646,6 +6646,152 @@ async fn the_player_page_opens_only_in_frames_of_the_named_sites() {
     }
 }
 
+/// The owner takes a recording away as one file: the parts joined without touching the picture, the
+/// sound in the format editors open. Nobody else can, and the recording itself stays as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_gets_a_recording_as_one_file() {
+    let has = |program: &str| {
+        std::process::Command::new(program)
+            .arg("-version")
+            .output()
+            .is_ok()
+    };
+    if !has("ffmpeg") || !has("ffprobe") {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (viewer, _) = signed_in_viewer(&h, "olena").await;
+    let folder = h.app.config.data_dir.join("recordings/1700000000000");
+    std::fs::create_dir_all(&folder).unwrap();
+    // As the recorder writes them: H.264 with Opus, each part from its own zero.
+    for (part, seconds) in [("part-00000.mp4", "4"), ("part-00001.mp4", "3")] {
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error"])
+            .args(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+            .args(["-t", seconds, "-c:v", "libx264", "-preset", "ultrafast"])
+            .args(["-pix_fmt", "yuv420p", "-c:a", "libopus"])
+            .arg(folder.join(part))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+    let list = "part-00000.mp4,0.000000,4.000000\npart-00001.mp4,4.000000,7.000000\n";
+    std::fs::write(folder.join("parts.csv"), list).unwrap();
+    h.app
+        .db
+        .run(|db| {
+            db.execute_batch(
+                "INSERT INTO recordings (id, file, title, started_at, duration_ms, bytes, keep)
+                 VALUES (1, '1700000000000', 'Етер', 1700000000000, 7000, 10, 1),
+                        (2, '1700000000001', 'Без частин', 1700000000001, 0, 0, 1)",
+            )
+        })
+        .await
+        .unwrap();
+    let path = "/api/v1/admin/recordings/1/whole";
+    let file = "/api/v1/admin/recordings/1/whole/file";
+    assert_eq!(viewer.get(path).await.0, 403);
+    assert_eq!(viewer.post(path, json!({})).await.0, 403);
+    assert_eq!(viewer.get(file).await.0, 403);
+    assert_eq!(owner.get(path).await.1["state"], "none");
+    assert_eq!(owner.get(file).await.0, 404);
+    let empty = owner.post("/api/v1/admin/recordings/2/whole", json!({}));
+    assert_eq!(empty.await.0, 404);
+
+    // The space the owner keeps free stays free.
+    let mut settings = owner.get("/api/v1/admin/recordings").await.1["settings"].clone();
+    settings["min_free_gb"] = json!(100_000);
+    let saved = owner.put("/api/v1/admin/recordings", settings.clone());
+    assert_eq!(saved.await.0, 200);
+    let (status, refused) = owner.post(path, json!({})).await;
+    assert_eq!(status, 400, "{refused}");
+    assert!(refused.to_string().contains("замало місця"), "{refused}");
+    settings["min_free_gb"] = json!(1);
+    assert_eq!(owner.put("/api/v1/admin/recordings", settings).await.0, 200);
+
+    assert_eq!(owner.post(path, json!({})).await.0, 200);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let ready = loop {
+        let state = owner.get(path).await.1;
+        if state["state"] == "ready" {
+            break state;
+        }
+        assert_eq!(state["state"], "making", "{state}");
+        assert!(std::time::Instant::now() < deadline, "{state}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        owner.get("/api/v1/admin/recordings").await.1["wholes"]["1"],
+        ready
+    );
+    let whole = owner.raw(reqwest::Method::GET, file, None).await;
+    assert_eq!(whole.status(), 200);
+    assert_eq!(whole.headers()["content-disposition"], "attachment");
+    let tag = whole.headers()["etag"].to_str().unwrap().to_owned();
+    let bytes = whole.bytes().await.unwrap();
+    assert_eq!(Some(bytes.len() as u64), ready["bytes"].as_u64());
+    let saved = h.data_dir.join("saved.mp4");
+    std::fs::write(&saved, &bytes).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries"])
+        .args(["stream=codec_name,duration,nb_frames", "-of", "json"])
+        .arg(&saved)
+        .output()
+        .unwrap();
+    let probe: Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let (picture, sound) = (&probe["streams"][0], &probe["streams"][1]);
+    assert_eq!(picture["codec_name"], "h264", "{probe}");
+    assert_eq!(picture["nb_frames"], "210", "every picture of both parts");
+    assert_eq!(sound["codec_name"], "aac", "{probe}");
+    for stream in [picture, sound] {
+        let length: f64 = stream["duration"].as_str().unwrap().parse().unwrap();
+        assert!((length - 7.0).abs() < 0.1, "{probe}");
+    }
+
+    // A download that broke goes on, but never with the rest of another file.
+    let rest = |known: String| {
+        owner
+            .client
+            .get(format!("{}{file}", h.base))
+            .header("Cookie", owner.cookie_header())
+            .header("Range", "bytes=1000-")
+            .header("If-Range", known)
+            .send()
+    };
+    let part = rest(tag).await.unwrap();
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.bytes().await.unwrap(), bytes[1000..]);
+    assert_eq!(rest("\"other\"".into()).await.unwrap().status(), 200);
+
+    let (status, state) = owner.json(reqwest::Method::DELETE, path, None).await;
+    assert_eq!((status, &state["state"]), (200, &json!("none")));
+    assert_eq!(owner.get(file).await.0, 404);
+    assert!(folder.join("part-00001.mp4").is_file());
+
+    // What a stopped server left half-made goes away, and so does a file whose day is over.
+    let left = h.app.config.data_dir.join("recordings/whole");
+    for name in ["1.tmp", "1.txt", "7.mp4", "8.mp4"] {
+        std::fs::write(left.join(name), "x").unwrap();
+    }
+    let old = std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(left.join("7.mp4"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    syrnykcast::recordings::cleanup(&h.app).await.unwrap();
+    let names: Vec<_> = std::fs::read_dir(&left)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["8.mp4"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recording_has_a_cover_and_a_card_for_its_link() {
     let h = harness().await;

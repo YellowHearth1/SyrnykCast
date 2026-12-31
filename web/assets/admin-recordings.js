@@ -2,7 +2,7 @@
 // how long and how much to keep, the quality of the recording with an estimate of the space an
 // hour takes, the last minutes kept in memory for clips (В-119, В-122), the space and daily limit
 // of clips shown in the chat (В-121, В-142), and the list of recordings with «Keep» and «Delete».
-import { api, el } from './common.js';
+import { api, el, $ } from './common.js';
 import { card, check, commandRow, field, input, run } from './admin-ui.js';
 import { fill, language, t } from './i18n.js';
 import { aiReportButton } from './ai-report.js';
@@ -116,7 +116,47 @@ function qualityPart(view, quality) {
   return { node, read };
 }
 
-function listPart(recordings, refresh) {
+const WHOLE_MS = 2000;
+
+/** The recording as one file, for an editor or YouTube: made when asked, then waits a day for its owner. */
+function wholePart(recording, title, first) {
+  const box = el('div', { class: 'row' });
+  const path = `/api/v1/admin/recordings/${recording.id}/whole`;
+  const size = (bytes) => (bytes < GB ? `${number(bytes / 1e6, 0)} ${tr('megabytes')}` : `${number(bytes / GB)} ${tr('gigabytes')}`);
+  const button = (text, method) => el('button', { type: 'button', text, onclick: async () => {
+    const answer = await run(() => api(path, { method }), '');
+    if (answer) show(answer);
+  } });
+  let shown = '';
+  let timer = null;
+  const show = (state) => {
+    clearTimeout(timer);
+    if (state.state === 'making') timer = setTimeout(look, WHOLE_MS);
+    // Only the number changes while the file is made: the button stays under the pointer.
+    if (state.state === 'making' && shown === 'making') { $('.note', box).textContent = tr('wholeMaking', { percent: state.percent }); return; }
+    shown = state.state;
+    // A name every system can save: the title and the day of the stream.
+    const day = new Date(recording.started_at).toLocaleDateString('sv');
+    const name = `${`${title} ${day}`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')}.mp4`;
+    const parts = {
+      none: () => [button(tr('whole'), 'POST')],
+      making: () => [el('span', { class: 'note', text: tr('wholeMaking', { percent: state.percent }) }), button(tr('wholeStop'), 'DELETE')],
+      ready: () => [el('a', { href: `${path}/file`, download: name, text: tr('wholeReady', { size: size(state.bytes) }) }),
+        el('span', { class: 'note', text: tr('wholeUntil', { time: new Date(state.until_ms).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) }) }), button(tr('wholeRemove'), 'DELETE')],
+      failed: () => [el('span', { class: 'err', text: state.words }), button(tr('whole'), 'POST')],
+    };
+    box.replaceChildren(...parts[state.state]());
+  };
+  const look = async () => {
+    // Another section is open, or the list was drawn anew.
+    if (!box.isConnected) return;
+    try { show(await api(path)); } catch { timer = setTimeout(look, WHOLE_MS); }
+  };
+  show(first || { state: 'none' });
+  return box;
+}
+
+function listPart(recordings, wholes, refresh) {
   if (!recordings.length) return el('p', { class: 'note', text: tr('empty') });
   return el('ul', { class: 'recording-admin-list' }, ...recordings.map((recording) => {
     const title = recording.title || tr('untitled');
@@ -125,7 +165,7 @@ function listPart(recordings, refresh) {
     keep.title = tr('keepHint');
     keep.box.addEventListener('change', () => run(() => api(`/api/v1/admin/recordings/${recording.id}/keep`, { method: 'PUT', body: { keep: keep.box.checked } }), tr('saved')));
     return el('li', { class: 'row' },
-      el('div', { class: 'grow' }, el('a', { href: `/recordings?id=${recording.id}`, text: title }), el('small', { text: ` ${when} · ${number(recording.bytes / GB)} ${tr('gigabytes')}` })),
+      el('div', { class: 'grow' }, el('a', { href: `/recordings?id=${recording.id}`, text: title }), el('small', { text: ` ${when} · ${number(recording.bytes / GB)} ${tr('gigabytes')}` }), wholePart(recording, title, wholes[recording.id])),
       keep,
       el('button', { type: 'button', class: 'danger', text: tr('remove'), onclick: async () => {
         if (!confirm(tr('confirm', { title }))) return;
@@ -224,7 +264,8 @@ export function recordingsCard() {
       field(tr('clipLength'), clipLength, tr('clipLengthHint')),
       save,
       el('h3', { text: tr('list') }),
-      listPart(recordings, show),
+      recordings.length ? el('p', { class: 'note', text: tr('wholeHint') }) : null,
+      listPart(recordings, view.wholes, show),
     ].filter(Boolean));
   };
   show().catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
