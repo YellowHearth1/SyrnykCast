@@ -103,7 +103,8 @@ impl Peer {
             .unwrap();
     }
 
-    fn pump(&mut self) {
+    /// Does everything the library asks for now.
+    fn answer(&mut self) {
         loop {
             match self.rtc.poll_output().unwrap() {
                 Output::Timeout(_) => break,
@@ -130,6 +131,10 @@ impl Peer {
                 Output::Event(_) => {}
             }
         }
+    }
+
+    fn pump(&mut self) {
+        self.answer();
         for (proto, source, packet) in self.read() {
             let Ok(contents) = packet.as_slice().try_into() else {
                 continue;
@@ -143,6 +148,9 @@ impl Peer {
             self.rtc
                 .handle_input(Input::Receive(Instant::now(), receive))
                 .unwrap();
+            // After every packet: the end of the handshake and the first picture may come together,
+            // and without this the library had no keys for the picture yet and dropped it.
+            self.answer();
         }
         self.rtc
             .handle_input(Input::Timeout(Instant::now()))
