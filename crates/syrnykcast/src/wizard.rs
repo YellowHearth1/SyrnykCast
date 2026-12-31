@@ -215,12 +215,23 @@ pub fn ensure_config(path: &Path) -> std::io::Result<()> {
     )
 }
 
+/// The old domain that leads to `domain` since an earlier run. Left out of the next plan it would stop
+/// leading anywhere, though the owner only came to change a port.
+fn previous_domain(saved_plan: &str, domain: &str) -> Option<String> {
+    serde_json::from_str::<NetworkPlan>(saved_plan)
+        .ok()
+        .filter(|plan| plan.domain == domain && plan.validate().is_ok())
+        .and_then(|plan| plan.previous_domain)
+}
+
 fn current_values(path: &Path) -> Value {
     let Ok(config) = Config::load(path) else {
         return json!({});
     };
     let local = config.is_local_development();
+    let plan = std::fs::read_to_string(netplan::SAVED_PLAN).unwrap_or_default();
     json!({
+        "previous_domain": previous_domain(&plan, config.base_url.host_str().unwrap_or_default()),
         "domain": if local { String::new() } else { config.base_url.host_str().unwrap_or_default().to_owned() },
         "https_port": if local { 443 } else { config.base_url.port().unwrap_or(443) },
         "app_port": config.bind.port(),
@@ -1874,6 +1885,23 @@ pub fn network_apply(plan_path: &Path, firewall_only: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_domain_of_an_earlier_run_is_kept_for_the_same_site() {
+        let plan = |previous: &str| {
+            format!(
+                r#"{{"domain":"stream.example.ua","previous_domain":{previous},"https_port":443,"app_port":8080,"media_port":3478}}"#
+            )
+        };
+        let old = plan(r#""old.example.ua""#);
+        let kept = previous_domain(&old, "stream.example.ua");
+        assert_eq!(kept.as_deref(), Some("old.example.ua"));
+        assert_eq!(previous_domain(&old, "other.example.ua"), None);
+        assert_eq!(previous_domain(&plan("null"), "stream.example.ua"), None);
+        let damaged = plan(r#""old.example.ua { respond }""#);
+        assert_eq!(previous_domain(&damaged, "stream.example.ua"), None);
+        assert_eq!(previous_domain("", "stream.example.ua"), None);
+    }
 
     #[test]
     fn default_gateway_is_read_from_the_route_table() {

@@ -257,6 +257,10 @@ async fn prepare_first_run(app: &Arc<App>) -> Result<(), StartError> {
 
 /// Starts workers that live as long as the server.
 pub async fn start_background(app: &Arc<App>, background: Background) -> Result<(), AppError> {
+    // Before the services start: a change of the address is only told, never a reason not to start.
+    if let Err(error) = crate::address_change::note(app).await {
+        tracing::warn!(%error, "could not compare the site's address with the last one");
+    }
     tokio::spawn(crate::webhooks::run_worker(
         Arc::clone(app),
         background.webhook_jobs,

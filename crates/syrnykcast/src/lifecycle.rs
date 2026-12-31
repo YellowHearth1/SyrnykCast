@@ -10,7 +10,7 @@ use crate::crypto::random_id;
 use crate::webhooks::{Job, enqueue};
 use serde::Serialize;
 use serde_json::json;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 use syrnyk_bridge::now_ms;
 use syrnyk_media::{RelayStatus, relay::LayerStatus};
@@ -92,7 +92,18 @@ pub struct PublicStatus {
     /// The intermediary the site runs behind, such as `cloudflare` (В-738, В-739). Viewers see a
     /// note about it, and other sites and apps learn that what they send here passes through it.
     pub proxy: Option<&'static str>,
+    /// Which start of the server this is ([`RUN`]).
+    pub run: &'static str,
 }
+
+/// Another at each start of the server. The video of a viewer ends with the server that sent it, but the
+/// browser waits six seconds before it believes that. The page hears of the new server sooner, and by this
+/// knows that its video came from the old one. It says nothing else, not even when the server started.
+pub static RUN: LazyLock<String> = LazyLock::new(|| {
+    let mut run = random_id().unwrap_or_default();
+    run.truncate(8);
+    run
+});
 
 /// The bitrate, the frame rate and the number of viewers change by themselves every second, and each
 /// change went to everybody on the site: five hundred viewers cost the streamer's connection a
@@ -169,6 +180,7 @@ pub fn public_status(app: &App) -> PublicStatus {
         layers: relay.layers,
         audio_kbps: relay.audio_kbps,
         proxy: app.config.tunnel.provider.public_name(),
+        run: RUN.as_str(),
     }
 }
 
@@ -452,6 +464,7 @@ mod tests {
             }],
             audio_kbps: 96,
             proxy: None,
+            run: "",
         };
         assert_eq!(state.tell_at(None, now), Some(now));
         let told = Some((state.clone(), now));

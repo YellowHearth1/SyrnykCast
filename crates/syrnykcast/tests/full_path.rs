@@ -4694,6 +4694,80 @@ fn public_browser(h: &Harness) -> Browser {
     browser
 }
 
+/// В-753: a site that starts at another address lists the services it uses that know the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_address_lists_what_still_knows_the_old_one() {
+    const PATH: &str = "/api/v1/admin/address-change";
+    let h = harness_at(Some(PUBLIC_SITE)).await;
+    let code = std::fs::read_to_string(h.data_dir.join("setup-code")).unwrap();
+    let owner = Browser::new(&h.local);
+    let setup = json!({"code": code, "display_name": "Стример", "password": OWNER_PASSWORD});
+    assert_eq!(owner.post("/api/v1/setup", setup).await.0, 200);
+    configure_provider(&owner, "twitch").await;
+    let token = json!({"token": "00000000-0000-4000-8000-000000000000"});
+    assert_eq!(owner.put("/api/v1/admin/kofi", token).await.0, 200);
+
+    // The first start only remembers the address.
+    assert_eq!(owner.get(PATH).await.1["change"], Value::Null);
+    let summary = owner.get("/api/v1/admin/summary").await.1;
+    assert_eq!(summary["address_changed"], false);
+
+    // As if the last start had been at another domain.
+    let old = "https://old.example.ua";
+    h.app.save_setting("site_address", &old).await.unwrap();
+    syrnykcast::address_change::note(&h.app).await.unwrap();
+    let summary = owner.get("/api/v1/admin/summary").await.1;
+    assert_eq!(summary["address_changed"], true);
+    let change = owner.get(PATH).await.1["change"].clone();
+    assert_eq!(
+        (&change["from"], &change["to"]),
+        (&json!(old), &json!(PUBLIC_SITE))
+    );
+    let places: Vec<(&str, &str)> = change["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["id"].as_str().unwrap(),
+                item["address"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    // Only what this site uses: no GitHub, no Donatello, no programs, no other sites.
+    assert_eq!(
+        places,
+        [
+            (
+                "sign-in-twitch",
+                "https://stream.example.ua/auth/callback/twitch"
+            ),
+            (
+                "webhook-kofi",
+                "https://stream.example.ua/api/v1/kofi/webhook"
+            ),
+            ("obs", "https://stream.example.ua/whip"),
+            ("overlays", "https://stream.example.ua/scene"),
+        ]
+    );
+
+    // A tick stays over a restart; an unknown name changes nothing.
+    let (status, ticked) = owner.post(PATH, json!({"id": "obs", "done": true})).await;
+    assert_eq!(
+        (status, &ticked["change"]["items"][2]["done"]),
+        (200, &json!(true))
+    );
+    let unknown = json!({"id": "no-such-place", "done": true});
+    assert_eq!(owner.post(PATH, unknown).await.1, ticked);
+    syrnykcast::address_change::note(&h.app).await.unwrap();
+    assert_eq!(owner.get(PATH).await.1, ticked);
+
+    assert_eq!(public_browser(&h).get(PATH).await.0, 401);
+    let closed = owner.raw(reqwest::Method::DELETE, PATH, None).await;
+    assert_eq!(closed.status(), 200);
+    assert_eq!(owner.get(PATH).await.1["change"], Value::Null);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_public_site_is_set_up_only_from_this_computer() {
     let h = harness_at(Some(PUBLIC_SITE)).await;

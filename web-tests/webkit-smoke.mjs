@@ -1450,7 +1450,8 @@ async function obsScene(session) {
   await until('the wider chat', async () => js('return document.querySelector(".scene-chat").offsetWidth === 600;'));
   await measure('Висота', 400);
   await until('the lower chat', async () => js('return document.querySelector(".scene-chat").offsetHeight === 400;'));
-  check(await fieldValue('Згори') === 648, `a lower chat left its corner: ${await fieldValue('Згори')}`);
+  // The field follows a moment after the picture.
+  await until('the corner that a lower chat keeps', async () => await fieldValue('Згори') === 648);
   // The poll goes to a ready place, turned and larger; the goals are dragged with the mouse.
   await pick('votes');
   await setField('Розмір', 120);
@@ -1462,7 +1463,7 @@ async function obsScene(session) {
   await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [
     mouse('pointerMove', from.x, from.y), { type: 'pointerDown', button: 0 }, mouse('pointerMove', from.x + 60 * from.zoom, from.y + 60 * from.zoom),
     mouse('pointerMove', from.x + 140 * from.zoom, from.y + 160 * from.zoom), { type: 'pointerUp', button: 0 }] }] });
-  check(Math.abs(await fieldValue('Зліва') - 172) <= 14 && Math.abs(await fieldValue('Згори') - 192) <= 14, `the goals dragged to ${await fieldValue('Зліва')}, ${await fieldValue('Згори')}`);
+  await until('the goals where they were dragged', async () => Math.abs(await fieldValue('Зліва') - 172) <= 14 && Math.abs(await fieldValue('Згори') - 192) <= 14);
   await setField('Зліва', 180);
   await setField('Згори', 200);
   await new Promise((resolve) => setTimeout(resolve, 800));

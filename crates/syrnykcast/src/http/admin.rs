@@ -683,9 +683,10 @@ fn account_name(kind: AccountKind) -> &'static str {
 /// Numbers for the home page of the creator's panel.
 async fn summary(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     require_owner(&app, &headers).await?;
-    Ok(Json(serde_json::to_value(
-        crate::dashboard::summary(&app).await?,
-    )?))
+    let mut summary = serde_json::to_value(crate::dashboard::summary(&app).await?)?;
+    // Only then does the page load the list of what still knows the old address (В-753).
+    summary["address_changed"] = crate::address_change::unfinished(&app).await?.into();
+    Ok(Json(summary))
 }
 
 async fn overview(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
