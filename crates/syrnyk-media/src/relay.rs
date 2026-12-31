@@ -56,6 +56,9 @@ const MOST_TRACKS: usize = 8;
 const TIDY_EVERY: Duration = Duration::from_millis(20);
 /// The longest a session goes without a look at its clock, should it ask for none.
 const LONGEST_REST: Duration = Duration::from_secs(1);
+/// How long nothing comes from a connected OBS before viewers are told why the picture stands. The
+/// connection itself counts as lost only after some 14 seconds, for it may still come back.
+pub const SILENT_AFTER: Duration = Duration::from_secs(3);
 /// A forwarder's layer silent this long, while others come, counts as gone.
 const LAYER_GONE: Duration = Duration::from_secs(3);
 /// Keyframe requests sent to OBS at most this often per layer.
@@ -254,8 +257,12 @@ fn send_buffer_packets(strongest_kbps: u32) -> usize {
 /// Public state of the relay.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayStatus {
-    /// OBS is connected and sending.
+    /// OBS is connected.
     pub live: bool,
+    /// OBS is connected, but nothing has come from it for [`SILENT_AFTER`]: its network or computer
+    /// went away without a word, and the picture stands still.
+    #[serde(default)]
+    pub silent: bool,
     /// When the current broadcast started, Unix milliseconds.
     pub live_since_ms: Option<u64>,
     /// Connected viewers.
@@ -1100,6 +1107,8 @@ struct Relay {
     actions: VecDeque<Action>,
     next_id: u64,
     live_since_ms: Option<u64>,
+    /// When the last picture or sound came from OBS, or OBS connected.
+    last_heard: Instant,
     last_stats: Instant,
     next_deadline: Instant,
     /// When the TCP connections are looked at next; see [`TCP_POLL`].
@@ -1240,6 +1249,7 @@ impl Relay {
             actions: VecDeque::new(),
             next_id: 1,
             live_since_ms: None,
+            last_heard: Instant::now(),
             last_stats: Instant::now(),
             next_deadline: Instant::now(),
             next_tcp: Instant::now(),
@@ -1615,6 +1625,7 @@ impl Relay {
         while let Some(action) = self.actions.pop_front() {
             match action {
                 Action::Frame(frame) => {
+                    self.last_heard = Instant::now();
                     self.deliver(&frame);
                     wrote = true;
                 }
@@ -1903,7 +1914,10 @@ impl Relay {
             self.end_restreams();
         }
         match (live, self.live_since_ms) {
-            (true, None) => self.live_since_ms = Some(unix_ms()),
+            (true, None) => {
+                self.live_since_ms = Some(unix_ms());
+                self.last_heard = now;
+            }
             (false, Some(_)) => self.live_since_ms = None,
             _ => {}
         }
@@ -1994,6 +2008,7 @@ impl Relay {
             .collect();
         let status = RelayStatus {
             live,
+            silent: live && self.last_heard.elapsed() >= SILENT_AFTER,
             live_since_ms: self.live_since_ms,
             viewers: self
                 .sessions
@@ -2291,6 +2306,41 @@ mod tests {
         };
         assert!(matches!(answer(&more), Err(RelayError::BadOffer)));
         assert!(answer(&offer).is_ok());
+    }
+
+    /// A picture that stands still because OBS went away without a word is told from a broadcast that
+    /// goes on, long before the connection itself counts as lost.
+    #[test]
+    fn a_silent_broadcaster_is_noticed_before_its_connection_ends() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, told) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: socket.local_addr().unwrap(),
+            announce: SocketAddr::from(([198, 51, 100, 7], 3478)),
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        relay.last_heard = Instant::now() - SILENT_AFTER;
+        relay.housekeeping();
+        assert!(!told.borrow().silent, "nobody broadcasts");
+        relay
+            .start_session(
+                Role::Publisher,
+                &broadcaster_offer(),
+                QualityChoice::High,
+                None,
+            )
+            .unwrap();
+        relay.sessions[0].connected = true;
+        relay.housekeeping();
+        let state = told.borrow().clone();
+        assert!(state.live && !state.silent, "it has just connected");
+        relay.last_heard = Instant::now() - SILENT_AFTER;
+        relay.housekeeping();
+        let state = told.borrow().clone();
+        assert!(state.live && state.silent);
     }
 
     /// Anybody may open the player, and whoever has a connection can check its path from any number

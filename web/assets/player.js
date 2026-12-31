@@ -33,6 +33,9 @@ export class Player {
     this.unplayable = null;
     // What the player found out by itself and says until it passes; the page's own note is `notice`.
     this.trouble = '';
+    // OBS is connected, but nothing comes from it and the picture stands; and the last words of `show`.
+    this.silent = false;
+    this.said = '';
     this.pc = null;
     // The try to connect that is on its way; another one, or a stop, ends it.
     this.attempt = null;
@@ -65,12 +68,18 @@ export class Player {
 
   setLive(live, returning = false) {
     this.frame?.classList.toggle('offline', !live);
+    // The connection stays while OBS is silent, so the picture goes on the moment OBS is heard again.
+    const silent = live && returning;
+    if (silent !== this.silent) { this.silent = silent; this.show(this.said); }
     if (live && !this.wanted) { this.wanted = true; this.failures = 0; this.fellBack = false; this.forgetDecoder(); this.connect(); }
     if (!live) { this.wanted = false; this.fellBack = false; this.stop(); this.show(t(returning ? 'returning' : 'waiting')); }
   }
 
   show(text) {
-    const shown = text || this.trouble || this.notice || '';
+    this.said = text;
+    // Somebody who went back in the recording watches another picture, and that one moves.
+    const silent = this.silent && !this.away ? t('returning') : '';
+    const shown = text || silent || this.trouble || this.notice || '';
     this.message.textContent = shown;
     this.message.hidden = !shown;
   }
@@ -216,6 +225,7 @@ export class Player {
   setAway(away) {
     if (this.away === away) return;
     this.away = away;
+    if (this.silent) this.show(this.said);
     if (away) this.video.pause();
     else this.video.play().catch(() => {});
     this.sendQuality();
