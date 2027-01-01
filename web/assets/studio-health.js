@@ -48,6 +48,9 @@ export function healthProblems(status, now = Date.now(), bFrames = doorBFrames) 
   if (strongest?.fps && strongest.fps < FEW_FRAMES) {
     problems.push(`Лише ${strongest.fps} кадрів за секунду: OBS не встигає кодувати або мережа губить пакети.`);
   }
+  if (strongest?.keyframe_s) {
+    problems.push(`Повний кадр (ключовий) надходить лише раз на ${strongest.keyframe_s} с. Після втрати пакетів картинка в глядачів стоїть аж до наступного. В OBS: Налаштування → Вивід → Режим виводу «Розширений» → «Інтервал ключових кадрів»: 1 с.`);
+  }
   const codec = strongest?.codec;
   if (codec && !EVERY_BROWSER.includes(codec)) {
     problems.push(`Кодек ${CODEC_NAMES[codec] || codec} відтворюють не всі браузери. Для всіх глядачів надійніший H.264.`);

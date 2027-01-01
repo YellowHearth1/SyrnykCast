@@ -78,6 +78,7 @@ pub mod netguard;
 pub mod netplan;
 pub mod nudity;
 pub mod oauth;
+pub mod obs_door;
 pub mod one_request;
 pub mod own_site;
 pub mod owner_link;

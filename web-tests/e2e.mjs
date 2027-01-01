@@ -82,6 +82,11 @@ async function testAddressChange(page) {
   await card.waitFor();
   check(await card.locator('input[readonly]').count() === 3, 'the card does not show the three addresses');
   check(await card.locator('a[href="https://dev.twitch.tv/console/apps"]').count() === 1, 'no link to the application on Twitch');
+  const asked = ['silent', 'no_name'];
+  await page.route('**/api/v1/admin/address-change/check', (route) => route.fulfill({ json: { reach: { to: asked.shift(), from: 'here' } } }));
+  await card.locator('button', { hasText: 'Перевірити обидві адреси' }).click();
+  await card.locator('.err', { hasText: 'з телефона без Wi-Fi' }).waitFor();
+  check(await card.locator('.good').count() === 1, 'the old address that leads here is not called fine');
   await page.screenshot({ path: join(results, 'admin-address-change.png'), fullPage: true });
   await card.getByLabel('OBS: трансляція').check();
   await card.locator('button', { hasText: 'лишилося 2' }).waitFor();
@@ -90,6 +95,7 @@ async function testAddressChange(page) {
   await card.waitFor({ state: 'detached' });
   await page.unroute('**/api/v1/admin/summary');
   await page.unroute('**/api/v1/admin/address-change');
+  await page.unroute('**/api/v1/admin/address-change/check');
 }
 
 async function testWizard(browser) {

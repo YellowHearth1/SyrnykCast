@@ -19,6 +19,11 @@ fn has_ffmpeg() -> bool {
 
 /// FFmpeg sending a few seconds of test picture and sound, as OBS would.
 fn broadcaster(port: u16, key: &str) -> std::process::Child {
+    broadcaster_with(port, key, "30")
+}
+
+/// The same with a keyframe every so many frames.
+fn broadcaster_with(port: u16, key: &str, keyframes: &str) -> std::process::Child {
     Command::new("ffmpeg")
         .args([
             "-hide_banner",
@@ -40,7 +45,7 @@ fn broadcaster(port: u16, key: &str) -> std::process::Child {
             "-tune",
             "zerolatency",
             "-g",
-            "30",
+            keyframes,
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -241,6 +246,48 @@ impl Viewer {
             .handle_input(Input::Timeout(std::time::Instant::now()))
             .unwrap();
     }
+}
+
+/// OBS left to itself makes a keyframe in 250 frames, so the first one must not be lost while the bridge
+/// still connects: viewers would wait eight seconds for the next. Here there is no next one at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broadcast_begins_with_its_first_keyframe() {
+    if !has_ffmpeg() {
+        eprintln!("no FFmpeg here; skipped");
+        return;
+    }
+    let probe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = probe.local_addr().unwrap();
+    drop(probe);
+    let relay = syrnyk_media::MediaRelay::start(syrnyk_media::RelayConfig {
+        bind: address,
+        announce: address,
+        announce_local: None,
+        max_viewers: 4,
+    })
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rtmp_port = listener.local_addr().unwrap().port();
+    let mut ffmpeg = broadcaster_with(rtmp_port, "sekret-123", "3000");
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let ingest = ingest::accept(socket, |key| key == "sekret-123")
+        .await
+        .unwrap();
+    let mut status = relay.status();
+    let picture =
+        status.wait_for(|status| status.layers.first().is_some_and(|one| one.height == 360));
+    let (forwarded, picture) = tokio::join!(
+        syrnyk_media::rtmp::bridge::forward(ingest, &relay, None, None),
+        tokio::time::timeout(Duration::from_secs(10), picture)
+    );
+    assert!(picture.is_ok(), "the first keyframe was lost");
+    let forwarded = forwarded.unwrap();
+    assert_eq!(forwarded.dropped, 0, "{forwarded:?}");
+    assert!(forwarded.pictures >= 85, "{forwarded:?}");
+    let _ = ffmpeg.wait();
 }
 
 /// The relay announces an address viewers outside reach (here one that leads nowhere) and the

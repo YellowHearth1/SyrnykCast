@@ -59,6 +59,18 @@ While the tunnel is open, the address `http://localhost:8081` works in your brow
 
 ## OBS does not connect
 
+OBS says only that it cannot connect, and the site shows the reason: open the **studio** and start streaming in OBS.
+In a few seconds the card **“OBS did not connect”** appears there; the owner and the helpers see it.
+
+- **A wrong key.** Paste the key again, without spaces. If you were not starting anything at that time, it was a
+  stranger: without the right key they start no stream, and there is nothing to do.
+- **The video did not reach the server.** The card names the UDP port. Open it in the firewall of the server, and at home
+  forward it on the router too. In Docker it is UDP 8189.
+- **The encrypted connection was not made.** Start streaming again, update OBS to version 30 or newer, and turn off a VPN
+  or an antivirus while you check.
+
+If there is no card, OBS did not reach the site at all:
+
 - Check that the service in OBS is exactly **WHIP**, and the address ends with `/whip`.
 - Paste the key again, without spaces. If you made a new one, the old one no longer works.
 - Look at the server log: `docker compose logs --tail 50 syrnykcast`.

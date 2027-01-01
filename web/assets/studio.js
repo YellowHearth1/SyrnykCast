@@ -225,6 +225,7 @@ async function main() {
     onConnection: (event) => { connections.set(event.platform, event); showConnections(); },
     onEvent: (event) => {
       if (event.t === 'requests_changed') loadRequests();
+      else if (event.t === 'obs_door') import('./studio-obs.js').then((module) => module.showObsTrouble(event.trouble, me.viewer)).catch(() => {});
       // A tomato a viewer threw at the stream (В-581): the streamer sees who threw it here.
       else if (event.t === 'tomato') chat.showNotice(`\u{1F345} Помідор від ${event.throw.name}`);
     },

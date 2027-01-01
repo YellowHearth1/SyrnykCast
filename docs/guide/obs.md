@@ -99,7 +99,8 @@ server is getting video, the tick appears by itself.
 
 During the stream the **«Що отримують глядачі»** (What viewers get) card in the studio shows each quality (size, frames
 a second, bitrate, codec) and the sound. It warns when no sound arrives, when there are fewer than 20 frames a second, when
-not every browser plays the codec, and, for the owner, when a broadcast over RTMP has B-frames.
+not every browser plays the codec, when a full frame (a keyframe) comes less often than every 3 seconds, and, for the owner,
+when a broadcast over RTMP has B-frames.
 
 ### A rehearsal: check without viewers
 

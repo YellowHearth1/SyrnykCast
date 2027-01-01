@@ -29,6 +29,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 /// Pictures waiting for the sending thread; about four seconds at 60 frames a second.
 const QUEUE: usize = 256;
+/// Pictures kept while the relay accepts the link, which takes a fraction of a second.
+const EARLY: usize = QUEUE / 2;
 /// The longest the sending thread sleeps when WebRTC asks for nothing sooner, so it notices that
 /// the broadcast ended.
 const LONGEST_WAIT: Duration = Duration::from_millis(250);
@@ -59,7 +61,7 @@ pub enum BridgeError {
 pub struct Forwarded {
     /// Pictures handed to the relay.
     pub pictures: u64,
-    /// Pictures dropped because the link fell behind or had not started yet.
+    /// Pictures dropped because the link fell behind or was slow to start.
     pub dropped: u64,
     /// Sound frames dropped because FFmpeg fell behind.
     pub dropped_sound: u64,
@@ -229,6 +231,9 @@ where
     let mut aac: Option<AacConfig> = None;
     let mut to_ffmpeg: Option<tokio::sync::mpsc::Sender<Vec<u8>>> = None;
     let mut waiting_for_keyframe = true;
+    // The broadcast begins with a keyframe, and the next one may be eight seconds away: the pictures that
+    // come before the link is there wait for it.
+    let mut early: Vec<Sample> = Vec::new();
     let mut forwarded = Forwarded::default();
     let result = loop {
         let media = match ingest.next().await {
@@ -301,7 +306,7 @@ where
             }
             forwarded.b_frames = true;
         }
-        if !connected.load(Ordering::Relaxed) || (waiting_for_keyframe && !tag.keyframe) {
+        if waiting_for_keyframe && !tag.keyframe {
             forwarded.dropped += 1;
             continue;
         }
@@ -321,19 +326,39 @@ where
             captured: clock.at(shown),
             data,
         };
-        match samples.try_send(Item::Send(sample)) {
-            Ok(()) => {
-                waiting_for_keyframe = false;
-                forwarded.pictures += 1;
+        if !connected.load(Ordering::Relaxed) {
+            if tag.keyframe || early.len() == EARLY {
+                forwarded.dropped += early.len() as u64;
+                early.clear();
             }
-            // The link fell behind: drop pictures until the next keyframe, which decodes alone.
-            Err(TrySendError::Full(_)) => {
-                waiting_for_keyframe = true;
+            waiting_for_keyframe = early.is_empty() && !tag.keyframe;
+            if waiting_for_keyframe {
                 forwarded.dropped += 1;
+            } else {
+                early.push(sample);
             }
-            Err(TrySendError::Disconnected(_)) => {
-                break Err(BridgeError::Link("the relay closed the link".into()));
+            continue;
+        }
+        // What starts here decodes: a keyframe, or what follows one.
+        waiting_for_keyframe = false;
+        let mut closed = false;
+        for sample in early.drain(..).chain([sample]) {
+            if waiting_for_keyframe {
+                forwarded.dropped += 1;
+                continue;
             }
+            match samples.try_send(Item::Send(sample)) {
+                Ok(()) => forwarded.pictures += 1,
+                // The link fell behind: drop pictures until the next keyframe, which decodes alone.
+                Err(TrySendError::Full(_)) => {
+                    waiting_for_keyframe = true;
+                    forwarded.dropped += 1;
+                }
+                Err(TrySendError::Disconnected(_)) => closed = true,
+            }
+        }
+        if closed {
+            break Err(BridgeError::Link("the relay closed the link".into()));
         }
     };
     drop(samples);

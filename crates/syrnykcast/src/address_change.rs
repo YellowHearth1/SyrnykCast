@@ -4,12 +4,16 @@
 //! call the one the owner once pasted there, and OBS opens its sources where it was told to. After a
 //! change of the domain all of them stand still without a word. The site cannot change them, but it knows
 //! which of them it uses, so the panel lists exactly those with the new addresses, until the owner ticks
-//! them off. Nothing is sent anywhere.
+//! them off. Nothing is sent anywhere. On the owner's press the site also asks at both addresses who answers
+//! there, so a name that leads elsewhere is seen before viewers find out.
 
 use crate::app::{App, AppError};
+use crate::lifecycle::RUN;
+use crate::netguard::{check_public_url, is_public_ip, read_json};
 use crate::oauth;
 use serde::{Deserialize, Serialize};
 use syrnyk_bridge::now_ms;
+use url::Url;
 
 /// The address the site had at its last start.
 const SEEN_KEY: &str = "site_address";
@@ -236,6 +240,91 @@ pub async fn tick(app: &App, id: &str, done: bool) -> Result<(), AppError> {
 /// Fails on database errors.
 pub async fn finish(app: &App) -> Result<(), AppError> {
     app.save_setting(CHANGE_KEY, &None::<Change>).await
+}
+
+/// What answers at one of the site's addresses, as this computer sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    /// This very server, perhaps after a redirect.
+    Here,
+    /// Another site, or another server of the same site.
+    Elsewhere,
+    /// The name leads nowhere: no record, or the record is too new.
+    NoName,
+    /// The name leads into a home network, where nobody comes from outside.
+    Home,
+    /// The certificate is missing, too old or somebody else's.
+    Certificate,
+    /// Nothing answered. Some routers do not let a computer behind them come in by its own outside address.
+    Silent,
+}
+
+/// Who answers at the two addresses after a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Reach {
+    /// The new address.
+    pub to: Answer,
+    /// The old one, which should lead to the new one.
+    pub from: Answer,
+}
+
+/// Asks at the new address and at the old one who answers there.
+///
+/// # Errors
+/// Fails on database errors.
+pub async fn reach(app: &App) -> Result<Option<Reach>, AppError> {
+    let Some(change) = load(app).await? else {
+        return Ok(None);
+    };
+    let (to, from) = tokio::join!(
+        who_answers(app, app.config.base_url.clone()),
+        who_answers(app, Url::parse(&change.from).ok())
+    );
+    Ok(Some(Reach { to, from }))
+}
+
+/// Who answers at a public address; the guarded client goes nowhere else.
+async fn who_answers(app: &App, origin: impl Into<Option<Url>>) -> Answer {
+    let Some(origin) = origin.into().filter(|url| check_public_url(url).is_ok()) else {
+        return Answer::Home;
+    };
+    let host = origin.host_str().unwrap_or_default().to_owned();
+    match tokio::net::lookup_host((host, 443)).await {
+        Err(_) => return Answer::NoName,
+        Ok(mut found) => {
+            if !found.any(|address| is_public_ip(address.ip())) {
+                return Answer::Home;
+            }
+        }
+    }
+    ask(app.guarded.inner(), &origin).await
+}
+
+/// Reads the site's state at `origin`. Every start of the server has a name of its own there, so another
+/// site behind the same name is told apart from this one.
+pub async fn ask(client: &reqwest::Client, origin: &Url) -> Answer {
+    #[derive(Deserialize)]
+    struct Status {
+        run: String,
+    }
+    let Ok(url) = origin.join("/api/v1/status") else {
+        return Answer::Elsewhere;
+    };
+    match client.get(url).send().await {
+        Ok(response) => match read_json::<Status>(response).await {
+            Ok(status) if status.run == RUN.as_str() => Answer::Here,
+            _ => Answer::Elsewhere,
+        },
+        Err(error) if speaks_of_certificate(&error) => Answer::Certificate,
+        Err(_) => Answer::Silent,
+    }
+}
+
+/// The client hides why a connection failed deep inside; a refused certificate is told apart by its words.
+fn speaks_of_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |error| error.source())
+        .any(|error| error.to_string().contains("certificate"))
 }
 
 #[cfg(test)]

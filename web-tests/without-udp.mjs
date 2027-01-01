@@ -89,10 +89,12 @@ try {
   await page.goto(base);
   await until('the picture', async () => (await facts(page)).frames > 0, SOON * 1000);
   const waited = Date.now() - asked;
+  // On a busy computer the browser names the chosen way a moment after the first picture.
+  await until('the way the video comes', async () => (await facts(page)).way, SOON * 1000);
   const before = await facts(page);
   await page.waitForTimeout(WATCHED * 1000);
   const after = await facts(page);
-  check(before.way === 'tcp' && after.way === 'tcp', `the video comes over ${after.way}`);
+  check(before.way === 'tcp' && after.way === 'tcp', `the video comes over ${before.way}, then ${after.way}`);
   check(dropped > 0, 'the browser did not try UDP: the door was not in the way');
   // A test picture has 30 frames a second; a slow computer may show fewer.
   check(after.frames - before.frames >= WATCHED * 10, `${after.frames - before.frames} frames in ${WATCHED} s`);

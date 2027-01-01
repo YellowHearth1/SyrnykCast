@@ -34,10 +34,16 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.
+- **A clip from a recording** begins and ends where you chose. Before, when OBS makes keyframes rarely, it began some seconds
+  earlier, and its end was missing by as much.
 - **Chapters of a recording:** a new game begins one by itself, and the streamer marks a moment with a button in the
   Studio or `/marker` in the chat.
 - **Keys for the player,** as on other video sites: pause, sound, full screen, 10 seconds back and forward.
 - **A recording as one file** for an editor or YouTube: the parts joined, the sound AAC.
+- **Rare keyframes:** the Studio says when OBS makes one only every few seconds: after a loss of packets the picture of the
+  viewers stands until the next one. One field in OBS puts it right. A stream over RTMP now begins with the first such
+  frame and not with the second.
+- **Why OBS did not connect:** the Studio says that the key is wrong or which UDP port is closed, and what to do about it.
 - **A rehearsal:** the Studio shows the picture and the sound from OBS before the start, and viewers, notifications and
   recordings do not; then one press opens the same stream to everyone.
 - **The player on other sites:** the owner names the sites, and they show the stream in a frame. A small frame takes a
@@ -80,7 +86,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A viewer's new address** (the router reconnected, the phone went from Wi-Fi to mobile): the video returns within a few
   seconds. Before, the page could wait for an answer on a dead connection until somebody reloaded it.
 - **A new domain:** the panel shows which services still have the site's old address (sign-in, donations, OBS) with the
-  new ones to copy. The setup wizard leads visitors of the old domain to the new one by itself.
+  new ones to copy, and a button checks that both domains lead to the site. The setup wizard leads visitors of the old
+  domain to the new one by itself.
 - **A restart of the server** under a broadcast, as for an update: the picture is back in two or three seconds instead of ten.
 - **A phone whose storage is full** no longer leaves the site without styles and code: files reach the page even when there
   is no room to keep them.

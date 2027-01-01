@@ -29,6 +29,10 @@ test('few frames and a codec not every browser plays are named', () => {
   assert.match(codec, /AV1/);
 });
 
+test('rare keyframes are named with the place in OBS to change them', () => {
+  assert.match(healthProblems(live({ layers: [{ height: 1080, fps: 30, kbps: 6000, codec: 'h264', keyframe_s: 8 }] }), 60_000)[0], /раз на 8 с.*Інтервал ключових кадрів/);
+});
+
 test('B-frames over RTMP come first when the owner\'s door saw them', () => {
   assert.match(healthProblems(live(), 60_000, true)[0], /B-кадри/);
   assert.deepEqual(healthProblems(live(), 60_000, false), []);

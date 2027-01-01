@@ -349,9 +349,15 @@ async function seekTo(page, seconds) {
   }, seconds);
 }
 
+/** The complete parts of the recording: their addresses, and the number of one. */
+const PARTS = '**/api/v1/rewind/parts/*';
+const partNumber = (url) => Number(/\/rewind\/parts\/(\d+)$/.exec(url)?.[1] ?? -1);
+
 async function goBack(browser, label, { checkExtras = false, ...options }) {
   const context = await browser.newContext({ locale: 'uk-UA', ...options });
   const page = await context.newPage();
+  const taken = new Set();
+  page.on('request', (request) => taken.add(partNumber(request.url())));
   watchConsole(page, `${engineName} ${label}`, problems);
   await page.goto(base);
   await untilSeen('the live picture', async () => {
@@ -389,28 +395,33 @@ async function goBack(browser, label, { checkExtras = false, ...options }) {
   });
   check(overlaps.length === 0, `player buttons overlap: ${overlaps.join(', ')}`);
   // Pause while a complete part is still on its way, as over a slow network: it comes and stays paused.
-  // The page has not shown this part yet: the data of the first one the browser may still hold, and then
-  // nothing is on its way.
-  let send = null, asked = false;
+  // The page has not asked for this part yet: what it once played the browser may still hold, and then
+  // nothing is on its way. A new part is ready every ten seconds.
+  let send = null, asked = false, wanted = -1;
   const held = new Promise((resolve) => { send = resolve; });
-  const part = '**/api/v1/rewind/parts/1';
-  await page.route(part, async (route) => { asked = true; await held; await route.continue(); });
-  await untilSeen('the second part asked for', async () => {
-    const second = (await rewindState()).parts[1];
+  await page.route(PARTS, async (route) => {
+    if (partNumber(route.request().url()) === wanted) { asked = true; await held; }
+    await route.continue();
+  });
+  await untilSeen('a part not played yet asked for', async () => {
+    const { parts } = await rewindState();
+    if (!asked) wanted = parts.findIndex((_, number) => !taken.has(number));
     // The page learns of a new part a moment later than the server has it.
-    if (second && !asked) { await seekTo(page, second.start + 2); await page.waitForTimeout(400); }
-    return [asked, { second, now: await playerState(page) }];
+    if (wanted >= 0 && !asked) { await seekTo(page, parts[wanted].start + 2); await page.waitForTimeout(400); }
+    return [asked, { wanted, taken: [...taken], now: await playerState(page) }];
   }, 40_000);
   await page.locator('#player').hover();
   const button = page.locator('#rewind-play');
-  check(await button.getAttribute('aria-label') === 'Пауза', `the button while the part is on its way: ${await button.getAttribute('aria-label')}`);
+  // The name also tells the key, «Пауза (K)».
+  const named = async () => button.getAttribute('aria-label');
+  check((await named()).startsWith('Пауза'), `the button while the part is on its way: ${await named()}`);
   await button.click();
-  check(await button.getAttribute('aria-label') !== 'Пауза', 'the pause is seen at once');
+  check(!(await named()).startsWith('Пауза'), 'the pause is seen at once');
   send();
-  await untilSeen('the part that came paused', async () => { const seen = await playerState(page); return [seen.src.endsWith('/parts/1') && seen.ready >= 2 && Math.abs(seen.at - 2) < 0.5, seen]; });
+  await untilSeen('the part that came paused', async () => { const seen = await playerState(page); return [partNumber(seen.src) === wanted && seen.ready >= 2 && Math.abs(seen.at - 2) < 0.5, { wanted, ...seen }]; });
   await page.waitForTimeout(500);
   check((await playerState(page)).paused, 'the part began to play though it was paused on its way');
-  await page.unroute(part);
+  await page.unroute(PARTS);
   // Then move to minutes no complete part holds yet: the live window through the media source. A paused
   // recording stays paused where it is moved to.
   let target = 0;

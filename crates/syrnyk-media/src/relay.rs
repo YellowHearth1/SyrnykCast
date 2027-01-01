@@ -59,8 +59,18 @@ const LONGEST_REST: Duration = Duration::from_secs(1);
 /// How long nothing comes from a connected OBS before viewers are told why the picture stands. The
 /// connection itself counts as lost only after some 14 seconds, for it may still come back.
 pub const SILENT_AFTER: Duration = Duration::from_secs(3);
+/// A broadcaster let in this long ago whose connection is still not there does not come through; an
+/// ordinary one takes a fraction of a second.
+const NO_WAY_AFTER: Duration = Duration::from_secs(5);
+/// How long the streamer is told of it: later it is about another evening.
+const NO_WAY_TOLD: Duration = Duration::from_secs(10 * 60);
 /// A forwarder's layer silent this long, while others come, counts as gone.
 const LAYER_GONE: Duration = Duration::from_secs(3);
+/// Keyframes this far apart make themselves felt: after a loss the picture stands until the next one,
+/// and OBS does not make one when asked. Left to itself it makes one in 250 frames.
+const RARE_KEYFRAMES: Duration = Duration::from_secs(3);
+/// How long the streamer is still told of rare keyframes after the last long pause between them.
+const RARE_TOLD: Duration = Duration::from_secs(60);
 /// Keyframe requests sent to OBS at most this often per layer.
 const KEYFRAME_REQUEST_GAP: Duration = Duration::from_secs(1);
 /// Memory limit for frames kept so new viewers start instantly. A longer stretch since the last
@@ -170,6 +180,9 @@ pub struct LayerStatus {
     /// other codecs.
     #[serde(default)]
     pub profile: String,
+    /// Whole seconds between keyframes when they are rare ([`RARE_KEYFRAMES`] or more apart), else 0.
+    #[serde(default)]
+    pub keyframe_s: u32,
 }
 
 /// A codec's name as browsers write it after `video/`.
@@ -254,6 +267,16 @@ fn send_buffer_packets(strongest_kbps: u32) -> usize {
         .clamp(MIN_SEND_BUFFER_PACKETS, MAX_SEND_BUFFER_PACKETS)
 }
 
+/// A broadcaster that was let in and never connected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoWay {
+    /// When it asked, Unix milliseconds.
+    pub at_ms: u64,
+    /// Packets did come from it, but no encrypted connection followed; `false` when nothing came at all,
+    /// as through a closed port.
+    pub heard: bool,
+}
+
 /// Public state of the relay.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayStatus {
@@ -263,6 +286,9 @@ pub struct RelayStatus {
     /// went away without a word, and the picture stands still.
     #[serde(default)]
     pub silent: bool,
+    /// The last broadcaster that did not come through; `None` once one did, or after a while.
+    #[serde(default)]
+    pub no_way: Option<NoWay>,
     /// When the current broadcast started, Unix milliseconds.
     pub live_since_ms: Option<u64>,
     /// Connected viewers.
@@ -1062,6 +1088,37 @@ fn drive(
     }
 }
 
+/// How far apart the keyframes of a layer come.
+#[derive(Default)]
+struct KeyframeGaps {
+    last: Option<Instant>,
+    /// The pause before the last one.
+    before: Duration,
+    /// The usual pause in whole seconds, when it is long, and when that was last seen.
+    rare: Option<(u64, Instant)>,
+}
+
+impl KeyframeGaps {
+    fn came(&mut self, now: Instant) {
+        let gap = self
+            .last
+            .replace(now)
+            .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+        // One long pause may be a break on the way; two in a row are how OBS is set up.
+        let usual = gap.min(std::mem::replace(&mut self.before, gap));
+        if usual >= RARE_KEYFRAMES {
+            let seconds = (usual + Duration::from_millis(500)).as_secs();
+            self.rare = Some((seconds, now));
+        }
+    }
+
+    fn rare_seconds(&self, now: Instant) -> u32 {
+        self.rare
+            .filter(|(_, at)| now.saturating_duration_since(*at) < RARE_TOLD)
+            .map_or(0, |(seconds, _)| u32::try_from(seconds).unwrap_or(u32::MAX))
+    }
+}
+
 /// Frames since the last keyframe of one layer, for instant start.
 #[derive(Default)]
 struct LayerState {
@@ -1081,6 +1138,7 @@ struct LayerState {
     sender: Option<(SystemTime, MediaTime)>,
     /// When the layer's last picture came.
     last_frame: Option<Instant>,
+    keyframes: KeyframeGaps,
 }
 
 impl LayerState {
@@ -1093,6 +1151,7 @@ impl LayerState {
         self.window_frames += 1;
         self.params = Some(frame.params);
         if frame.keyframe {
+            self.keyframes.came(frame.network_time);
             self.cache.clear();
             self.cached_bytes = 0;
             if frame.params.spec().codec == Codec::H264
@@ -1137,6 +1196,8 @@ struct Relay {
     live_since_ms: Option<u64>,
     /// When the last picture or sound came from OBS, or OBS connected.
     last_heard: Instant,
+    /// The session of the last broadcaster that did not come through ([`NoWay`]), and when it asked.
+    no_way: Option<(u64, Instant, NoWay)>,
     last_stats: Instant,
     next_deadline: Instant,
     /// When the TCP connections are looked at next; see [`TCP_POLL`].
@@ -1280,6 +1341,7 @@ impl Relay {
             next_id: 1,
             live_since_ms: None,
             last_heard: Instant::now(),
+            no_way: None,
             last_stats: Instant::now(),
             next_deadline: Instant::now(),
             next_tcp: Instant::now(),
@@ -1941,6 +2003,31 @@ impl Relay {
         });
     }
 
+    /// Remembers a broadcaster that was let in and does not come through. OBS itself says little more
+    /// than that it is not connected.
+    fn notice_no_way(&mut self, now: Instant) {
+        let newest = self
+            .sessions
+            .iter()
+            .rev()
+            .find(|s| s.role == Role::Publisher);
+        if let Some(session) = newest.filter(|s| !s.connected && now - s.created >= NO_WAY_AFTER) {
+            let heard = !session.addresses.is_empty();
+            match &mut self.no_way {
+                Some((id, _, told)) if *id == session.id => told.heard = heard,
+                other => {
+                    let ago = u64::try_from((now - session.created).as_millis()).unwrap_or(0);
+                    let at_ms = unix_ms().saturating_sub(ago);
+                    *other = Some((session.id, session.created, NoWay { at_ms, heard }));
+                }
+            }
+        }
+        let came = newest.is_some_and(|s| s.connected);
+        self.no_way = self
+            .no_way
+            .filter(|(_, asked, _)| !came && now - *asked < NO_WAY_TOLD);
+    }
+
     fn housekeeping(&mut self) {
         let now = Instant::now();
         for session in &mut self.sessions {
@@ -1948,6 +2035,7 @@ impl Relay {
                 session.step(|session| session.rtc.disconnect());
             }
         }
+        self.notice_no_way(now);
         if self.sessions.iter().any(|session| !session.is_alive()) {
             for session in self.sessions.extract_if(.., |session| !session.is_alive()) {
                 if session.broken {
@@ -2031,6 +2119,7 @@ impl Relay {
     }
 
     fn publish_status(&self, live: bool) {
+        let now = Instant::now();
         let layers = self
             .ranked_layers()
             .into_iter()
@@ -2061,12 +2150,14 @@ impl Relay {
                             .map(|params| h264_profile(&params).to_owned())
                             .unwrap_or_default()
                     },
+                    keyframe_s: state.map_or(0, |state| state.keyframes.rare_seconds(now)),
                 }
             })
             .collect();
         let status = RelayStatus {
             live,
             silent: live && self.last_heard.elapsed() >= SILENT_AFTER,
+            no_way: self.no_way.map(|(_, _, told)| told),
             live_since_ms: self.live_since_ms,
             viewers: self
                 .sessions
@@ -2683,6 +2774,83 @@ mod tests {
             "2001:db8:1:2::".parse::<IpAddr>().unwrap()
         );
         assert!(!home_network("2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn rare_keyframes_are_noticed_and_a_break_on_the_way_is_not() {
+        let start = Instant::now();
+        let after = |times: &[f64]| {
+            let mut gaps = KeyframeGaps::default();
+            let mut now = start;
+            for time in times {
+                now = start + Duration::from_secs_f64(*time);
+                gaps.came(now);
+            }
+            (gaps.rare_seconds(now), gaps.rare_seconds(now + RARE_TOLD))
+        };
+        assert_eq!(after(&[0.0, 8.33, 16.67]), (8, 0), "OBS left to itself");
+        assert_eq!(after(&[0.0, 8.33]), (0, 0), "one pause says little");
+        assert_eq!(
+            after(&[0.0, 1.0, 2.0, 12.0, 13.0]),
+            (0, 0),
+            "the network was away"
+        );
+        assert_eq!(after(&[0.0, 2.0, 4.0, 6.0]), (0, 0), "as Twitch asks for");
+        // A cut in the picture makes one more keyframe in between; the advice does not blink.
+        assert_eq!(after(&[0.0, 8.33, 16.67, 18.0, 26.33]), (8, 0));
+    }
+
+    #[test]
+    fn a_broadcaster_that_does_not_come_through_is_told_of() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let bind = socket.local_addr().unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, told) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind,
+            announce: bind,
+            announce_local: None,
+            max_viewers: 4,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let offer = viewer_offer().replace("a=recvonly", "a=sendonly");
+        let ask = |relay: &mut Relay, role| {
+            relay
+                .start_session(role, &offer, QualityChoice::High, None)
+                .unwrap()
+                .id
+        };
+        ask(&mut relay, Role::Publisher);
+        relay.housekeeping();
+        assert_eq!(told.borrow().no_way, None, "it has just asked");
+        relay.sessions[0].created -= NO_WAY_AFTER;
+        relay.housekeeping();
+        let first = told.borrow().no_way.unwrap();
+        assert!(!first.heard && unix_ms() - first.at_ms >= 5_000);
+        // It is still remembered when OBS gave up, and as the same one.
+        relay.sessions[0].addresses.push(bind);
+        relay.housekeeping();
+        relay.sessions[0].rtc.disconnect();
+        relay.housekeeping();
+        assert!(relay.sessions.is_empty());
+        let heard = NoWay {
+            heard: true,
+            ..first
+        };
+        assert_eq!(told.borrow().no_way, Some(heard));
+        // The next one came through.
+        ask(&mut relay, Role::Publisher);
+        relay.housekeeping();
+        assert_eq!(told.borrow().no_way, Some(heard), "not known yet");
+        relay.sessions[0].connected = true;
+        relay.housekeeping();
+        assert_eq!(told.borrow().no_way, None);
+        // A viewer who does not come through is not the streamer's trouble.
+        relay.sessions.clear();
+        ask(&mut relay, Role::Viewer);
+        relay.sessions[0].created -= NO_WAY_AFTER;
+        relay.housekeeping();
+        assert_eq!(told.borrow().no_way, None);
     }
 
     #[test]
