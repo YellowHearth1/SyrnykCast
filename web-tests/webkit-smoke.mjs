@@ -773,6 +773,9 @@ async function liveStream(session) {
  */
 async function donationSources(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  // Its own envelope, so that the step also runs without the ones before it.
+  const saved = await inPage(session, 'fetch("/api/v1/admin/privat-envelope", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ title: 'Конверт на дрон', url: 'https://www.privat24.ua/send/abc123', raised: 1500, goal: 10000 })]);
+  check(saved === 200, `the envelope among the sources: ${saved}`);
   const errors = await visit(session, '/admin#donations', '.donation-source', 'admin-donations');
   const seen = await js(`return { title: document.querySelector('.card h2, .card h3, .card summary')?.textContent,
     rows: [...document.querySelectorAll('.donation-source')].map((row) => [row.querySelector('b').textContent, row.querySelector('.good, .note:not(small)')?.textContent]) };`);
