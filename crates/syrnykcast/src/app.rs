@@ -139,6 +139,11 @@ pub enum ServerEvent {
     ChatOverlayChanged,
     /// The streamer changed the scene for OBS; its open pages move what stands on them.
     SceneChanged,
+    /// OBS tried to come on air and could not (`obs_door`), or this passed; for the team only.
+    ObsDoor {
+        /// What stopped it.
+        trouble: Option<crate::obs_door::Trouble>,
+    },
     /// The streamer pressed «Показати зразок»: chat overlays show sample messages.
     ChatOverlayTest,
     /// The streamer pressed «Перевірити»: overlays show a sample alert of this kind.
@@ -335,6 +340,8 @@ pub struct App {
     pub broadcast: crate::lifecycle::BroadcastState,
     /// «Пробний етер»: a broadcast only the streamer and the editors see.
     pub rehearsal: crate::rehearsal::Rehearsal,
+    /// Why the last broadcaster did not come on air.
+    pub obs_door: crate::obs_door::ObsDoor,
     /// What each person uploaded into their packs today (`packs::check_today`).
     pub uploaded_today: crate::packs::UploadedToday,
     /// Open chat connections from each address, so that one address cannot keep thousands open.

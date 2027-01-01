@@ -259,6 +259,7 @@ fn event_visible(event: &ServerEvent, staff: bool, viewer_id: Option<&str>) -> b
         | ServerEvent::AdmissionQueue { .. }
         | ServerEvent::BanEvasion { .. }
         | ServerEvent::AppPairs { .. }
+        | ServerEvent::ObsDoor { .. }
         | ServerEvent::FollowNameHidden { .. } => staff,
         ServerEvent::Deleted { .. }
         | ServerEvent::StickersBanned { .. }
@@ -408,6 +409,16 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
         && !super::deliver(&mut sender, Message::Text(text.into())).await
     {
         return;
+    }
+    if let Some(trouble) = app.obs_door.now().filter(|_| staff) {
+        let told = ServerEvent::ObsDoor {
+            trouble: Some(trouble),
+        };
+        if let Ok(text) = serde_json::to_string(&told)
+            && !super::deliver(&mut sender, Message::Text(text.into())).await
+        {
+            return;
+        }
     }
     let mut ping = tokio::time::interval(PING_INTERVAL);
     let mut gate = FrameGate::new();

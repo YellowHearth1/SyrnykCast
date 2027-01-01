@@ -26,6 +26,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   Studio or `/marker` in the chat.
 - **Keys for the player,** as on other video sites: pause, sound, full screen, 10 seconds back and forward.
 - **A recording as one file** for an editor or YouTube: the parts joined, the sound AAC.
+- **Why OBS did not connect:** the Studio says that the key is wrong or which UDP port is closed, and what to do about it.
 - **A rehearsal:** the Studio shows the picture and the sound from OBS before the start, and viewers, notifications and
   recordings do not; then one press opens the same stream to everyone.
 - **The player on other sites:** the owner names the sites, and they show the stream in a frame. A small frame takes a
