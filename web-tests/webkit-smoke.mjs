@@ -773,6 +773,9 @@ async function liveStream(session) {
  */
 async function donationSources(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  // Its own envelope, so that the step also runs without the ones before it.
+  const saved = await inPage(session, 'fetch("/api/v1/admin/privat-envelope", { method: "PUT", headers: { "Content-Type": "application/json" }, body: arguments[0] }).then((r) => arguments[1](r.status));', [JSON.stringify({ title: 'Конверт на дрон', url: 'https://www.privat24.ua/send/abc123', raised: 1500, goal: 10000 })]);
+  check(saved === 200, `the envelope among the sources: ${saved}`);
   const errors = await visit(session, '/admin#donations', '.donation-source', 'admin-donations');
   const seen = await js(`return { title: document.querySelector('.card h2, .card h3, .card summary')?.textContent,
     rows: [...document.querySelectorAll('.donation-source')].map((row) => [row.querySelector('b').textContent, row.querySelector('.good, .note:not(small)')?.textContent]) };`);
@@ -1587,6 +1590,35 @@ async function panelTwice(session) {
   if (errors.length) throw new Error(`the panel in two windows: ${errors.join('; ')}`);
 }
 
+/** What OBS offers over WHIP: one picture and one sound, sent only. */
+const OBS_OFFER = ['v=0', 'o=rtc 1 0 IN IP4 127.0.0.1', 's=-', 't=0 0', 'a=group:BUNDLE 0 1', 'a=setup:actpass', 'a=ice-ufrag:abcd', 'a=ice-pwd:abcdefghijklmnopqrstuv',
+  `a=fingerprint:sha-256 ${Array.from({ length: 32 }, (_, i) => (i + 16).toString(16).toUpperCase()).join(':')}`,
+  'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'c=IN IP4 0.0.0.0', 'a=mid:0', 'a=sendonly', 'a=ssrc:11 cname:obs', 'a=rtcp-mux', 'a=rtpmap:111 opus/48000/2',
+  'm=video 9 UDP/TLS/RTP/SAVPF 96', 'c=IN IP4 0.0.0.0', 'a=mid:1', 'a=sendonly', 'a=ssrc:12 cname:obs', 'a=rtcp-mux', 'a=rtpmap:96 H264/90000',
+  'a=fmtp:96 profile-level-id=42e01f;packetization-mode=1;level-asymmetry-allowed=1', ''].join('\r\n');
+
+/** «OBS не під'єднався» in the studio: a wrong key, then a right one whose video never reaches the port. */
+async function obsDoor(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const key = await inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
+  const whip = async (bearer) => (await fetch(`${base}/whip`, { method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/sdp' }, body: OBS_OFFER })).status;
+  const errors = await visit(session, '/studio', '.studio-main', 'studio-obs-door');
+  check(await js('return document.getElementById("obs-door").hidden;'), 'the studio blames OBS before it came');
+  const card = (words) => js(`const card = document.getElementById('obs-door'); return !card.hidden && ${words}.test(card.textContent) ? card.textContent : '';`);
+  check((await whip('another')) === 401, 'a wrong key is refused');
+  await until('the wrong key in the studio', () => card('/Bearer Token/'));
+  check((await whip(key)) === 201, 'the right key is let in');
+  await until('the closed port in the studio', () => card('/UDP \\d+/'));
+  await js('document.getElementById("obs-door").scrollIntoView(); document.querySelector("#obs-door .ai-report-button").click();');
+  await until('the description for an AI', () => js('return document.querySelector("#obs-door textarea").value.includes("WHIP");'));
+  const contrast = await js(LOW_CONTRAST);
+  check(contrast.length === 0, `text hard to read beside the trouble with OBS: ${contrast.join('; ')}`);
+  writeFileSync(join(results, 'webkit-studio-obs-door.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  // The next to open the studio reads it too.
+  errors.push(...await visit(session, '/studio', '#obs-door h2', 'studio-obs-door-again'));
+  if (errors.length) throw new Error(`why OBS did not connect: ${errors.join('; ')}`);
+}
+
 /** «Стан сервера»: the numbers of this very computer, a chart for each of them, and the log. */
 async function serverHealth(session) {
   const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
@@ -1704,7 +1736,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, serverHealth]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, obsDoor, serverHealth]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

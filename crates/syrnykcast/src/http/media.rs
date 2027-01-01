@@ -134,6 +134,7 @@ async fn check_stream_key(app: &App, headers: &HeaderMap) -> ApiResult<()> {
     ) {
         Ok(())
     } else {
+        crate::obs_door::wrong_key(app);
         Err(ApiError::Unauthorized)
     }
 }

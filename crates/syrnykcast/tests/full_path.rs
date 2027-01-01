@@ -18871,6 +18871,97 @@ async fn a_rehearsal_is_seen_by_the_team_alone_until_it_is_opened_to_everyone() 
     let _ = obs.wait();
 }
 
+/// What OBS offers over WHIP: H.264 and Opus, sent only.
+const OBS_OFFER: &str = "v=0\r\n\
+    o=rtc 1 0 IN IP4 127.0.0.1\r\n\
+    s=-\r\n\
+    t=0 0\r\n\
+    a=group:BUNDLE 0 1\r\n\
+    a=msid-semantic:WMS *\r\n\
+    a=setup:actpass\r\n\
+    a=ice-ufrag:abcd\r\n\
+    a=ice-pwd:abcdefghijklmnopqrstuv\r\n\
+    a=ice-options:trickle\r\n\
+    a=fingerprint:sha-256 \
+    00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\r\n\
+    m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n\
+    c=IN IP4 0.0.0.0\r\n\
+    a=mid:0\r\n\
+    a=sendonly\r\n\
+    a=ssrc:11 cname:obs\r\n\
+    a=rtcp-mux\r\n\
+    a=rtpmap:111 opus/48000/2\r\n\
+    a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1\r\n\
+    m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
+    c=IN IP4 0.0.0.0\r\n\
+    a=mid:1\r\n\
+    a=sendonly\r\n\
+    a=ssrc:12 cname:obs\r\n\
+    a=rtcp-mux\r\n\
+    a=rtpmap:96 H264/90000\r\n\
+    a=rtcp-fb:96 nack\r\n\
+    a=rtcp-fb:96 nack pli\r\n\
+    a=fmtp:96 profile-level-id=42e01f;packetization-mode=1;level-asymmetry-allowed=1\r\n";
+
+/// OBS says only that it did not connect; the team reads why in the studio, and nobody else does.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_team_learns_why_obs_did_not_come_on_air() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (viewer, _) = signed_in_viewer(&h, "olena").await;
+    let mut studio = owner.socket().await;
+    let mut watching = viewer.socket().await;
+    let client = reqwest::Client::new();
+    let whip = async |key: &str| {
+        client
+            .post(format!("{}/whip", h.base))
+            .bearer_auth(key)
+            .header("Content-Type", "application/sdp")
+            .body(OBS_OFFER)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let told = |frame: &Value| frame["t"] == "obs_door";
+
+    // Without any key it is a program that looks around, not OBS.
+    let looked = client.post(format!("{}/whip", h.base)).send().await;
+    assert_eq!(looked.unwrap().status(), 401);
+    assert_eq!(whip("another").await, 401);
+    let trouble = expect(&mut studio, told).await["trouble"].clone();
+    assert_eq!(trouble["why"], "key", "{trouble}");
+    assert!(trouble["at"].as_i64().unwrap() > 0, "{trouble}");
+    // OBS goes on trying: that is the same trouble, and the next to open the studio reads it too.
+    assert_eq!(whip("another").await, 401);
+    let mut second = owner.socket().await;
+    assert_eq!(expect(&mut second, told).await["trouble"], trouble);
+
+    // The right key, and not one packet of the video comes.
+    let key = owner.get("/api/v1/admin/overview").await.1["stream_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(whip(&key).await, 201);
+    let trouble = expect(&mut studio, told).await["trouble"].clone();
+    assert_eq!(trouble["why"], "port", "{trouble}");
+    assert_eq!(trouble["port"], h.app.config.media.udp_bind.port());
+    // A stranger with a wrong key does not take this advice away.
+    assert_eq!(whip("another").await, 401);
+    let mut third = owner.socket().await;
+    assert_eq!(expect(&mut third, told).await["trouble"], trouble);
+
+    // Everything above passed by the viewer before this message did.
+    let mut marker = owner.socket().await;
+    say(&mut marker, "скоро почнемо", None).await;
+    let frame = expect(&mut watching, |frame| {
+        frame["t"] == "message" || frame["t"] == "obs_door"
+    });
+    assert_eq!(frame.await["t"], "message", "viewers are not told");
+}
+
 /// A rehearsal survives a restart of the server, but one everybody forgot does not hide the next
 /// broadcast.
 #[tokio::test(flavor = "multi_thread")]

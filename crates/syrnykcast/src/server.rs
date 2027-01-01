@@ -157,6 +157,7 @@ pub async fn build(
         live_frame: crate::live_frame::FrameCache::default(),
         broadcast: crate::lifecycle::BroadcastState::default(),
         rehearsal: crate::rehearsal::Rehearsal::default(),
+        obs_door: crate::obs_door::ObsDoor::default(),
         uploaded_today: Mutex::new(HashMap::new()),
         chat_sockets: Mutex::new((0, HashMap::new())),
         ratings_cache: tokio::sync::Mutex::new(HashMap::new()),
@@ -273,6 +274,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     ));
     tokio::spawn(crate::lifecycle::run(Arc::clone(app)));
     tokio::spawn(crate::rehearsal::run(Arc::clone(app)));
+    tokio::spawn(crate::obs_door::run(Arc::clone(app)));
     tokio::spawn(crate::chat_keeping::run(Arc::clone(app)));
     tokio::spawn(crate::security::run_reminders(Arc::clone(app)));
     tokio::spawn(crate::games::run_refresh(Arc::clone(app)));
