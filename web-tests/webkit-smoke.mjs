@@ -927,7 +927,14 @@ async function chatSearch(session) {
   add.run('search-1', '901', 'Олена', 'Сирники з вишнею', 1_700_000_000_000);
   add.run('search-2', '901', 'Олена', 'а я люблю з маком', 1_700_000_001_000);
   for (let n = 0; n < 40; n += 1) add.run(`search-many-${n}`, '902', 'Тарас', `балачка ${n}`, 1_700_000_002_000 + n);
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('recent_streams', ?)").run(JSON.stringify([{ title: 'Сирники, серія 2', game: 'Hollow Knight', game_url: 'https://example.com/hollow-knight' }]));
   const errors = await visit(session, '/studio', '#chat-search form', 'studio-search');
+  await until('the recent streams', async () => js('return !document.getElementById("recent-streams").hidden;'));
+  await js('document.getElementById("recent-streams").open = true;');
+  writeFileSync(join(results, 'webkit-studio-recent.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.querySelector(".recent-stream").click();');
+  const filled = await js('return ["title", "game", "game-url"].map((id) => document.getElementById(id).value);');
+  check(JSON.stringify(filled) === JSON.stringify(['Сирники, серія 2', 'Hollow Knight', 'https://example.com/hollow-knight']), `the recent stream: ${filled}`);
   const search = (words) => js(`document.getElementById('chat-search-words').value = ${JSON.stringify(words)}; document.querySelector('#chat-search form').requestSubmit();`);
   const found = () => js('return [...document.querySelectorAll("#chat-search-results .found-text")].map((node) => node.textContent);');
   await search('СИРНИКИ олена');

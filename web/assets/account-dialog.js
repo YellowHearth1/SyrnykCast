@@ -145,7 +145,7 @@ async function chatLinkSection(fail) {
       shown.hidden = false;
     } catch (failure) { fail(failure); }
   } });
-  return el('section', { class: 'stack-tight chat-link' },
+  return el('section', { class: 'stack-tight link-chat-account' },
     el('h3', { text: t('chatLinkTitle') }), el('p', { class: 'note', text: t('chatLinkHint') }), ...rows, el('div', { class: 'row' }, ask), shown);
 }
 

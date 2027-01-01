@@ -89,6 +89,7 @@ pub mod push;
 pub mod push_crypto;
 pub mod qr;
 pub mod quotes;
+pub mod recent_streams;
 pub mod recordings;
 pub mod rehearsal;
 pub mod releases;

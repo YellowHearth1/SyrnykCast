@@ -311,6 +311,9 @@ queue is cleared. Untick «Shoutout на Twitch» (Shoutout on Twitch) to keep t
 In the studio, under the game field, tick Twitch and YouTube. The **«Оновити»** (Update) button changes the title
 everywhere, and on Twitch the category too, if it exists there. The result for each platform shows right under the form.
 
+**«Нещодавні етери»** (Recent streams) under the title puts back the title and the game of one of the last eight
+streams. It only fills in the fields: change what you need and press «Оновити».
+
 ## What this guide does not guarantee yet
 
 Work with Twitch and YouTube was checked against imitations of their APIs and the official documentation. Real accounts

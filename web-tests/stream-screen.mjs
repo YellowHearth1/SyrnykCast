@@ -111,7 +111,7 @@ async function testClipsAndChat(browser, cookie, label, options) {
   check(await page.locator('.msg', { hasText: '!кліп' }).count() === 0, `${label}: the command reached the chat`);
 
   await page.locator('button.account-button').first().click();
-  const link = page.locator('dialog[open] section.chat-link');
+  const link = page.locator('dialog[open] section.link-chat-account');
   await link.waitFor();
   await link.locator('button', { hasText: 'Прив\'язати чат' }).click();
   await link.locator('p.note[role="status"]', { hasText: '!код SC-' }).waitFor();

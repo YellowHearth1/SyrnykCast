@@ -607,6 +607,8 @@ label.check input { flex: none; width: 18px; min-height: 18px; }
 .list-row:first-child { border-top: 0; }
 .grow { min-width: 0; overflow-wrap: anywhere; }
 .list-row .grow { flex: 1 1 180px; }
+/* The titles of the latest broadcasts under the title field of the Studio. */
+.recent-stream { display: grid; width: 100%; height: auto; padding-block: 8px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 /* A long search in the Studio scrolls by itself and leaves the cards below it in reach. */
 #chat-search-results .found-messages { max-height: 26rem; overflow-y: auto; }
 .pill { padding: 1px 8px; border-radius: 999px; background: var(--raised); font-size: .86rem; }

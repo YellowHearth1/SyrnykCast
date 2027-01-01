@@ -1399,6 +1399,14 @@ impl Browser {
     }
 }
 
+/// What a browser offers when it opens the stream: one picture to receive.
+const WATCH_OFFER: &str = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\n\
+    m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=ice-ufrag:abcd\r\n\
+    a=ice-pwd:abcdefghijklmnopqrstuvwx\r\na=fingerprint:sha-256 \
+    00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF\r\n\
+    a=setup:actpass\r\na=recvonly\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtpmap:96 H264/90000\r\n\
+    a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n";
+
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -17900,10 +17908,35 @@ async fn a_stream_for_signed_in_people_has_no_open_road() {
         let status = stranger.raw(method.clone(), path, None).await.status();
         assert_ne!(status, 401, "{method} {path}");
     }
+    // A guest who opened the stream while everybody could.
+    let opened = stranger
+        .client
+        .post(format!("{}/whep", h.base))
+        .header("Origin", &stranger.origin)
+        .header("Content-Type", "application/sdp")
+        .body(WATCH_OFFER)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(opened.status(), 201);
+    assert_eq!(h.app.media.sessions().await.unwrap().len(), 1);
     let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();
     assert_eq!(settings["members_only_stream"], false);
+    // Other settings leave the players alone.
+    let same = owner.put("/api/v1/admin/settings", settings.clone()).await;
+    assert_eq!(same.0, 200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(h.app.media.sessions().await.unwrap().len(), 1);
     settings["members_only_stream"] = json!(true);
     assert_eq!(owner.put("/api/v1/admin/settings", settings).await.0, 200);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !h.app.media.sessions().await.unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the guest still watches"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     for (method, path) in &roads {
         let response = stranger.raw(method.clone(), path, None).await;
         assert_eq!(response.status(), 401, "{method} {path}");
@@ -18510,6 +18543,15 @@ async fn a_broken_obs_connection_goes_on_as_the_same_broadcast() {
         (status["live"].clone(), status["returning"].clone()),
         (json!(false), json!(false))
     );
+
+    // The Studio offers the title of that broadcast again, once, and only to those who run streams.
+    let recent = owner.get("/api/v1/admin/stream/recent").await.1;
+    assert_eq!(
+        recent["streams"],
+        json!([{"title": status["title"], "game": "", "game_url": ""}])
+    );
+    let stranger = Browser::new(&h.base);
+    assert_eq!(stranger.get("/api/v1/admin/stream/recent").await.0, 401);
 
     // With no wait chosen every break is an end, as before.
     let mut settings = owner.get("/api/v1/admin/overview").await.1["settings"].clone();

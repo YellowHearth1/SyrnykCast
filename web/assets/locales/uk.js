@@ -1143,6 +1143,7 @@ export default {
   followThanksReset: 'Скинути до типових',
 
   // ── Studio: «Hidden names» (follows the bot thanked without the name, and why) ──
+  recentStreams: 'Нещодавні етери',
   chatSearchTitle: 'Пошук у чаті',
   chatSearchHint: 'Слово або ім’я',
   chatSearchButton: 'Знайти',

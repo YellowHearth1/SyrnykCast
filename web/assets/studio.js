@@ -6,6 +6,7 @@ import { setupTools, showSyncResults } from './studio-tools.js';
 import { guardRegion } from './region-gate.js';
 import { watchHiddenNames } from './studio-hidden-names.js';
 import { setupChatSearch } from './chat-search.js';
+import { setupRecentStreams } from './studio-recent.js';
 import { showHealth, watchRtmpDoor } from './studio-health.js';
 import { panelsFor } from './admin-rights.js';
 import { publicBroadcast, rehearsalStatus, setupRehearsal } from './studio-rehearsal.js';
@@ -242,6 +243,7 @@ async function main() {
     try { note.textContent = await saveStream(); } catch (failure) { note.textContent = failure.message; }
   });
   setupGamePicker();
+  setupRecentStreams(me.viewer);
   setupTools(me.viewer);
   setupRehearsal(me.viewer, showBroadcast);
   await chat.start();
