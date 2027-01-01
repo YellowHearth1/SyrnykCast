@@ -945,6 +945,23 @@ async function chatSearch(session) {
   await until('what the person wrote', async () => js('return document.querySelectorAll("#user-card .found-text").length === 2;'));
   writeFileSync(join(results, 'webkit-person-messages.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   await js('document.getElementById("user-card").close();');
+  // The owner wrote this one: the card of somebody with an account changes their points.
+  const owner = db.prepare('SELECT id, points FROM people ORDER BY created_at LIMIT 1').get();
+  db.prepare("INSERT INTO messages (id, platform, author_id, author_name, text, sent_at) VALUES ('search-points', 'syrnykcast', ?, 'Власник', 'про бали', 1700000003000)").run(owner.id);
+  await search('про бали');
+  await until('the message of the owner', async () => JSON.stringify(await found()) === JSON.stringify(['про бали']));
+  await js('document.querySelector("#chat-search-results .link-button").click();');
+  await until('the points in the card', async () => js('return !!document.querySelector("#user-card[open] .user-points");'));
+  const points = () => js('return Number(document.querySelector("#user-card .user-points h3 b").textContent.replace(/\\D/g, ""));');
+  const changePoints = (button, amount) => js(`document.querySelector('#user-card .points-amount').value = '${amount}'; document.querySelector('#user-card .${button}-points').click();`);
+  await changePoints('give', 1500);
+  await until('the points given', async () => (await points()) === owner.points + 1500);
+  await changePoints('take', 500);
+  await until('the points taken', async () => (await points()) === owner.points + 1000);
+  await js('document.querySelector("#user-card .user-points").scrollIntoView({ block: "center" });');
+  writeFileSync(join(results, 'webkit-person-points.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.getElementById("user-card").close();');
+  db.prepare('UPDATE people SET points = ? WHERE id = ?').run(owner.points, owner.id);
   await search('балачка');
   await until('the first part of a long list', async () => (await found()).length === 30);
   await js('document.querySelector("#chat-search-results .stack-tight > button").click();');

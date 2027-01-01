@@ -5950,6 +5950,15 @@ async fn only_staff_manage_rewards_and_only_the_owner_makes_tokens() {
     let (status, granted) = owner.post("/api/v1/admin/points/grant", grant).await;
     assert_eq!(status, 200, "{granted}");
     assert_eq!(granted["balance"], 125);
+    // The card of a person shows the points and takes some back, never below nothing.
+    let card = format!("/api/v1/mod/user?platform=syrnykcast&id={me}");
+    assert_eq!(owner.get(&card).await.1["points"], 125);
+    for (amount, left) in [(-25, 100), (-1_000, 0), (125, 125)] {
+        let change = json!({"person_id": me, "amount": amount});
+        let (status, changed) = owner.post("/api/v1/admin/points/grant", change).await;
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(changed["balance"], left);
+    }
     let zero = json!({"person_id": me, "amount": 0});
     assert_eq!(owner.post("/api/v1/admin/points/grant", zero).await.0, 400);
     let nobody = json!({"person_id": "nobody", "amount": 5});

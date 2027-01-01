@@ -406,16 +406,17 @@ struct GrantBody {
     amount: i64,
 }
 
-/// Staff give points by hand, for example to make up for a reward that failed.
+/// Staff give points by hand, for example to make up for a reward that failed, or take them back
+/// with a negative amount, down to nothing.
 async fn grant_points(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(body): Json<GrantBody>,
 ) -> ApiResult<Json<Value>> {
     let viewer = require_permission(&app, &headers, Permission::ManageRewards).await?;
-    if !(1..=MAX_GRANT).contains(&body.amount) {
+    if body.amount == 0 || !(-MAX_GRANT..=MAX_GRANT).contains(&body.amount) {
         return Err(ApiError::BadRequest(format!(
-            "Можна нарахувати від 1 до {MAX_GRANT} балів."
+            "Можна нарахувати чи забрати від 1 до {MAX_GRANT} балів."
         )));
     }
     if crate::people::viewer_by_id(&app, body.person_id.clone())

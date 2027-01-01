@@ -79,6 +79,8 @@ the app itself. The token is used for one request and is not kept.
 The `/studio` page is for the stream. It has the shared chat, the stream title and the game with an update on Twitch and
 YouTube, announcements to all platforms, chat modes, clearing the chat and the list of punishments. Press a person's name
 in the chat, and their card opens: what is known about them and what exactly can be done with them on each platform.
+Whoever manages the rewards also sees the person's points there and can give or take some by hand, for example to make up
+for a reward that did not work.
 A ban hides the person's messages from the last hour; the box «Під час бану видалити всі повідомлення людини, а не
 лише за останню годину» (With a ban, delete all of their messages, not only the last hour) under the reason hides all of
 them from the site's chat and its history.

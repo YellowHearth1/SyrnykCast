@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use futures_util::stream::{SplitSink, SplitStream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -415,6 +416,27 @@ async fn handle_frame(app: &Arc<App>, signed: Option<&Signed>, text: &str) -> Op
     }
 }
 
+/// How long a page has to answer the last frame.
+const GOODBYE: Duration = Duration::from_secs(2);
+
+/// Closes the connection so that the page learns why. Dropping it while something the page sent is
+/// still unread resets it, and then the reason can be lost on the way.
+async fn say_goodbye(
+    mut sender: SplitSink<WebSocket, Message>,
+    mut receiver: SplitStream<WebSocket>,
+    code: u16,
+    reason: &'static str,
+) {
+    let close = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    if super::deliver(&mut sender, Message::Close(Some(close))).await {
+        let answer = async { while let Some(Ok(_)) = receiver.next().await {} };
+        let _ = tokio::time::timeout(GOODBYE, answer).await;
+    }
+}
+
 async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>) {
     let mut staff = is_staff(signed.as_ref().map(|signed| &signed.viewer));
     let _watching = Watching::start(&app, signed.as_ref().map(|signed| &signed.viewer));
@@ -446,9 +468,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>
                         Admission::Drop => None,
                         Admission::Close => {
                             tracing::info!("chat connection closed for flooding");
-                            let close = CloseFrame { code: 1008, reason: "flood".into() };
-                            let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                            return;
+                            return say_goodbye(sender, receiver, 1008, "flood").await;
                         }
                     };
                     if let Some(reply) = reply {
@@ -479,9 +499,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>
                 }
                 Err(RecvError::Lagged(_)) => {
                     // The browser reloads history after reconnecting.
-                    let close = CloseFrame { code: 4000, reason: "lagged".into() };
-                    let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                    return;
+                    return say_goodbye(sender, receiver, 4000, "lagged").await;
                 }
                 Err(RecvError::Closed) => return,
             },
@@ -505,12 +523,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>
         if look && let Some(signed) = &mut signed {
             looked = tokio::time::Instant::now();
             if !signed.refresh(&app).await {
-                let close = CloseFrame {
-                    code: SIGNED_OUT,
-                    reason: "signed out".into(),
-                };
-                let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                return;
+                return say_goodbye(sender, receiver, SIGNED_OUT, "signed out").await;
             }
             staff = is_staff(Some(&signed.viewer));
         }
