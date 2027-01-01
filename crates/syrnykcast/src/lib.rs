@@ -22,6 +22,7 @@ pub mod chat_clip;
 pub mod chat_keeping;
 pub mod chat_link;
 pub mod chat_overlay;
+pub mod chat_search;
 pub mod cinema;
 pub mod commands;
 pub mod complaints;

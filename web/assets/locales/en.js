@@ -1143,6 +1143,15 @@ export default {
   followThanksReset: 'Reset to defaults',
 
   // ── Studio: «Hidden names» (follows the bot thanked without the name, and why) ──
+  chatSearchTitle: 'Search the chat',
+  chatSearchHint: 'A word or a name',
+  chatSearchButton: 'Find',
+  chatSearchPerson: 'Messages of this person',
+  chatSearchOlder: 'Look further back',
+  chatSearchUntil: 'Looked through the chat back to {time}.',
+  chatSearchEnd: 'That is everything the chat has.',
+  chatSearchNothing: 'Nothing found.',
+  chatSearchHidden: 'hidden',
   hiddenNamesTitle: 'Hidden names',
   hiddenNamesHint: 'Follows the bot thanked without the name. The name itself is not shown here: in the chat this person appears under a stand-in name.',
   hiddenNameMark: 'name hidden',

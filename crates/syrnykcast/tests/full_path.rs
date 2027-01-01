@@ -1825,6 +1825,116 @@ async fn a_revoked_program_is_disconnected() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn moderators_search_the_kept_chat() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let viewer = Browser::new(&h.base);
+    viewer.oauth("/auth/start/github", "github", "olena").await;
+    let person = viewer.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = "/api/v1/mod/messages";
+    assert_eq!(viewer.get(&format!("{path}?q=а")).await.0, 403);
+    assert_eq!(
+        Browser::new(&h.base).get(&format!("{path}?q=а")).await.0,
+        401
+    );
+    assert_eq!(owner.get(path).await.0, 400, "nothing was asked");
+    assert_eq!(owner.get(&format!("{path}?q=%20")).await.0, 400);
+
+    // A long chat: many lines in the same milliseconds, a few that matter, one deleted, one hidden.
+    let account = person.clone();
+    h.app
+        .db
+        .run(move |db| {
+            let transaction = db.transaction()?;
+            for row in 0..45_000_i64 {
+                let text = if row % 1_000 == 7 { "Знову КРИПТА тут" } else { "звичайна розмова" };
+                transaction.execute(
+                    "INSERT INTO messages (id, platform, author_id, author_name, person_id, text, hidden, deleted_at, sent_at)
+                     VALUES (?1, 'syrnykcast', ?2, 'Олена', ?2, ?3, ?4, ?5, ?6)",
+                    (
+                        format!("s{row}"),
+                        &account,
+                        text,
+                        row == 44_007,
+                        (row == 43_007).then_some(1_i64),
+                        1_000 + row / 3,
+                    ),
+                )?;
+            }
+            transaction.execute(
+                "INSERT INTO messages (id, platform, author_id, author_name, text, sent_at)
+                 VALUES ('t1', 'twitch', '77', 'Тарас', 'крипта це погано', 900)",
+                [],
+            )?;
+            transaction.commit()
+        })
+        .await
+        .unwrap();
+    let ids = |page: &Value| {
+        let found = page["messages"].as_array().unwrap();
+        found
+            .iter()
+            .map(|message| message["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // «крипта», percent-encoded; the newest first, and every answer goes on where the last stopped.
+    let word = "%D0%BA%D1%80%D0%B8%D0%BF%D1%82%D0%B0";
+    let (mut found, mut before, mut pages) = (Vec::new(), String::new(), 0);
+    loop {
+        let (status, page) = owner.get(&format!("{path}?q={word}{before}")).await;
+        assert_eq!(status, 200, "{page}");
+        assert!(page["messages"].as_array().unwrap().len() <= 30);
+        found.extend(ids(&page));
+        pages += 1;
+        match page["next"].as_str() {
+            Some(next) => before = format!("&before={next}"),
+            None => break,
+        }
+    }
+    let mut wanted: Vec<String> = (0..45)
+        .rev()
+        .map(|thousand| format!("s{}", thousand * 1_000 + 7))
+        .filter(|id| id != "s43007")
+        .collect();
+    wanted.push("t1".into());
+    assert_eq!(found, wanted);
+    assert_eq!(pages, 2);
+
+    // One account only, all it wrote; and a name together with a word.
+    let page = owner
+        .get(&format!("{path}?platform=twitch&author=77"))
+        .await
+        .1;
+    assert_eq!(ids(&page), ["t1"]);
+    assert_eq!(page["messages"][0]["author"], "Тарас");
+    let page = owner
+        .get(&format!("{path}?platform=syrnykcast&author={person}"))
+        .await
+        .1;
+    assert_eq!(ids(&page)[..2], ["s44999", "s44998"]);
+    assert!(page["next"].is_string());
+    let taras = "%D1%82%D0%B0%D1%80%D0%B0%D1%81";
+    let page = owner.get(&format!("{path}?q={taras}%20{word}")).await.1;
+    assert!(
+        page["messages"].as_array().unwrap().is_empty(),
+        "40 000 looked at: {page}"
+    );
+    let next = page["next"].as_str().unwrap().to_owned();
+    let page = owner
+        .get(&format!("{path}?q={taras}%20{word}&before={next}"))
+        .await
+        .1;
+    assert_eq!(ids(&page), ["t1"]);
+    assert!(page["next"].is_null());
+    let hidden = owner.get(&format!("{path}?q={word}")).await.1;
+    assert_eq!(hidden["messages"][0]["hidden"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn requests_from_other_sites_and_tampered_logins_are_refused() {
     let h = harness().await;
     let owner = owner(&h).await;

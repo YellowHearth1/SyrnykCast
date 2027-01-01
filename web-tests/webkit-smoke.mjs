@@ -854,10 +854,64 @@ async function phoneWindows(session) {
   check(problems.length === 0, `the viewer's windows on a narrow screen:\n${problems.join('\n')}`);
 }
 
-/** The account window opens and offers the person's data. */
+/**
+ * The account window opens, offers the person's data and signs the person out everywhere else:
+ * another sign-in of the same person is written directly, and after one press it is gone.
+ */
 async function accountWindow(session) {
-  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
-  await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const now = Date.now();
+  const count = () => db.prepare('SELECT COUNT(*) AS open FROM sessions').get().open;
+  db.prepare('INSERT INTO sessions (token_hash, person_id, created_at, expires_at) SELECT ?, person_id, ?, ? FROM sessions LIMIT 1').run('a-lost-phone', now - 86_400_000, now + 86_400_000);
+  await js('document.querySelector("button.account-button").click();');
+  await until('the account window', async () => js('return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');'));
+  await until('the button for other sign-ins', async () => js('return !!document.getElementById("end-other-sign-ins");'));
+  await js('document.getElementById("end-other-sign-ins").scrollIntoView({ block: "center" });');
+  writeFileSync(join(results, 'webkit-account-sign-ins.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.getElementById("end-other-sign-ins").click();');
+  await until('the other sign-ins to end', async () => js('return !document.getElementById("end-other-sign-ins") && !!document.getElementById("other-sign-ins").textContent;'));
+  check(count() === 1, `sign-ins left: ${count()}`);
+  db.close();
+}
+
+/**
+ * «Пошук у чаті» in the Studio: a word in another case finds the message, a name opens the card,
+ * the card lists what the person wrote, and a found message is deleted from the list.
+ */
+async function chatSearch(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const add = db.prepare("INSERT INTO messages (id, platform, author_id, author_name, text, sent_at) VALUES (?, 'twitch', ?, ?, ?, ?)");
+  add.run('search-1', '901', 'Олена', 'Сирники з вишнею', 1_700_000_000_000);
+  add.run('search-2', '901', 'Олена', 'а я люблю з маком', 1_700_000_001_000);
+  for (let n = 0; n < 40; n += 1) add.run(`search-many-${n}`, '902', 'Тарас', `балачка ${n}`, 1_700_000_002_000 + n);
+  const errors = await visit(session, '/studio', '#chat-search form', 'studio-search');
+  const search = (words) => js(`document.getElementById('chat-search-words').value = ${JSON.stringify(words)}; document.querySelector('#chat-search form').requestSubmit();`);
+  const found = () => js('return [...document.querySelectorAll("#chat-search-results .found-text")].map((node) => node.textContent);');
+  await search('СИРНИКИ олена');
+  await until('the message in another case', async () => JSON.stringify(await found()) === JSON.stringify(['Сирники з вишнею']));
+  await js('document.querySelector("#chat-search-results .link-button").click();');
+  await until('the card of the author', async () => js('return !!document.querySelector("#user-card[open] .person-messages");'));
+  await js('document.querySelector("#user-card .person-messages").open = true;');
+  await until('what the person wrote', async () => js('return document.querySelectorAll("#user-card .found-text").length === 2;'));
+  writeFileSync(join(results, 'webkit-person-messages.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.getElementById("user-card").close();');
+  await search('балачка');
+  await until('the first part of a long list', async () => (await found()).length === 30);
+  await js('document.querySelector("#chat-search-results .stack-tight > button").click();');
+  await until('the rest of a long list', async () => (await found()).length === 40);
+  await js('document.getElementById("chat-search").scrollIntoView({ block: "start" });');
+  writeFileSync(join(results, 'webkit-studio-search.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.querySelector("#chat-search-results .list-row button.danger").click();');
+  await until('the deleted message to go', async () => (await found()).length === 39);
+  check(db.prepare("SELECT COUNT(*) AS gone FROM messages WHERE platform = 'twitch' AND author_id = '902' AND deleted_at IS NOT NULL").get().gone === 1, 'the found message is not deleted');
+  db.exec("DELETE FROM messages WHERE id LIKE 'search-%'");
+  db.close();
+  await visit(session, '/', 'button.account-button', 'after-search');
+  check(!errors.length, `chat search: ${errors.join('; ')}`);
 }
 
 /**
@@ -907,6 +961,16 @@ async function helperPanel(session) {
     // Leaving the page makes the next one start as the owner: a change after «#» alone reloads nothing.
     await visit(session, '/', 'button.account-button', 'owner-again');
   }
+  // The owner signs the helper out everywhere, as after a stolen account.
+  problems.push(...await visit(session, '/admin#people', 'input[type=search]', 'owner-people'));
+  await js(`window.confirm = () => true; const field = document.querySelector('#panel input[type=search]');
+    field.value = 'Олена'; field.dispatchEvent(new Event('input', { bubbles: true }));`);
+  await until('the helper among the people', async () => js('return document.querySelectorAll(".end-sign-ins").length === 1;'));
+  await js('document.querySelector(".end-sign-ins").click();');
+  const open = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  await until('the end of the helper\'s sign-ins', async () => open.prepare("SELECT COUNT(*) AS left FROM sessions WHERE person_id = 'smoke-helper'").get().left === 0);
+  open.close();
+  writeFileSync(join(results, 'webkit-admin-person.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   check(!problems.length, `the helper's panel:\n${problems.join('\n')}`);
 }
 
@@ -1143,7 +1207,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, sharedLinks, playerElsewhere, panelTwice, serverHealth, namedButtons]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, donationSources, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, liveStream, rtmpDoor, helperPanel, chatSearch, sharedLinks, playerElsewhere, panelTwice, serverHealth, namedButtons]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     for (const [path, selector, label] of [['/admin#monobank', '.card', 'admin-monobank'], ['/admin#fluxer', '.card', 'admin-fluxer'], ['/admin#privatbank', '.card', 'admin-privatbank'], ['/admin#stream', '#recordings select', 'admin-recordings'], ['/admin#subscriptions', '.card', 'admin-subscriptions'], ['/admin#stats', '.card', 'admin-stats']]) {

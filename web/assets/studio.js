@@ -5,6 +5,7 @@ import { gameCard } from './game-card.js';
 import { setupTools, showSyncResults } from './studio-tools.js';
 import { guardRegion } from './region-gate.js';
 import { watchHiddenNames } from './studio-hidden-names.js';
+import { setupChatSearch } from './chat-search.js';
 import { showHealth, watchRtmpDoor } from './studio-health.js';
 import { panelsFor } from './admin-rights.js';
 import { publicBroadcast, rehearsalStatus, setupRehearsal } from './studio-rehearsal.js';
@@ -249,6 +250,7 @@ async function main() {
   loadRequests();
   setInterval(() => { if (!document.hidden) loadRequests(); }, REQUESTS_REFRESH_MS);
   watchHiddenNames();
+  setupChatSearch((message) => chat.openCard(message));
 }
 
 main();

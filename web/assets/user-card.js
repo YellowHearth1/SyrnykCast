@@ -3,6 +3,7 @@ import { api, el, formatTime } from './common.js';
 import { t } from './i18n.js';
 import { platformMark } from './badges.js';
 import { fitCapHeights } from './cap-height.js';
+import { personMessages } from './chat-search.js';
 
 const PLATFORM_ORDER = ['twitch', 'youtube', 'syrnykcast'];
 const TIMEOUTS = [[60, 'minute'], [600, 'tenMinutes'], [3600, 'hour'], [86400, 'day']];
@@ -100,7 +101,7 @@ function render(dialog, card, reload, message = '', personId = null, viewer = nu
     personId ? el('button', { type: 'button', text: t('achievements'), onclick: () => import('./profile-card.js').then((module) => module.openProfile(personId, viewer)) }) : null,
     el('div', { class: 'grid-2' }, el('label', { class: 'field' }, t('reason'), reason), el('label', { class: 'field' }, t('timeoutLength'), seconds)),
     canBan ? el('label', { class: 'check' }, deleteAll, el('span', { text: t('banDeleteAll') })) : null,
-    status, ...sections));
+    status, ...sections, card.messages ? personMessages(card.platform, card.id) : null));
 }
 
 /** Opens the card of the author of a chat message. */
