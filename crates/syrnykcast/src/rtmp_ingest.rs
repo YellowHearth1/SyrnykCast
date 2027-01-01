@@ -127,9 +127,16 @@ pub struct IngestState {
     certificate: Mutex<Option<Certificate>>,
     /// Set by the bridge the moment the broadcast shows B-frames.
     b_frames: AtomicBool,
+    /// Ends the broadcasts that came with the key before the last change.
+    key_changed: tokio::sync::Notify,
 }
 
 impl IngestState {
+    /// The stream key was changed: whoever came in with the old one is sent away.
+    pub fn key_changed(&self) {
+        self.key_changed.notify_waiters();
+    }
+
     /// What the door is doing now.
     #[must_use]
     pub fn status(&self) -> IngestStatus {
@@ -411,6 +418,9 @@ async fn receive<S>(
         Door::Plain => &app.rtmp_ingest.status,
         Door::Tls => &app.rtmp_ingest.tls_status,
     };
+    // Listened to before the key is read, so a change right after it is not missed.
+    let mut key_changed = std::pin::pin!(app.rtmp_ingest.key_changed.notified());
+    key_changed.as_mut().enable();
     let expected = match app.load_secret::<String>(STREAM_KEY.to_owned()).await {
         Ok(Some(key)) => sha256_hex(key.as_bytes()),
         _ => return,
@@ -466,6 +476,13 @@ async fn receive<S>(
         ended = bridge::forward(session, &app.media, Some(&sound), Some(b_frames)) => ended,
         _ = replaced.wait_for(|latest| *latest != turn) => {
             tracing::info!("a new RTMP connection with the key took over the broadcast");
+            return;
+        }
+        () = key_changed => {
+            tracing::info!("the stream key was changed, so this RTMP broadcast ended");
+            if *latest.borrow() == turn {
+                set(status, Phase::Listening, "");
+            }
             return;
         }
     };

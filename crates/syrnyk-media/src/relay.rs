@@ -274,6 +274,8 @@ enum Command {
     },
     /// Ends every viewer's session; the broadcaster's stays.
     CloseViewers,
+    /// Ends the broadcaster's session; the viewers stay and wait for the next broadcast.
+    CloseBroadcaster,
     SetQuality {
         id: u64,
         quality: QualityChoice,
@@ -465,6 +467,12 @@ impl MediaRelay {
     pub fn close_viewers(&self) {
         // A stopped relay has nobody left to close.
         let _ = self.order(Command::CloseViewers);
+    }
+
+    /// Ends the broadcast that is on, whoever sends it: after the stream key was changed.
+    pub fn close_broadcaster(&self) {
+        // A stopped relay has no broadcast left to end.
+        let _ = self.order(Command::CloseBroadcaster);
     }
 
     /// The numbers of the sessions that still run; `None` when the relay has stopped.
@@ -1171,6 +1179,15 @@ impl Relay {
                 Ok(Command::CloseViewers) => {
                     for viewer in self.sessions.iter_mut().filter(|s| s.role == Role::Viewer) {
                         viewer.rtc.disconnect();
+                    }
+                }
+                Ok(Command::CloseBroadcaster) => {
+                    for sender in self
+                        .sessions
+                        .iter_mut()
+                        .filter(|s| s.role == Role::Publisher)
+                    {
+                        sender.rtc.disconnect();
                     }
                 }
                 Ok(Command::SetQuality { id, quality }) => {
@@ -2132,6 +2149,23 @@ mod tests {
         };
         assert_eq!(running(), [first.id, second.id]);
         commands.send(Command::Close { id: first.id }).unwrap();
+        running();
+        assert_eq!(running(), [second.id]);
+        // A new stream key ends the broadcast and leaves the viewers waiting for the next one.
+        let (reply, mut sender) = oneshot::channel();
+        commands
+            .send(Command::Start {
+                role: Role::Publisher,
+                offer: broadcaster_offer(),
+                from: None,
+                quality: QualityChoice::High,
+                reply,
+            })
+            .unwrap();
+        let both = running();
+        let sender = sender.try_recv().unwrap().unwrap();
+        assert_eq!(both, [second.id, sender.id]);
+        commands.send(Command::CloseBroadcaster).unwrap();
         running();
         assert_eq!(running(), [second.id]);
         // All viewers are sent away at once, when a rehearsal begins.

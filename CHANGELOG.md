@@ -18,6 +18,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Sign out on all other devices:** everyone ends their other sign-ins themselves, and the owner ends every sign-in of
   a person whose account was stolen. An open page whose sign-in ended loses the chat at once.
 - **Chat search** for moderators: by a word or a name in the Studio, and everything a person wrote in their card.
+- **A new stream key** ends the broadcast that came with the old one at once, so a stranger's broadcast on the channel
+  stops with one press.
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.

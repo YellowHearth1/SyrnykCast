@@ -527,7 +527,7 @@ function streamPanel() {
   return [
     card('Підключення OBS', url.node, key.node,
       el('button', { type: 'button', text: 'Створити новий ключ', onclick: async () => {
-        if (!confirm('Старий ключ перестане працювати. Продовжити?')) return;
+        if (!confirm('Старий ключ перестане працювати одразу, і етер, який із ним іде, зупиниться. Новий треба вставити в OBS. Продовжити?')) return;
         const result = await run(() => api('/api/v1/admin/stream-key', { method: 'POST' }));
         if (result) { data.stream_key = result.stream_key; key.box.value = result.stream_key; }
       } }),
