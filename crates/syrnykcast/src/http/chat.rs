@@ -3,6 +3,7 @@
 use super::{
     ApiError, ApiResult, Peer, client_ip, current_viewer, limit, require_permission, require_viewer,
 };
+use crate::action_log::{self, Group};
 use crate::app::{App, ServerEvent};
 use crate::chat::{self, ChatRefusal, ChatView};
 use crate::filter_queue::{self, CatchReason, Decision};
@@ -15,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use futures_util::stream::{SplitSink, SplitStream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -430,6 +432,27 @@ fn beat() -> Value {
     json!({ "t": "beat", "at": syrnyk_bridge::now_ms() })
 }
 
+/// How long a page has to answer the last frame.
+const GOODBYE: Duration = Duration::from_secs(2);
+
+/// Closes the connection so that the page learns why. Dropping it while something the page sent is
+/// still unread resets it, and then the reason can be lost on the way.
+async fn say_goodbye(
+    mut sender: SplitSink<WebSocket, Message>,
+    mut receiver: SplitStream<WebSocket>,
+    code: u16,
+    reason: &'static str,
+) {
+    let close = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    if super::deliver(&mut sender, Message::Close(Some(close))).await {
+        let answer = async { while let Some(Ok(_)) = receiver.next().await {} };
+        let _ = tokio::time::timeout(GOODBYE, answer).await;
+    }
+}
+
 async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>) {
     let mut staff = is_staff(signed.as_ref().map(|signed| &signed.viewer));
     let _watching = Watching::start(&app, signed.as_ref().map(|signed| &signed.viewer));
@@ -463,9 +486,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>
                         Admission::Drop => None,
                         Admission::Close => {
                             tracing::info!("chat connection closed for flooding");
-                            let close = CloseFrame { code: 1008, reason: "flood".into() };
-                            let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                            return;
+                            return say_goodbye(sender, receiver, 1008, "flood").await;
                         }
                     };
                     if let Some(reply) = reply {
@@ -498,9 +519,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>
                 }
                 Err(RecvError::Lagged(_)) => {
                     // The browser reloads history after reconnecting.
-                    let close = CloseFrame { code: 4000, reason: "lagged".into() };
-                    let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                    return;
+                    return say_goodbye(sender, receiver, 4000, "lagged").await;
                 }
                 Err(RecvError::Closed) => return,
             },
@@ -529,12 +548,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>
         if look && let Some(signed) = &mut signed {
             looked = tokio::time::Instant::now();
             if !signed.refresh(&app).await {
-                let close = CloseFrame {
-                    code: SIGNED_OUT,
-                    reason: "signed out".into(),
-                };
-                let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                return;
+                return say_goodbye(sender, receiver, SIGNED_OUT, "signed out").await;
             }
             staff = is_staff(Some(&signed.viewer));
         }
@@ -857,30 +871,35 @@ async fn disallow_person(
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn audit_log(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+struct LogQuery {
+    group: Option<Group>,
+    /// Number of the oldest line the page has.
+    before: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// «Журнал дій». Someone who may ban, but is not the owner, sees the group «moderation» alone.
+async fn audit_log(
+    State(app): State<Arc<App>>,
+    Query(query): Query<LogQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Vec<action_log::Entry>>> {
     let viewer = require_viewer(&app, &headers).await?;
     if !viewer.can(Permission::Ban) && !viewer.is_owner() {
         return Err(ApiError::Forbidden);
     }
-    let rows: Vec<Value> = app
-        .db
-        .run(|db| {
-            let mut statement = db.prepare(
-                "SELECT actor, action, target, detail, at FROM audit ORDER BY id DESC LIMIT 200",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok(json!({
-                    "actor": row.get::<_, String>(0)?,
-                    "action": row.get::<_, String>(1)?,
-                    "target": row.get::<_, String>(2)?,
-                    "detail": row.get::<_, String>(3)?,
-                    "at": row.get::<_, i64>(4)?,
-                }))
-            })?;
-            rows.collect()
-        })
-        .await?;
-    Ok(Json(Value::Array(rows)))
+    let group = if viewer.is_owner() {
+        query.group
+    } else {
+        Some(Group::Moderation)
+    };
+    let asked = action_log::Asked {
+        group,
+        before: query.before,
+        limit: query.limit.unwrap_or(action_log::MAX_ROWS),
+    };
+    Ok(Json(action_log::list(&app, asked).await?))
 }
 
 #[cfg(test)]

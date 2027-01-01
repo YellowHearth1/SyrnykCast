@@ -676,7 +676,7 @@ pub async fn save_points_settings(
     Ok(settings)
 }
 
-/// Adds points to several people at once.
+/// Adds points to several people at once; a negative amount takes them, never below nothing.
 ///
 /// # Errors
 /// Fails on database errors.
@@ -688,8 +688,8 @@ pub async fn grant(app: &App, people: Vec<(String, i64)>) -> Result<(), RewardEr
         .run(move |db| {
             let transaction = db.transaction()?;
             {
-                let mut statement =
-                    transaction.prepare("UPDATE people SET points = points + ?2 WHERE id = ?1")?;
+                let mut statement = transaction
+                    .prepare("UPDATE people SET points = MAX(points + ?2, 0) WHERE id = ?1")?;
                 for (person, amount) in &people {
                     statement.execute((person, amount))?;
                 }

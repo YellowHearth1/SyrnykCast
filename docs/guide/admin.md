@@ -85,6 +85,8 @@ the app itself. The token is used for one request and is not kept.
 The `/studio` page is for the stream. It has the shared chat, the stream title and the game with an update on Twitch and
 YouTube, announcements to all platforms, chat modes, clearing the chat and the list of punishments. Press a person's name
 in the chat, and their card opens: what is known about them and what exactly can be done with them on each platform.
+Whoever manages the rewards also sees the person's points there and can give or take some by hand, for example to make up
+for a reward that did not work.
 A ban hides the person's messages from the last hour; the box «Під час бану видалити всі повідомлення людини, а не
 лише за останню годину» (With a ban, delete all of their messages, not only the last hour) under the reason hides all of
 them from the site's chat and its history.
@@ -308,6 +310,15 @@ If someone's account was stolen, a moderator's for example, find the person and 
 sign-ins). Every browser they were signed in from is signed out at once, and open pages lose the chat under their name.
 The role, points and messages stay, so take the role away as well until the person has their Twitch or Google account
 back: whoever holds that account can sign in again.
+
+## «Журнал дій» (Action log)
+
+Who did what on the site and when: bans and timeouts with their reason, deleted messages, roles given, the owner's
+sign-ins, new keys, changes of wallets and settings, and what connected programs did. The newest comes first, and the list
+can be narrowed to one group.
+
+A moderator whose role allows banning sees only the chat and moderation here, without sign-ins, keys, money and settings.
+The log holds no keys, passwords or texts of deleted messages for anybody.
 
 ## «Нагороди» (Rewards)
 

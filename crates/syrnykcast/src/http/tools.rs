@@ -266,6 +266,13 @@ async fn user_card(
         site_vip: has_role(profile.as_ref(), BuiltinRole::Vip),
     };
     let links = current_links(&app).await?;
+    // Only those who can change the points see how many there are.
+    let points = match &profile {
+        Some(person) if actor.can(Permission::ManageRewards) => {
+            Some(crate::rewards::balance(&app, &person.id).await?)
+        }
+        _ => None,
+    };
     let accounts = match &profile {
         Some(person) => people::identities(&app, person.id.clone()).await?,
         None => Vec::new(),
@@ -286,6 +293,7 @@ async fn user_card(
             "id": person.id, "name": person.display_name, "roles": person.roles, "avatar": person.avatar,
         })),
         "accounts": accounts,
+        "points": points,
         "tools": tools_for(reference.platform, person, rights_of(&actor), &links),
     })))
 }
