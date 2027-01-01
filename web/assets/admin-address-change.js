@@ -51,12 +51,48 @@ function row(item, redraw) {
     item.done ? null : copyRow('Нова адреса', item.address).node);
 }
 
+/** What the server saw at the new address: whether it is fine, and the words. */
+const TO = {
+  here: [true, 'Нова адреса відкриває цей сайт.'],
+  elsewhere: [false, 'За новою адресою відповідає не цей сайт. Перевірте, чи запис домену веде на цей сервер і чи Caddy перезапущено після майстра.'],
+  no_name: [false, 'Новий домен поки нікуди не веде. Перевірте запис A чи CNAME у реєстратора домену; новий запис починає діяти за кілька хвилин, зрідка за добу.'],
+  home: [false, 'Новий домен веде на адресу домашньої мережі, тож ззовні сайт не відкриється. У записі домену має бути зовнішня адреса.'],
+  certificate: [false, 'За новою адресою немає дійсного сертифіката, і браузери зупинятимуть глядачів попередженням. Caddy отримує його сам, коли домен веде на сервер і відкрито порти TCP 80 і 443.'],
+  silent: [false, 'Нова адреса не відповіла. Деякі роутери не пускають до власної зовнішньої адреси зсередини, тож відкрийте її ще й з телефона без Wi-Fi. Якщо не відкриється й там, перевірте порти TCP 80 і 443.'],
+};
+/** The same for the old address, which should lead people to the new one. */
+const FROM = {
+  here: [true, 'Стара адреса веде сюди: давні посилання працюють.'],
+  elsewhere: [false, 'За старою адресою відповідає щось інше: давні посилання глядачів ведуть не до вас.'],
+  silent: [false, 'Стара адреса не відповіла: давні посилання глядачів не працюють. Перевірте з телефона без Wi-Fi.'],
+  certificate: [false, 'У старої адреси немає дійсного сертифіката, тож давні посилання показують попередження замість сайту.'],
+};
+const FROM_NOWHERE = [false, 'Стара адреса більше нікуди не веде: давні посилання глядачів не працюють. Якщо домен ще ваш, поверніть його запис і впишіть у майстрі як старий.'];
+
+/** «Перевірити обидві адреси»: the server asks at each of them who answers there. */
+function reachCheck() {
+  const answer = el('div', { class: 'stack-tight', role: 'status' });
+  /** What the last check said, for the description for an AI. */
+  let checks = [];
+  const button = el('button', { type: 'button', text: 'Перевірити обидві адреси', onclick: async () => {
+    button.disabled = true;
+    answer.replaceChildren(el('p', { class: 'note', text: 'Перевіряю, це може тривати до пів хвилини…' }));
+    const result = await run(() => api(`${PATH}/check`, { method: 'POST' }), '');
+    button.disabled = false;
+    const lines = result?.reach ? [TO[result.reach.to], FROM[result.reach.from] || FROM_NOWHERE] : [];
+    answer.replaceChildren(...lines.map(([good, text]) => el('p', { class: good ? 'good' : 'err', text })));
+    checks = lines.map(([good, title]) => ({ level: good ? 'ok' : 'error', title }));
+  } });
+  return { button, answer, checks: () => checks };
+}
+
 /** The card, or `null` when there is nothing to finish. */
 export async function addressChangeCard() {
   const { change } = await api(PATH);
   if (!change) return null;
   const body = el('div', { class: 'stack' });
   const node = card('Сайт переїхав: де замінити адресу', body);
+  const reach = reachCheck();
   const redraw = (now) => {
     if (!now) { node.remove(); return; }
     const left = now.items.filter((item) => !item.done).length;
@@ -65,13 +101,16 @@ export async function addressChangeCard() {
       el('div', { class: 'stack', role: 'list' }, ...now.items.map((item) => row(item, redraw))),
       el('p', { class: 'note', text: 'Адресу для банки monobank і посилання в стрічках та картках сайт уже змінив сам. Глядачам треба ввійти ще раз і знову дозволити сповіщення: браузер прив\'язує їх до адреси.' }),
       el('p', { class: 'note', text: 'Старий домен варто тримати, доки ним ходять люди: майстер «syrnykcast setup», «Додатково», «Старий домен» веде їх на новий.' }),
+      reach.answer,
       el('div', { class: 'row' },
         el('button', { type: 'button', class: left ? '' : 'primary', text: left ? `Сховати, лишилося ${left}` : 'Готово', onclick: async () => {
           if (await run(() => api(PATH, { method: 'DELETE' }), '')) { node.remove(); flash('Перелік прибрано.'); }
         } }),
+        reach.button,
         aiReportButton({ problem: () => ({
           place: 'Панель → Головна → Сайт переїхав', doing: 'Замінюю стару адресу сайту в службах після зміни домену',
           expected: 'Вхід, донати й OBS працюють на новому домені', happened: `Лишилося: ${now.items.filter((item) => !item.done).map((item) => words(item)[0]).join(', ')}`,
+          checks: reach.checks(),
         }) })));
   };
   redraw(change);
