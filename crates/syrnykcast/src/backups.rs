@@ -8,7 +8,10 @@
 use crate::app::{App, AppError};
 use crate::config::Config;
 use crate::moving::{self, Contents, MoveError};
+use crate::webhooks::{Job, enqueue};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,6 +40,8 @@ const DAY_MS: i64 = 86_400_000;
 const EVERY: Duration = Duration::from_secs(10 * 60);
 /// A failed copy is tried again after this long, not at every look.
 const RETRY_MS: i64 = 6 * 60 * 60 * 1000;
+/// How often the owner hears again that copies fail for the same reason.
+const REMIND_MS: i64 = DAY_MS;
 
 /// What the owner chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +102,11 @@ pub enum BackupError {
     /// The disk for the copies is not mounted.
     #[error("Диск для копій не підключено: {0}. Підключіть його й перезапустіть сервер.")]
     DiskMissing(String),
+    /// The database itself is damaged. A copy of it would push out the good ones.
+    #[error(
+        "База даних пошкоджена, тож нову копію не зроблено, а попередні лишаються. Так буває, коли раптом зникло живлення або псується диск. Перевірте диск і відновіть найновішу копію."
+    )]
+    Damaged,
     /// A copy is being made right now.
     #[error("Копія вже робиться.")]
     Busy,
@@ -219,6 +229,38 @@ pub fn keep_only_newest(config: &Config) {
     thin_out(&folder(config), false, 1);
 }
 
+/// Whether `SQLite` finds the database whole: every page, and every index against its table. The
+/// snapshot alone would not tell: it takes a wrong index along as it is.
+fn whole(database: &Path) -> Result<bool, MoveError> {
+    let look = || -> rusqlite::Result<Vec<String>> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = Connection::open_with_flags(database, flags)?;
+        connection
+            .prepare("PRAGMA integrity_check(20)")?
+            .query_map([], |row| row.get(0))?
+            .collect()
+    };
+    let found = match look() {
+        Ok(found) => found,
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+            ) =>
+        {
+            vec![error.to_string()]
+        }
+        Err(error) => return Err(error.into()),
+    };
+    // A value that breaks a rule of its table is a mistake of ours and not a damaged file.
+    let rule = |line: &str| line.starts_with("NULL value in") || line.starts_with("CHECK");
+    let damage = found.iter().find(|line| *line != "ok" && !rule(line));
+    if let Some(line) = damage {
+        tracing::error!(what = line, "the database is damaged");
+    }
+    Ok(damage.is_none())
+}
+
 /// Makes one copy in the backup folder and thins the older ones out. Slow: it copies the database
 /// and reads the finished archive back.
 ///
@@ -259,6 +301,9 @@ pub fn make(
         recordings,
     };
     let database = config.data_dir.join(moving::DATABASE);
+    if !whole(&database)? {
+        return Err(BackupError::Damaged);
+    }
     let made = moving::snapshot(&database, &copy).and_then(|()| {
         moving::write_archive(&config.data_dir, &copy, &config.origin(), &contents, &part)
     });
@@ -340,16 +385,42 @@ pub fn spawn(app: Arc<App>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + EVERY, EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut reminded = None;
         loop {
             tick.tick().await;
-            if let Err(error) = scheduled(&app).await {
-                tracing::warn!(%error, "the scheduled backup was not made");
+            match scheduled(&app).await {
+                Ok(true) => reminded = None,
+                Ok(false) | Err(BackupError::Busy) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "the scheduled backup was not made");
+                    remind(&app, &mut reminded, &error.to_string(), now_ms());
+                }
             }
         }
     })
 }
 
-async fn scheduled(app: &Arc<App>) -> Result<(), BackupError> {
+/// Tells the owner's webhooks why no copy was made: once for a reason, then once a day.
+fn remind(app: &App, reminded: &mut Option<(String, i64)>, why: &str, now: i64) {
+    let told = reminded
+        .as_ref()
+        .is_some_and(|(what, at)| what == why && now - at < REMIND_MS);
+    if told {
+        return;
+    }
+    *reminded = Some((why.to_owned(), now));
+    enqueue(
+        app,
+        Job {
+            event: "security_reminder",
+            text: format!("Резервну копію сайту не зроблено. {why}"),
+            data: json!({ "backup_error": why }),
+        },
+    );
+}
+
+/// Makes a copy when it is time; `false` when it is not.
+async fn scheduled(app: &Arc<App>) -> Result<bool, BackupError> {
     let chosen = settings(app).await?;
     let last = last_result(app).await?;
     let dir = folder(&app.config);
@@ -363,14 +434,14 @@ async fn scheduled(app: &Arc<App>) -> Result<(), BackupError> {
     .unwrap_or_default();
     let now = now_ms();
     if !due(&chosen, newest, last.as_ref(), now) {
-        return Ok(());
+        return Ok(false);
     }
     let status = crate::lifecycle::public_status(app);
     let overdue = newest.is_none_or(|at| now - at >= i64::from(chosen.every_days + 1) * DAY_MS);
     if (status.live || status.returning) && !overdue {
-        return Ok(());
+        return Ok(false);
     }
-    make_now(app).await.map(|_| ())
+    make_now(app).await.map(|_| true)
 }
 
 /// Puts a copy in the place of the data at the next start, like an uploaded archive.
@@ -439,6 +510,58 @@ mod tests {
         for bad in ["../secret.key", "syrnykcast-.tar", "нотатки.txt"] {
             assert!(file(&config, bad).is_none(), "{bad}");
         }
+        fs::remove_dir_all(&config.data_dir).unwrap();
+    }
+
+    /// Changes one word of an index and not of its table, as a write cut short does.
+    fn spoil(database: &Path, index: &str, from: &str, to: &str) {
+        let connection = Connection::open(database).unwrap();
+        let (page, size): (i64, i64) = connection
+            .query_row(
+                "SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size WHERE name = ?1",
+                [index],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        drop(connection);
+        let mut bytes = fs::read(database).unwrap();
+        let start = usize::try_from((page - 1) * size).unwrap();
+        let page = &mut bytes[start..start + usize::try_from(size).unwrap()];
+        let at = page
+            .windows(from.len())
+            .position(|part| part == from.as_bytes())
+            .unwrap();
+        page[at..at + to.len()].copy_from_slice(to.as_bytes());
+        fs::write(database, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_database_does_not_push_out_the_good_copies() {
+        let config = config("damaged");
+        let database = config.data_dir.join(moving::DATABASE);
+        drop(crate::db::Db::open(&database).unwrap());
+        let connection = Connection::open(&database).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sample (id INTEGER PRIMARY KEY, word TEXT); CREATE INDEX sample_word ON sample(word);
+                 INSERT INTO sample (word) VALUES ('сирник'), ('сметана'), ('варення'), ('чай');",
+            )
+            .unwrap();
+        drop(connection);
+        let good = make(&config, false, false, 1).unwrap();
+
+        // One word in an index is wrong: a snapshot takes it along and says nothing.
+        spoil(&database, "sample_word", "чай", "чад");
+        let copy = config.data_dir.join("copy.db");
+        moving::snapshot(&database, &copy).unwrap();
+        assert!(!whole(&database).unwrap());
+        let refused = make(&config, false, false, 1).unwrap_err();
+        assert!(matches!(refused, BackupError::Damaged), "{refused}");
+        assert_eq!(list(&folder(&config)), [good]);
+
+        // A file that is no database at all, as after a disk that gave only zeros.
+        fs::write(&database, vec![7; 8192]).unwrap();
+        assert!(!whole(&database).unwrap());
         fs::remove_dir_all(&config.data_dir).unwrap();
     }
 

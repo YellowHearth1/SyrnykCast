@@ -2,6 +2,7 @@
 // and the newest channel events. Everything comes from /api/v1/admin/summary, counted on this server.
 import { api, el, formatTime, icon } from './common.js';
 import { card } from './admin-ui.js';
+import { backupWarning } from './admin-backups.js';
 import { healthWarning } from './admin-health.js';
 import { spaceWarning } from './admin-space.js';
 import { versionNote } from './admin-version.js';
@@ -82,6 +83,6 @@ export async function homePanel() {
       : null,
     el('a', { href: '#alerts', text: 'Налаштувати сповіщення на екрані' }));
 
-  const [space, version, health] = await Promise.all(['space', 'version', 'health'].map((name) => api(`/api/v1/admin/${name}`).catch(() => null)));
-  return [spaceWarning(space), healthWarning(health), versionNote(version), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
+  const [space, version, health, backups] = await Promise.all(['space', 'version', 'health', 'backups'].map((name) => api(`/api/v1/admin/${name}`).catch(() => null)));
+  return [spaceWarning(space), backupWarning(backups), healthWarning(health), versionNote(version), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
 }
