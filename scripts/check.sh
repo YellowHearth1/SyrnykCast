@@ -71,7 +71,15 @@ step "Застосунок для Android на Kotlin"
 # needs the Android SDK and is built with apps/syrnykcast-android/gradlew (docs/APPS-ANDROID.md).
 # The first run downloads Kotlin and kotlinx from Maven Central into ~/.gradle.
 if command -v gradle >/dev/null && command -v java >/dev/null; then
-  (cd apps/syrnykcast-android && gradle --quiet --no-daemon -Psyrnyk.coreOnly=true :core:test)
+  log="$(mktemp)"
+  if ! (cd apps/syrnykcast-android && gradle --quiet --no-daemon -Psyrnyk.coreOnly=true :core:test) > "$log" 2>&1; then
+    cat "$log"
+    # Without the network, or with Maven Central refusing, nothing was tested; the steps after this one
+    # still can be.
+    grep -qE 'Could not (GET|HEAD|resolve|download|get resource)' "$log" || { rm -f "$log"; exit 1; }
+    skipped+=("тести Kotlin для Android (не вдалося завантажити Kotlin із Maven Central)")
+  fi
+  rm -f "$log"
 else
   skipped+=("тести Kotlin для Android (немає gradle або java)")
 fi
