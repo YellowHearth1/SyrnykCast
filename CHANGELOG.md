@@ -12,7 +12,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A short break in OBS** no longer splits the stream: the site waits and goes on with the same broadcast.
 - **Backups** every day and before an update that changes the database, with a way back from the panel.
 - **A damaged database** does not push out the good copies: the server checks the database before every copy, and when a
-  copy fails, the home page of the panel and a webhook say so.
+  copy fails, the home page of the panel and a webhook say so. When the damage keeps the server from starting, its log has
+  the command that restores the newest copy.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.

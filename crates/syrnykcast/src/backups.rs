@@ -261,6 +261,51 @@ fn whole(database: &Path) -> Result<bool, MoveError> {
     Ok(damage.is_none())
 }
 
+/// What to do about a damaged database, when it is why the server did not start: for the terminal
+/// and the log of the service, with a command to paste. `settings` names the settings file for that
+/// command; `None` inside the container. Nothing when the database is whole or not there yet.
+#[must_use]
+pub fn explain_damage(config: &Config, settings: Option<&Path>) -> Option<String> {
+    let database = config.data_dir.join(moving::DATABASE);
+    if !database.is_file() || whole(&database).unwrap_or(true) {
+        return None;
+    }
+    let dir = folder(config);
+    let (what, archive) = match list(&dir).first() {
+        Some(copy) => (
+            "Поверніть найновішу копію".to_owned(),
+            format!("'{}'", dir.join(&copy.name).display()),
+        ),
+        None => (
+            format!(
+                "Копій у теці {} немає. Якщо ви зберігали архів сайту деінде, поверніть його",
+                dir.display()
+            ),
+            "АРХІВ".to_owned(),
+        ),
+    };
+    let (whose, command) = match settings {
+        // The service's user must stay the owner of the files; a server started by hand has none.
+        Some(path) => (
+            "Команда для служби (сервер, запущений власноруч, відновлюйте без «sudo -u syrnykcast»)",
+            format!(
+                "sudo -u syrnykcast syrnykcast import --config '{}' {archive}",
+                path.display()
+            ),
+        ),
+        None => (
+            "Команда, у теці з compose-файлом",
+            format!(
+                "docker compose stop syrnykcast && docker compose run --rm syrnykcast import {archive} && docker compose up -d syrnykcast"
+            ),
+        ),
+    };
+    Some(format!(
+        "База даних сайту пошкоджена, тому сервер не запустився. Так буває, коли раптом зникло живлення або псується диск.\n1. Перевірте диск, на якому лежить тека {}.\n2. {what}. Пошкоджена база нікуди не зникне, вона перейде в теку before-import-… у теці даних. {whose}:\n   {command}\nДокладно: docs/guide/backup.uk.md.",
+        config.data_dir.display()
+    ))
+}
+
 /// Makes one copy in the backup folder and thins the older ones out. Slow: it copies the database
 /// and reads the finished archive back.
 ///
@@ -559,9 +604,25 @@ mod tests {
         assert!(matches!(refused, BackupError::Damaged), "{refused}");
         assert_eq!(list(&folder(&config)), [good]);
 
-        // A file that is no database at all, as after a disk that gave only zeros.
+        // A file that is no database at all, as after a disk that gave only zeros: the server does
+        // not start, and the copy it names puts the site back.
         fs::write(&database, vec![7; 8192]).unwrap();
         assert!(!whole(&database).unwrap());
+        let path = folder(&config).join(&list(&folder(&config))[0].name);
+        let text = explain_damage(&config, Some(Path::new("/etc/syrnykcast/config.toml"))).unwrap();
+        let command = format!(
+            "import --config '/etc/syrnykcast/config.toml' '{}'",
+            path.display()
+        );
+        assert!(text.contains(&command), "{text}");
+        assert!(
+            explain_damage(&config, None)
+                .unwrap()
+                .contains("docker compose run --rm")
+        );
+        moving::import(&config.data_dir, &path).unwrap();
+        assert!(whole(&database).unwrap());
+        assert_eq!(explain_damage(&config, None), None);
         fs::remove_dir_all(&config.data_dir).unwrap();
     }
 
