@@ -86,6 +86,18 @@ const MIN_REPLAY_BYTES_PER_SECOND: f64 = 2_000_000.0;
 const MAX_REPLAY_BURST_SECONDS: f64 = 0.05;
 /// How often a replay in progress gets its next share.
 const REPLAY_STEP: Duration = Duration::from_millis(5);
+/// A browser that asks for a keyframe this long after the kept pictures began to go out gets them from
+/// the beginning again; an earlier question was sent before they arrived. Every time doubles the wait, up
+/// to [`LONGEST_REPLAY_PAUSE`].
+const REPLAY_PAUSE: Duration = Duration::from_millis(500);
+const LONGEST_REPLAY_PAUSE: Duration = Duration::from_secs(30);
+/// Pace of a replay that mends a picture, in the layer's own rate: enough to catch up within a second
+/// or so, and not so much that a light layer drowns on a narrow connection.
+const REPAIR_SPEED: f64 = 5.0;
+/// Repairs at once: this many, and one more for every so many viewers. When the streamer's own
+/// connection is full, everybody asks together, and answering them all would fill it further.
+const REPAIRS: usize = 2;
+const VIEWERS_TO_A_REPAIR: usize = 16;
 /// Largest UDP datagram read.
 const MAX_DATAGRAM: usize = 2_000;
 /// Video packets str0m keeps for resending to one viewer: about a second of the strongest layer,
@@ -592,8 +604,10 @@ struct Frame {
 enum Action {
     Frame(Frame),
     NeedKeyframe(Option<Rid>),
-    /// Pictures of the original were lost on the way from the broadcaster.
-    PicturesLost,
+    /// This viewer's browser cannot show what comes to it.
+    NoPicture(u64),
+    /// Pictures of a layer were lost on the way from the broadcaster.
+    PicturesLost(Option<Rid>),
     ViewerConnected(u64),
 }
 
@@ -633,6 +647,11 @@ struct Session {
     pace: f64,
     /// When the backlog last got its share.
     paced_at: Instant,
+    /// When the kept pictures last began to go out, and how long after that they may again.
+    replayed: Option<Instant>,
+    replay_pause: Duration,
+    /// The browser said that it has no picture, and the kept ones have not gone out yet.
+    asked: bool,
     /// What this viewer's browser agreed to play: each layer's codec (and server-made or not)
     /// with the answer, so nobody gets a layer that stays black (В-500).
     playable: Vec<(CodecSpec, bool, bool)>,
@@ -666,6 +685,9 @@ impl Session {
             budget: 0.0,
             pace: MIN_REPLAY_BYTES_PER_SECOND,
             paced_at: Instant::now(),
+            replayed: None,
+            replay_pause: REPLAY_PAUSE,
+            asked: false,
             playable: Vec::new(),
             sent_until: [None; 2],
             repeated_sound: RepeatedSound::default(),
@@ -717,10 +739,25 @@ impl Session {
             .collect()
     }
 
-    /// Queues the kept frames of a layer for a new viewer, to be sent at `pace` bytes per second.
+    /// Queues the kept frames of a layer for a viewer, to be sent at `pace` bytes per second. They hold
+    /// every picture of a replay still in progress, so only the sound of that one stays.
     fn start_replay(&mut self, cache: &[Frame], layer: Option<Rid>, pace: f64) {
-        self.backlog
-            .extend(cache.iter().map(|frame| (frame.clone(), layer)));
+        let sound = std::mem::take(&mut self.backlog)
+            .into_iter()
+            .filter(|(frame, _)| frame.kind == MediaKind::Audio);
+        self.backlog = cache
+            .iter()
+            .map(|frame| (frame.clone(), layer))
+            .chain(sound)
+            .collect();
+        if let Some((first, _)) = self.backlog.front_mut()
+            && first.params.spec().codec == Codec::H264
+            && let Some(data) = crate::h264::with_spare_parameter_sets(&first.data)
+        {
+            first.data = data.into();
+        }
+        self.replayed = Some(Instant::now());
+        self.asked = false;
         self.pace = pace;
         self.paced_at = Instant::now();
         self.budget = pace * MAX_REPLAY_BURST_SECONDS;
@@ -816,7 +853,7 @@ impl Session {
                 self.ask_for_lost_packets(data.mid, data.rid);
                 if !data.contiguous && kind == MediaKind::Video {
                     actions.push_back(Action::NeedKeyframe(data.rid));
-                    actions.push_back(Action::PicturesLost);
+                    actions.push_back(Action::PicturesLost(data.rid));
                 }
                 actions.push_back(Action::Frame(Frame {
                     kind,
@@ -833,6 +870,7 @@ impl Session {
             }
             Event::KeyframeRequest(_) if self.role == Role::Viewer => {
                 actions.push_back(Action::NeedKeyframe(self.current_layer.flatten()));
+                actions.push_back(Action::NoPicture(self.id));
             }
             Event::MediaEgressStats(stats) if Some(stats.mid) == self.audio_mid => {
                 if let Some(twice) = self.repeated_sound.look(stats.loss) {
@@ -906,12 +944,14 @@ impl Session {
         }
     }
 
-    /// Sends a live frame, or queues it behind a replay still in progress to keep the order.
+    /// Sends a live frame, or queues it behind a replay still in progress to keep the order. Sound
+    /// that already plays goes on: a replay that mends the picture must not stop it.
     fn forward(&mut self, frame: &Frame, wanted_layer: Option<Rid>) {
         if !self.connected {
             return;
         }
-        if !self.backlog.is_empty() {
+        let plays = frame.kind == MediaKind::Audio && self.sent_until[1].is_some();
+        if !self.backlog.is_empty() && !plays {
             self.backlog.push_back((frame.clone(), wanted_layer));
             return;
         }
@@ -933,6 +973,7 @@ impl Session {
                         self.repeated_sound.unsettle();
                     }
                     self.current_layer = Some(frame.rid);
+                    self.asked = false;
                 }
                 if self.current_layer == Some(frame.rid) {
                     self.write(mid, frame);
@@ -1131,9 +1172,41 @@ struct LayerState {
     /// When the layer's last picture came.
     last_frame: Option<Instant>,
     keyframes: KeyframeGaps,
+    /// Pictures were lost on their way here since the last keyframe: what is kept would not show right.
+    cut: bool,
 }
 
 impl LayerState {
+    /// The layer's own rate in bytes a second.
+    fn realtime(&self) -> f64 {
+        f64::from(self.kbps.max(1)) * 1000.0 / 8.0
+    }
+
+    /// Bytes a second for the kept pictures on their way to a new viewer.
+    fn replay_pace(&self) -> f64 {
+        (self.realtime() * REPLAY_SPEED).max(MIN_REPLAY_BYTES_PER_SECOND)
+    }
+
+    /// The same for a viewer who lost the picture.
+    fn repair_pace(&self) -> f64 {
+        (self.realtime() * REPAIR_SPEED).min(self.replay_pace())
+    }
+
+    /// Whether the kept pictures bring a lost picture back: they are whole, and catch up with the
+    /// broadcast before the next keyframe comes.
+    fn can_repair(&self, now: Instant) -> bool {
+        let Some(at) = self.keyframes.last else {
+            return false;
+        };
+        if self.cut || self.cache.is_empty() {
+            return false;
+        }
+        // The broadcast goes on meanwhile, so only what is above its own rate shortens the way.
+        let age = now.saturating_duration_since(at);
+        let catches_up = age.div_f64(self.repair_pace() / self.realtime() - 1.0);
+        self.keyframes.before.is_zero() || at + self.keyframes.before > now + catches_up
+    }
+
     fn remember(&mut self, frame: &Frame) {
         self.last_frame = Some(frame.network_time);
         if frame.sender.is_some() {
@@ -1144,6 +1217,7 @@ impl LayerState {
         self.params = Some(frame.params);
         if frame.keyframe {
             self.keyframes.came(frame.network_time);
+            self.cut = false;
             self.cache.clear();
             self.cached_bytes = 0;
             if frame.params.spec().codec == Codec::H264
@@ -1724,7 +1798,11 @@ impl Relay {
                     wrote = true;
                 }
                 Action::NeedKeyframe(rid) => self.request_keyframe(rid),
-                Action::PicturesLost => self.tap_waits = true,
+                Action::NoPicture(id) => self.picture_lost(id),
+                Action::PicturesLost(rid) => {
+                    self.tap_waits = true;
+                    self.layers.entry(rid).or_default().cut = true;
+                }
                 Action::ViewerConnected(id) => {
                     self.replay_cache(id);
                     wrote = true;
@@ -1924,14 +2002,67 @@ impl Relay {
             self.request_keyframe(layer);
             return;
         }
-        let realtime = f64::from(state.kbps) * 1000.0 / 8.0;
-        viewer.start_replay(
-            &state.cache,
-            layer,
-            (realtime * REPLAY_SPEED).max(MIN_REPLAY_BYTES_PER_SECOND),
-        );
+        let pace = if viewer.replayed.is_some() {
+            state.repair_pace()
+        } else {
+            state.replay_pace()
+        };
+        viewer.start_replay(&state.cache, layer, pace);
         self.replaying = true;
         self.next_deadline = Instant::now();
+    }
+
+    /// A viewer's browser asks for a keyframe: it has nothing to show. A browser drops what comes before
+    /// its own half of the handshake is done, never asks for a packet lost before the first it got, and
+    /// gives up on a long gap. OBS leaves the question for a keyframe unanswered, so without the kept
+    /// pictures this viewer's would stand still until the next one, for seconds.
+    fn picture_lost(&mut self, id: u64) {
+        let Some(viewer) = self.place(id).map(|index| &mut self.sessions[index]) else {
+            return;
+        };
+        let since = viewer.replayed.map_or(Duration::MAX, |at| at.elapsed());
+        if viewer.connected && since >= viewer.replay_pause {
+            viewer.asked = true;
+            self.repair_pictures();
+        }
+    }
+
+    /// Gives the kept pictures once more to viewers who wait for them, a few at a time.
+    fn repair_pictures(&mut self) {
+        let now = Instant::now();
+        let viewers = self.sessions.iter().filter(|s| s.connected).count();
+        let busy = self
+            .sessions
+            .iter()
+            .filter(|s| !s.backlog.is_empty())
+            .count();
+        let free = (REPAIRS + viewers / VIEWERS_TO_A_REPAIR).saturating_sub(busy);
+        let waiting: Vec<u64> = self
+            .sessions
+            .iter()
+            .filter(|s| s.asked)
+            .filter(|s| {
+                s.current_layer
+                    .and_then(|layer| self.layers.get(&layer))
+                    .is_some_and(|layer| layer.can_repair(now))
+            })
+            .map(|s| s.id)
+            .take(free)
+            .collect();
+        for id in waiting {
+            if let Some(viewer) = self.place(id).map(|index| &mut self.sessions[index]) {
+                viewer.asked = false;
+                let soon = viewer
+                    .replayed
+                    .is_some_and(|at| at.elapsed() < LONGEST_REPLAY_PAUSE);
+                viewer.replay_pause = if soon {
+                    (viewer.replay_pause * 2).min(LONGEST_REPLAY_PAUSE)
+                } else {
+                    REPLAY_PAUSE
+                };
+            }
+            self.replay_cache(id);
+        }
     }
 
     /// Gives every replay in progress its share and keeps the loop awake while one lasts.
@@ -1947,6 +2078,9 @@ impl Relay {
             waiting |= still;
         }
         self.replaying = waiting;
+        if self.sessions.iter().any(|s| s.asked) {
+            self.repair_pictures();
+        }
         if sent {
             self.next_deadline = now;
         } else if waiting {
@@ -3062,7 +3196,7 @@ mod tests {
                 continue;
             }
             if number == 6 {
-                relay.actions.push_back(Action::PicturesLost);
+                relay.actions.push_back(Action::PicturesLost(None));
             }
             relay.actions.push_back(Action::Frame(Frame {
                 kind: MediaKind::Video,
@@ -3081,6 +3215,107 @@ mod tests {
             .map(|frame| (frame.seq, frame.time.numer()))
             .collect();
         assert_eq!(given, [(1, 0), (2, 1), (3, 2), (4, 9), (5, 10), (6, 11)]);
+    }
+
+    /// Everybody asks together when the streamer's own connection is full, and then only a few viewers
+    /// at a time get the kept pictures again, and only pictures that help.
+    #[test]
+    fn lost_pictures_come_back_a_few_viewers_at_a_time() {
+        use str0m::format::{CodecSpec, FormatParams};
+        use str0m::media::{Frequency, Pt};
+        let params = PayloadParams::new(
+            Pt::from(102),
+            None,
+            CodecSpec {
+                codec: Codec::H264,
+                clock_rate: Frequency::NINETY_KHZ,
+                channels: None,
+                format: FormatParams {
+                    packetization_mode: Some(1),
+                    profile_level_id: Some(0x42_e0_1f),
+                    ..FormatParams::default()
+                },
+            },
+        );
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = socket.local_addr().unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, _status) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: address,
+            announce: address,
+            announce_local: None,
+            max_viewers: 10,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let begun = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+        // A second of the broadcast: a keyframe and the pictures after it.
+        let second = |relay: &mut Relay, at: u64| {
+            for index in 0..30 {
+                let time = MediaTime::from_90khz(at * 90_000 + index * 3_000);
+                relay.actions.push_back(Action::Frame(Frame {
+                    kind: MediaKind::Video,
+                    rid: None,
+                    params,
+                    time,
+                    network_time: begun + Duration::from_millis(at * 1000 + index * 33),
+                    data: Arc::from(vec![0_u8; 20_000]),
+                    keyframe: index == 0,
+                    sender: None,
+                }));
+            }
+            relay.flush_actions();
+        };
+        let ids: Vec<u64> = (0..5)
+            .map(|_| {
+                let offer = viewer_offer();
+                let id = relay
+                    .start_session(Role::Viewer, &offer, QualityChoice::High, None)
+                    .unwrap()
+                    .id;
+                let viewer = relay.sessions.last_mut().unwrap();
+                (viewer.connected, viewer.current_layer) = (true, Some(None));
+                id
+            })
+            .collect();
+        let everybody_asks = |relay: &mut Relay| {
+            for id in &ids {
+                relay.actions.push_back(Action::NoPicture(*id));
+            }
+            relay.flush_actions();
+            let helped = |s: &&Session| !s.backlog.is_empty();
+            relay.sessions.iter().filter(helped).count()
+        };
+        // The keyframes come 8 s apart, and the last one is a second old.
+        for at in [3, 11, 19] {
+            second(&mut relay, at);
+        }
+        assert_eq!(everybody_asks(&mut relay), REPAIRS);
+        assert_eq!(
+            everybody_asks(&mut relay),
+            REPAIRS,
+            "asking again is no help"
+        );
+        for session in &mut relay.sessions {
+            session.backlog.clear();
+        }
+        // The next ones come as soon as the first have theirs; nobody has to ask again.
+        relay.pace_replays();
+        assert_eq!(relay.sessions.iter().filter(|s| s.asked).count(), 1);
+        for session in &mut relay.sessions {
+            session.backlog.clear();
+            session.replay_pause = Duration::ZERO;
+        }
+        // Pictures lost between OBS and the server are missing here too.
+        relay.actions.push_back(Action::PicturesLost(None));
+        assert_eq!(everybody_asks(&mut relay), 0);
+        // A keyframe a second makes waiting the shorter way.
+        for at in [20, 21] {
+            second(&mut relay, at);
+        }
+        relay.layers.get_mut(&None).unwrap().keyframes.last =
+            Instant::now().checked_sub(Duration::from_millis(900));
+        assert_eq!(everybody_asks(&mut relay), 0);
     }
 
     #[test]

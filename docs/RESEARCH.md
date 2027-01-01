@@ -691,5 +691,14 @@ made up in place of what was lost (heard as crackling).
   encryption handshake by then. In ICE-lite mode the str0m library sends nothing before that. The server now answers at
   once by the path the handshake came: with 150 ms to the server and back, 0.3 s pass from the first answered check to a
   ready connection instead of 1.4. Firefox, Safari and mobile networks were not measured.
+- **When the browser has no keyframe (1 January 2027).** Chromium asks for one 0.2 s after it was left without, and goes
+  on asking; OBS does not answer. A packet lost before the first one that came is never asked for again. Worse, the
+  size and the other parameters of the video (SPS and PPS) travel in one small packet before the picture, and when the
+  picture arrives first, Chromium throws it away («No PPS with id 0 received» in its log) and never asks for it again.
+  With 10 % lost and a keyframe every 8 s, 6 viewers of 56 waited more than 3 s for the first picture, and three of them
+  were given the backup way after 8 s, as if their browser had no decoder. Now the relay answers itself with the frames
+  since the last keyframe and sends the parameters twice: the longest wait of 56 is 1.9 s. After 4 s without the network
+  the picture returns in 0.15–0.2 s instead of 2–8. Chromium takes frames with an earlier time than the last it showed,
+  shows them quickly one after another and is live again 1–2 s later. Firefox and Safari were not measured.
 - Whether OBS answers a request to repeat the sound was not checked with a real OBS. A program that cannot repeat leaves
   the request unanswered, and all goes on as before.
