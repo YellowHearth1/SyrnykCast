@@ -4763,9 +4763,37 @@ async fn a_new_address_lists_what_still_knows_the_old_one() {
     assert_eq!(owner.get(PATH).await.1, ticked);
 
     assert_eq!(public_browser(&h).get(PATH).await.0, 401);
+    let check = format!("{PATH}/check");
+    assert_eq!(public_browser(&h).post(&check, json!({})).await.0, 401);
     let closed = owner.raw(reqwest::Method::DELETE, PATH, None).await;
     assert_eq!(closed.status(), 200);
     assert_eq!(owner.get(PATH).await.1["change"], Value::Null);
+    // Nothing to check without a change, and nobody is asked.
+    assert_eq!(owner.post(&check, json!({})).await.1["reach"], Value::Null);
+}
+
+/// After a change of the address the site asks who answers there, and knows itself from another server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_knows_itself_behind_its_address() {
+    use syrnykcast::address_change::{Answer, ask};
+    let h = harness().await;
+    let client = reqwest::Client::new();
+    let who = async |origin: &str| ask(&client, &url::Url::parse(origin).unwrap()).await;
+    assert_eq!(who(&h.base).await, Answer::Here);
+    assert_eq!(who(&h.mock_base).await, Answer::Elsewhere);
+    // The old domain in the web server of the site: it sends people on to the new one.
+    let to = h.base.clone();
+    let old = Router::new().fallback(move |uri: axum::http::Uri| {
+        let to = format!("{to}{uri}");
+        async move { axum::response::Redirect::permanent(&to) }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = tokio::spawn(async move { axum::serve(listener, old).await });
+    assert_eq!(who(&format!("http://{address}")).await, Answer::Here);
+    serving.abort();
+    let _ = serving.await;
+    assert_eq!(who(&format!("http://{address}")).await, Answer::Silent);
 }
 
 #[tokio::test(flavor = "multi_thread")]

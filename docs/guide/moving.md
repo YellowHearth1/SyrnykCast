@@ -120,7 +120,14 @@ reminds you itself if the address changed. The same goes for a site that stays w
 After the first start at the new address the panel's home page shows the card **«Сайт переїхав: де замінити адресу»**
 (the site has moved: where to replace the address). It lists only what your site uses: sign-in services, donations, OBS,
 programs with a token, pages with your player. Beside each is the new address with a copy button. Tick a line once you
-replaced it. The monobank jar is updated by the site itself. The same in words:
+replaced it. The monobank jar is updated by the site itself.
+
+The button **«Перевірити обидві адреси»** (check both addresses) in the same card asks who answers at the new address and
+at the old one, and says in words what is wrong: the domain leads nowhere yet, or to another site or a home network, or
+there is no certificate. When the site is at home, some routers do not let a computer behind them come in by its own
+outside address, so check «did not answer» on a phone without Wi-Fi too.
+
+The same in words:
 
 1. **Sign-in through services.** In the Twitch, Google, GitHub and other apps that viewers sign in through, replace the
    return address (callback) with the new one, for example `https://new-domain/auth/callback/twitch`. Guides for each

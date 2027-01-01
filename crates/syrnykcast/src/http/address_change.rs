@@ -5,17 +5,19 @@ use crate::address_change;
 use crate::app::App;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) fn routes() -> Router<Arc<App>> {
-    Router::new().route(
-        "/api/v1/admin/address-change",
-        get(view).post(tick).delete(finish),
-    )
+    Router::new()
+        .route(
+            "/api/v1/admin/address-change",
+            get(view).post(tick).delete(finish),
+        )
+        .route("/api/v1/admin/address-change/check", post(check))
 }
 
 async fn answer(app: &App) -> ApiResult<Json<Value>> {
@@ -41,6 +43,11 @@ async fn tick(
     require_owner(&app, &headers).await?;
     address_change::tick(&app, &body.id, body.done).await?;
     answer(&app).await
+}
+
+async fn check(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    require_owner(&app, &headers).await?;
+    Ok(Json(json!({ "reach": address_change::reach(&app).await? })))
 }
 
 async fn finish(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
