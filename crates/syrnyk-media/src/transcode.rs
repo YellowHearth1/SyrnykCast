@@ -11,6 +11,7 @@
 
 use crate::h264::{AccessUnits, is_keyframe, picture_size};
 use crate::probe::render_node;
+use crate::relay::LONGEST_TURN;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -63,6 +64,8 @@ const TAP_FRAMES: usize = 90;
 /// room for an encoder on the graphics card to start. FFmpeg itself keeps one or two once running
 /// (measured on 20.11.2026: the first made picture after 0.12 s, one behind).
 const STUCK_PICTURES: usize = 120;
+/// How many pictures may come before one that is shown earlier: H.264 allows 16.
+const DEEPEST_REORDER: usize = 16;
 /// The broadcast is over when no picture came for this long.
 const SOURCE_GONE: Duration = Duration::from_secs(3);
 /// Waiting time after FFmpeg failed before the next attempt.
@@ -1216,14 +1219,21 @@ fn read_layer(path: &Path, layer: usize, stamps: &Stamps, made: &Sender<MadeFram
     }
 }
 
-/// The timestamp of the next made picture: FFmpeg keeps the order and makes exactly one picture
-/// per original picture, so the stamps are taken strictly in turn. Dropping any would give later
-/// pictures the times of earlier ones and part sound from picture.
+/// The timestamp of the next made picture: FFmpeg makes exactly one picture per original picture, so
+/// dropping any stamp would give later pictures the times of earlier ones and part sound from picture.
+/// It makes them in the order they are shown, which is not the order they came in when the original has
+/// B-frames: the next one is the earliest of those close to the front.
 fn next_stamp(stamps: &Stamps) -> Option<Stamp> {
-    stamps
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .pop_front()
+    let mut queue = stamps.lock().unwrap_or_else(PoisonError::into_inner);
+    let front = queue.front()?.time.numer();
+    let next = queue
+        .iter()
+        .take(DEEPEST_REORDER)
+        .enumerate()
+        .filter(|(_, stamp)| front.saturating_sub(stamp.time.numer()) < LONGEST_TURN)
+        .min_by_key(|(_, stamp)| stamp.time.numer())
+        .map_or(0, |(index, _)| index);
+    queue.remove(next)
 }
 
 #[cfg(test)]
@@ -1920,6 +1930,33 @@ mod tests {
         } else {
             Err(())
         }
+    }
+
+    #[test]
+    fn pictures_shown_in_another_order_get_their_own_times() {
+        let take = |fed: &[u64]| {
+            let stamps: Stamps = Arc::default();
+            for time in fed {
+                let mut queue = stamps.lock().unwrap_or_else(PoisonError::into_inner);
+                queue.push_back(Stamp {
+                    time: MediaTime::from_90khz(*time),
+                    network_time: Instant::now(),
+                });
+            }
+            std::iter::from_fn(move || next_stamp(&stamps))
+                .map(|stamp| stamp.time.numer())
+                .collect::<Vec<_>>()
+        };
+        // I P B B P B B, as x264 sends them.
+        assert_eq!(
+            take(&[0, 9_000, 3_000, 6_000, 18_000, 12_000, 15_000]),
+            [0, 3_000, 6_000, 9_000, 12_000, 15_000, 18_000]
+        );
+        // A new broadcast begins its time anew: that is no other order.
+        assert_eq!(
+            take(&[900_000, 903_000, 0, 3_000]),
+            [900_000, 903_000, 0, 3_000]
+        );
     }
 
     #[test]

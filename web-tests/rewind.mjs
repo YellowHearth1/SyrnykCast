@@ -716,13 +716,14 @@ async function checkNoDecoder(browser, withBackup, how) {
 
 /**
  * A format this browser does not take over WebRTC (a Firefox viewer and H.264 High): the page says so,
- * goes the backup way, and returns when the server's own qualities, which everybody plays, are there.
+ * goes the backup way, and returns when the server's own qualities, which everybody plays, are there. B-frames
+ * send it the same way, although the browser does show a picture of them now and then.
  */
 async function checkWayBack(browser) {
   const context = await browser.newContext({ locale: 'uk-UA' });
   const page = await context.newPage();
   await page.goto(base);
-  const { words, note, hidden, calls } = await page.evaluate(async () => {
+  const { words, note, hidden, calls, jerky } = await page.evaluate(async () => {
     const { Player } = await import('/assets/player.js');
     const seen = [];
     const parts = Object.fromEntries(['video', 'message', 'latency'].map((name) => [name, document.createElement(name === 'video' ? 'video' : 'p')]));
@@ -735,10 +736,18 @@ async function checkWayBack(browser) {
     const during = { note: player.fallbackWords(), hidden: player.message.hidden };
     player.setUnplayable({ codec: 'H.264 High', lacking: false });
     player.setUnplayable(null);
-    return { words: said, ...during, calls: seen };
+    const calls = [...seen];
+    Object.defineProperty(parts.video, 'videoWidth', { value: 1280 });
+    Object.assign(player, { pc: { close() {} } });
+    player.setUnplayable({ codec: 'H.264', lacking: false, jerky: true });
+    const jerky = [player.message.textContent];
+    for (let look = 0; look < 3; look += 1) await player.readStats();
+    jerky.push(player.fallbackWords(), seen.at(-1));
+    return { words: said, ...during, calls, jerky };
   });
   check(/не відтворює.*H\.264 High/.test(words) && /H\.264 High.*запасним шляхом/.test(note) && hidden, `the words about a format: ${JSON.stringify([words, note, hidden])}`);
   check(calls.join() === 'backup,direct,connect', `the way there and back: ${calls}`);
+  check(/B-кадри.*в OBS/.test(jerky[0]) && /B-кадри.*запасним шляхом/.test(jerky[1]) && jerky[2] === 'backup', `the way of B-frames: ${JSON.stringify(jerky)}`);
   await context.close();
 }
 

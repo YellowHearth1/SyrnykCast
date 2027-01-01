@@ -5,7 +5,7 @@ import { gameCard } from './game-card.js';
 import { setupTools, showSyncResults } from './studio-tools.js';
 import { guardRegion } from './region-gate.js';
 import { watchHiddenNames } from './studio-hidden-names.js';
-import { showHealth, watchRtmpDoor } from './studio-health.js';
+import { showHealth } from './studio-health.js';
 import { panelsFor } from './admin-rights.js';
 import { publicBroadcast, rehearsalStatus, setupRehearsal } from './studio-rehearsal.js';
 import { t } from './i18n.js';
@@ -229,7 +229,6 @@ async function main() {
     },
   });
   if (me.viewer.roles.includes('owner')) {
-    watchRtmpDoor();
     const overview = await api('/api/v1/admin/overview').catch(() => null);
     for (const item of overview?.connections || []) connections.set(item.platform, item);
   }

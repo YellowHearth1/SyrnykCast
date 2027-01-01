@@ -30,6 +30,9 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A recording as one file** for an editor or YouTube: the parts joined, the sound AAC.
 - **The picture after a loss:** when a viewer's network drops out for some seconds or loses the beginning of the stream, the
   picture returns at once and not with the next keyframe from OBS, which may be 2 to 8 seconds away.
+- **B-frames,** which OBS makes unless told otherwise, no longer turn a stream over RTMP into a slideshow: viewers get the
+  qualities the server makes, at the full frame rate, or without those the backup way, a few seconds later. The Studio
+  says which field in OBS puts it right.
 - **Rare keyframes:** the Studio says when OBS makes one only every few seconds: when packets are lost between OBS and the
   site, the picture of the viewers is spoilt until the next one. One field in OBS puts it right. A stream over RTMP now
   begins with the first such frame and not with the second.

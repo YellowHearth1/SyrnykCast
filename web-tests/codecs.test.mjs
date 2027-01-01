@@ -24,6 +24,13 @@ test('when it plays none, the page can say why', async () => {
   assert.deepEqual(none.playableLayers(live(high, light)).reason, { codec: 'H.264 High', lacking: true });
 });
 
+test('B-frames are shown in jerks, so such a quality is the last resort', async () => {
+  const { playableLayers } = await browserWith(['video/H264', 'profile-level-id=42e01f']);
+  const jerky = { ...light, height: 720, b_frames: true };
+  assert.deepEqual(playableLayers(live(jerky, light)), { layers: [light], sized: true, reason: null });
+  assert.deepEqual(playableLayers(live(jerky)).reason, { codec: 'H.264', lacking: false, jerky: true });
+});
+
 test('a quality of an unknown height leaves the menu without numbers, and an offline channel has none', async () => {
   const { playableLayers } = await browserWith(['video/H264', 'profile-level-id=640c1f'], ['video/AV1']);
   assert.deepEqual(playableLayers(live(high, { codec: 'av1' })), { layers: [high, { codec: 'av1' }], sized: false, reason: null });

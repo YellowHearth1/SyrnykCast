@@ -71,6 +71,10 @@ const LAYER_GONE: Duration = Duration::from_secs(3);
 const RARE_KEYFRAMES: Duration = Duration::from_secs(3);
 /// How long the streamer is still told of rare keyframes after the last long pause between them.
 const RARE_TOLD: Duration = Duration::from_secs(60);
+/// A picture is shown before one sent earlier this many times: the layer has B-frames.
+const TURNS_TO_TELL: u8 = 3;
+/// A time further back than this is a new beginning and not a B-frame.
+pub(crate) const LONGEST_TURN: u64 = 90_000;
 /// Keyframe requests sent to OBS at most this often per layer.
 const KEYFRAME_REQUEST_GAP: Duration = Duration::from_secs(1);
 /// Memory limit for frames kept so new viewers start instantly. A longer stretch since the last
@@ -195,6 +199,10 @@ pub struct LayerStatus {
     /// Whole seconds between keyframes when they are rare ([`RARE_KEYFRAMES`] or more apart), else 0.
     #[serde(default)]
     pub keyframe_s: u32,
+    /// Pictures come in another order than they are shown (B-frames). Browsers show about one picture a
+    /// second of that over WebRTC, so a viewer gets another quality or the backup way.
+    #[serde(default)]
+    pub b_frames: bool,
 }
 
 /// A codec's name as browsers write it after `video/`.
@@ -1174,9 +1182,17 @@ struct LayerState {
     keyframes: KeyframeGaps,
     /// Pictures were lost on their way here since the last keyframe: what is kept would not show right.
     cut: bool,
+    /// The latest time of a picture so far (90 kHz), and how many pictures came after one that is shown
+    /// later than they are.
+    newest: u64,
+    turns: u8,
 }
 
 impl LayerState {
+    fn has_b_frames(&self) -> bool {
+        self.turns >= TURNS_TO_TELL
+    }
+
     /// The layer's own rate in bytes a second.
     fn realtime(&self) -> f64 {
         f64::from(self.kbps.max(1)) * 1000.0 / 8.0
@@ -1215,6 +1231,12 @@ impl LayerState {
         self.window_bytes += frame.data.len();
         self.window_frames += 1;
         self.params = Some(frame.params);
+        let time = frame.time.numer();
+        if time < self.newest && self.newest - time < LONGEST_TURN {
+            self.turns = self.turns.saturating_add(1);
+        } else {
+            self.newest = time;
+        }
         if frame.keyframe {
             self.keyframes.came(frame.network_time);
             self.cut = false;
@@ -1758,6 +1780,20 @@ impl Relay {
     }
 
     /// Each layer's codec parameters, as far as known.
+    /// Of these layers the ones viewers get: those without B-frames, when there are any.
+    fn for_viewers(&self, ranked: Vec<(Option<Rid>, u32)>) -> Vec<(Option<Rid>, u32)> {
+        let smooth = |(rid, _): &(Option<Rid>, u32)| {
+            self.layers
+                .get(rid)
+                .is_some_and(|state| !state.has_b_frames())
+        };
+        if ranked.iter().any(smooth) && !ranked.iter().all(smooth) {
+            ranked.into_iter().filter(smooth).collect()
+        } else {
+            ranked
+        }
+    }
+
     fn layer_params(&self) -> Vec<(Option<Rid>, PayloadParams)> {
         self.layers
             .iter()
@@ -1959,6 +1995,7 @@ impl Relay {
         self.tap(frame);
         let ranked = self.ranked_layers();
         self.restream(frame, &ranked);
+        let ranked = self.for_viewers(ranked);
         let params = self.layer_params();
         for viewer in self.sessions.iter_mut().filter(|s| s.role == Role::Viewer) {
             if frame.kind == MediaKind::Audio {
@@ -1980,7 +2017,7 @@ impl Relay {
     }
 
     fn replay_cache(&mut self, id: u64) {
-        let ranked = self.ranked_layers();
+        let ranked = self.for_viewers(self.ranked_layers());
         let params = self.layer_params();
         let Some(viewer) = self.place(id).map(|index| &mut self.sessions[index]) else {
             return;
@@ -2268,6 +2305,7 @@ impl Relay {
                             .unwrap_or_default()
                     },
                     keyframe_s: state.map_or(0, |state| state.keyframes.rare_seconds(now)),
+                    b_frames: state.is_some_and(LayerState::has_b_frames),
                 }
             })
             .collect();
@@ -3215,6 +3253,71 @@ mod tests {
             .map(|frame| (frame.seq, frame.time.numer()))
             .collect();
         assert_eq!(given, [(1, 0), (2, 1), (3, 2), (4, 9), (5, 10), (6, 11)]);
+    }
+
+    /// x264 makes B-frames unless told otherwise, and browsers show about one picture a second of them.
+    #[test]
+    fn viewers_get_a_quality_without_b_frames_when_there_is_one() {
+        use str0m::format::{CodecSpec, FormatParams};
+        use str0m::media::{Frequency, Pt};
+        let params = PayloadParams::new(
+            Pt::from(102),
+            None,
+            CodecSpec {
+                codec: Codec::H264,
+                clock_rate: Frequency::NINETY_KHZ,
+                channels: None,
+                format: FormatParams::default(),
+            },
+        );
+        let picture = |rid, time: u64, keyframe| Frame {
+            kind: MediaKind::Video,
+            rid,
+            params,
+            time: MediaTime::from_90khz(time * 3_000),
+            network_time: Instant::now(),
+            data: Arc::from(vec![1_u8; 10]),
+            keyframe,
+            sender: None,
+        };
+        let layer = |rid, times: &[u64]| {
+            let mut layer = LayerState::default();
+            for (index, time) in times.iter().enumerate() {
+                layer.remember(&picture(rid, *time, index == 0));
+            }
+            layer
+        };
+        // A new broadcast begins its time anew: that alone is no B-frame.
+        assert!(!layer(None, &[900, 901, 902, 0, 1, 2, 3]).has_b_frames());
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = socket.local_addr().unwrap();
+        let (_commands, inbox) = mpsc::channel();
+        let (status, told) = watch::channel(RelayStatus::default());
+        let config = RelayConfig {
+            bind: address,
+            announce: address,
+            announce_local: None,
+            max_viewers: 1,
+        };
+        let mut relay = Relay::new(socket, config, inbox, status);
+        let original = layer(None, &[0, 3, 1, 2, 6, 4, 5]);
+        assert!(original.has_b_frames());
+        relay.layers.insert(None, original);
+        let offered = |relay: &Relay| relay.for_viewers(relay.ranked_layers());
+        assert_eq!(offered(&relay), [(None, 0)], "better than nothing");
+        let made = Some(Rid::from(SERVER_RIDS[0]));
+        relay
+            .layers
+            .insert(made, layer(made, &[0, 1, 2, 3, 4, 5, 6]));
+        assert_eq!(offered(&relay), [(made, 0)]);
+        assert_eq!(
+            relay.ranked_layers().len(),
+            2,
+            "recordings keep the original"
+        );
+        relay.publish_status(true);
+        let told: Vec<bool> = told.borrow().layers.iter().map(|l| l.b_frames).collect();
+        assert!(told.contains(&true) && told.contains(&false));
     }
 
     /// Everybody asks together when the streamer's own connection is full, and then only a few viewers
