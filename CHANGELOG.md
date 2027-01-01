@@ -22,6 +22,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.
+- **A clip from a recording** begins and ends where you chose. Before, when OBS makes keyframes rarely, it began some seconds
+  earlier, and its end was missing by as much.
 - **Chapters of a recording:** a new game begins one by itself, and the streamer marks a moment with a button in the
   Studio or `/marker` in the chat.
 - **Keys for the player,** as on other video sites: pause, sound, full screen, 10 seconds back and forward.
