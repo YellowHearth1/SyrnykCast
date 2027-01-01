@@ -40,7 +40,8 @@ Without RustTheater, the settings are moved into OBS by hand:
 5. Press **Apply**, then **Start Streaming**.
 
 The key gives the right to stream to your site, so don't show it on screen. The «Make a new key» button turns the old one
-off at once.
+off at once, and a broadcast that came with it stops. So if a stranger got the key and streams to your channel, press
+that button: their broadcast ends and they cannot begin another. Then put the new key into your own OBS.
 
 ## The old way: RTMP
 

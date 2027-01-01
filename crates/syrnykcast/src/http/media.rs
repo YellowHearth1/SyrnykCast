@@ -151,6 +151,11 @@ async fn publish(
         .publish(sdp_text(&headers, &body)?)
         .await
         .map_err(relay_error)?;
+    // The key may have been changed meanwhile, and the change ended only what was on already.
+    if let Err(refused) = check_stream_key(&app, &headers).await {
+        app.media.close(session.id);
+        return Err(refused);
+    }
     session_response(&app, "whip", session).await
 }
 
@@ -273,11 +278,18 @@ pub(super) async fn current_stream_key(app: &App) -> ApiResult<String> {
         .ok_or(ApiError::Internal)
 }
 
-/// Replaces the stream key.
+/// Replaces the stream key and ends the broadcast that is on: it came with the old key, and the
+/// streamer may be changing it because a stranger broadcasts with it right now.
 pub(super) async fn rotate_stream_key(app: &App, headers: &HeaderMap) -> ApiResult<String> {
     require_viewer(app, headers).await?;
     let key = random_token()?;
     app.save_secret(STREAM_KEY.to_owned(), &key).await?;
+    if app.media.status().borrow().live {
+        // Nothing waits for it to come back, as after a broken connection.
+        app.broadcast.stopped_by_streamer();
+    }
+    app.rtmp_ingest.key_changed();
+    app.media.close_broadcaster();
     Ok(key)
 }
 

@@ -29,6 +29,7 @@
       <form class="card stack" id="stream">
         <h2>Зараз в етері</h2>
         <label class="field">Назва<input id="title" maxlength="140"></label>
+        <details id="recent-streams" hidden></details>
         <label class="field">Гра або категорія<small>Назва чи посилання: каталог, Steam або itch.io</small>
           <input id="game" maxlength="500" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="game-results" aria-expanded="false"></label>
         <div class="game-results" id="game-results" role="listbox" aria-label="Знайдені ігри" hidden></div>
@@ -56,6 +57,7 @@
       <section class="card"><h2>Платформи</h2><div id="connections"></div></section>
       <section class="card" id="requests-card" hidden><h2>Замовлення відео</h2><div id="requests"></div></section>
       <section class="card"><h2>Покарання</h2><div id="sanctions"></div></section>
+      <section class="card stack" id="chat-search" hidden></section>
       <section class="card" id="hidden-names-card" hidden></section>
     </aside>
   </div>

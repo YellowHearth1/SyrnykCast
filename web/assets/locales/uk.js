@@ -437,6 +437,10 @@ export default {
   // ── Viewer page: the sign-in window and the account window ──
   // Button: at most 8 characters.
   signOut: 'Вийти',
+  onlyThisBrowser: 'Ви ввійшли лише в цьому браузері.',
+  otherSignIns: 'Інші браузери, де ви ввійшли: {count}. Останній такий вхід: {time}.',
+  endOtherSignIns: 'Вийти на всіх інших пристроях',
+  otherSignInsEnded: 'Готово. Тепер ви ввійшли лише в цьому браузері.',
   studio: 'Студія',
   settings: 'Налаштування',
   chooseLogin: 'Вхід на сайт',
@@ -1176,6 +1180,16 @@ export default {
   followThanksReset: 'Скинути до типових',
 
   // ── Studio: «Hidden names» (follows the bot thanked without the name, and why) ──
+  recentStreams: 'Нещодавні етери',
+  chatSearchTitle: 'Пошук у чаті',
+  chatSearchHint: 'Слово або ім’я',
+  chatSearchButton: 'Знайти',
+  chatSearchPerson: 'Повідомлення цієї людини',
+  chatSearchOlder: 'Шукати давніше',
+  chatSearchUntil: 'Переглянуто чат до {time}.',
+  chatSearchEnd: 'Це все, що є в чаті.',
+  chatSearchNothing: 'Нічого не знайдено.',
+  chatSearchHidden: 'приховане',
   hiddenNamesTitle: 'Приховані ніки',
   hiddenNamesHint: 'Фолови, за які бот подякував без ніка. Самого ніка тут немає: у чаті ця людина під замінним іменем «глядач».',
   hiddenNameMark: 'нік приховано',

@@ -299,6 +299,9 @@ pub struct App {
     pub secrets: SecretBox,
     /// Chat event fan-out.
     pub events: broadcast::Sender<Published>,
+    /// Ids of people whose sign-ins or roles changed and of programs whose token was taken back:
+    /// their open connections look again (`sessions`).
+    pub rights_changed: broadcast::Sender<String>,
     /// Current settings.
     pub settings: RwLock<Arc<SiteSettings>>,
     /// Current word rules.
