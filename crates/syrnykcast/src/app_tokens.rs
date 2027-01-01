@@ -153,6 +153,23 @@ pub async fn revoke(app: &App, id: String) -> Result<bool, RewardError> {
         > 0)
 }
 
+/// Whether the token with this id still works, for a program connected for a long time.
+///
+/// # Errors
+/// Fails on database errors.
+pub async fn works(app: &App, id: String) -> Result<bool, RewardError> {
+    Ok(app
+        .db
+        .run(move |db| {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM app_tokens WHERE id = ?1 AND revoked_at IS NULL)",
+                [id],
+                |row| row.get(0),
+            )
+        })
+        .await?)
+}
+
 /// The working token behind `presented`, if any. Comparing hashes in SQL is safe here: the stored
 /// value is a hash of a 256-bit random token, so timing reveals nothing useful.
 ///

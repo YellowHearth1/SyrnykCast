@@ -15,6 +15,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.
 - **Your own account:** a viewer deletes it without asking anybody.
+- **Sign out on all other devices:** everyone ends their other sign-ins themselves, and the owner ends every sign-in of
+  a person whose account was stolen. An open page whose sign-in ended loses the chat at once.
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.

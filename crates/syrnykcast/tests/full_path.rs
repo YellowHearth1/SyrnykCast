@@ -15,8 +15,9 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use syrnykcast::app::App;
+use syrnykcast::app::{App, ServerEvent};
 use syrnykcast::config::Config;
+use syrnykcast::crypto::sha256_hex;
 use syrnykcast::oauth::Endpoints;
 use syrnykcast::owner_link::{OwnerLink, owner_link};
 use syrnykcast::server;
@@ -1269,6 +1270,7 @@ async fn harness_blocking(
     }
 }
 
+#[derive(Clone)]
 struct Browser {
     client: reqwest::Client,
     base: String,
@@ -1301,6 +1303,13 @@ impl Browser {
             .map(|(name, value)| format!("{name}={value}"))
             .collect::<Vec<_>>()
             .join("; ")
+    }
+
+    /// The secret of the sign-in, as the browser keeps it.
+    fn session_token(&self) -> String {
+        let cookies = self.cookies.lock().unwrap();
+        let found = cookies.iter().find(|(name, _)| name.ends_with("session"));
+        found.expect("signed in").1.clone()
     }
 
     fn remember(&self, response: &reqwest::Response) {
@@ -1614,6 +1623,205 @@ async fn the_owner_sees_sign_ins_and_ends_another_session() {
     assert_eq!(owner.get("/api/v1/admin/overview").await.0, 200);
     let state = owner.get("/api/v1/admin/security/sessions").await.1;
     assert_eq!(state["sessions"].as_array().unwrap().len(), 1);
+}
+
+/// Waits until the server closes the connection and tells its code.
+async fn closed(socket: &mut Socket) -> u16 {
+    timeout(WAIT, async {
+        loop {
+            if let Message::Close(Some(frame)) = socket.next().await.unwrap().unwrap() {
+                return frame.code.into();
+            }
+        }
+    })
+    .await
+    .expect("the server did not close the connection")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_session_loses_the_chat_at_once() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let stolen = Browser::new(&h.base);
+    let sign_in = json!({"password": "дуже довгий пароль"});
+    assert_eq!(stolen.post("/api/v1/login", sign_in).await.0, 200);
+    let mut mine = owner.socket().await;
+    let mut theirs = stolen.socket().await;
+    say(&mut theirs, "ще тут", None).await;
+    expect(&mut mine, |frame| frame["message"]["text"] == "ще тут").await;
+
+    let state = owner.get("/api/v1/admin/security/sessions").await.1;
+    let other = state["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["current"] == false)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/api/v1/admin/security/sessions/{other}");
+    let ended = owner.raw(reqwest::Method::DELETE, &path, None).await;
+    assert_eq!(ended.status(), 200);
+    assert_eq!(closed(&mut theirs).await, 4001);
+    // The one who ended it goes on as before.
+    say(&mut mine, "мій чат лишився", None).await;
+    expect(&mut mine, |frame| {
+        frame["message"]["text"] == "мій чат лишився"
+    })
+    .await;
+
+    // A session that is gone without a word, as after a command on the server, writes nothing.
+    let quiet = Browser::new(&h.base);
+    let sign_in = json!({"password": "дуже довгий пароль"});
+    assert_eq!(quiet.post("/api/v1/login", sign_in).await.0, 200);
+    let mut silent = quiet.socket().await;
+    let hash = sha256_hex(quiet.session_token().as_bytes());
+    h.app
+        .db
+        .run(move |db| db.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash]))
+        .await
+        .unwrap();
+    say(&mut silent, "від чужого імені", None).await;
+    let refused = expect(&mut silent, |frame| frame["t"] == "error").await;
+    assert_eq!(refused["message"], "Сеанс більше не дійсний.");
+    let history = owner.get("/api/v1/chat/history").await.1.to_string();
+    assert!(!history.contains("від чужого імені"), "{history}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_signs_out_everywhere_else() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (home, phone, stranger) = (
+        Browser::new(&h.base),
+        Browser::new(&h.base),
+        Browser::new(&h.base),
+    );
+    for (browser, login) in [(&home, "olena"), (&phone, "olena"), (&stranger, "taras")] {
+        browser.oauth("/auth/start/github", "github", login).await;
+    }
+    let guest = Browser::new(&h.base);
+    assert_eq!(guest.get("/api/v1/me/sessions").await.0, 401);
+    let end = |browser: Browser, path: String| async move {
+        let answer = browser.raw(reqwest::Method::DELETE, &path, None).await;
+        (
+            answer.status().as_u16(),
+            answer.json::<Value>().await.unwrap(),
+        )
+    };
+    assert_eq!(end(guest, "/api/v1/me/sessions".into()).await.0, 401);
+
+    let (status, state) = home.get("/api/v1/me/sessions").await;
+    assert_eq!(status, 200, "{state}");
+    let sessions = state["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2, "only their own: {state}");
+    assert_eq!(sessions.iter().filter(|s| s["current"] == true).count(), 1);
+    // Nothing in the list opens a session.
+    let token = phone.session_token();
+    assert!(!state.to_string().contains(&token));
+    assert!(!state.to_string().contains(&sha256_hex(token.as_bytes())));
+
+    let mut lost = phone.socket().await;
+    let person = home.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, ended) = end(home.clone(), "/api/v1/me/sessions".into()).await;
+    assert_eq!((status, &ended["ended"]), (200, &json!(1)), "{ended}");
+    assert_eq!(closed(&mut lost).await, 4001);
+    assert!(phone.get("/api/v1/me").await.1["viewer"].is_null());
+    assert_eq!(home.get("/api/v1/me/sessions").await.0, 200);
+    assert_eq!(stranger.get("/api/v1/me/sessions").await.0, 200);
+
+    // The owner ends every sign-in of a stolen account; nobody else may.
+    let path = format!("/api/v1/admin/people/{person}/sessions");
+    assert_eq!(end(stranger.clone(), path.clone()).await.0, 403);
+    assert_eq!(home.get("/api/v1/me/sessions").await.0, 200);
+    let mut open = home.socket().await;
+    assert_eq!(
+        end(owner.clone(), path.clone()).await,
+        (200, json!({"ended": 1}))
+    );
+    assert_eq!(closed(&mut open).await, 4001);
+    assert!(home.get("/api/v1/me").await.1["viewer"].is_null());
+    assert_eq!(stranger.get("/api/v1/me/sessions").await.0, 200);
+    assert_eq!(end(owner.clone(), path).await.1["ended"], 0);
+    let nobody = "/api/v1/admin/people/nobody/sessions".to_owned();
+    assert_eq!(end(owner.clone(), nobody).await.0, 404);
+    let own = owner.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/api/v1/admin/people/{own}/sessions");
+    assert_eq!(end(owner.clone(), path).await.0, 400);
+    assert_eq!(owner.get("/api/v1/admin/overview").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_role_takes_the_news_of_the_staff() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let helper = Browser::new(&h.base);
+    helper.oauth("/auth/start/github", "github", "olena").await;
+    let id = helper.get("/api/v1/me").await.1["viewer"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/api/v1/admin/people/{id}");
+    let roles = |roles: Value| json!({"roles": roles, "filter_exempt": false});
+    // The role given while the page is open works there at once, and so does its loss.
+    let mut socket = helper.socket().await;
+    let wait = Duration::from_millis(300);
+    assert_eq!(owner.put(&path, roles(json!(["moderator"]))).await.0, 200);
+    tokio::time::sleep(wait).await;
+    h.app.publish(ServerEvent::FilterQueue { open: 7 });
+    expect(&mut socket, |frame| frame["t"] == "filter_queue").await;
+    assert_eq!(owner.put(&path, roles(json!([]))).await.0, 200);
+    tokio::time::sleep(wait).await;
+    h.app.publish(ServerEvent::FilterQueue { open: 7 });
+    let mut mine = owner.socket().await;
+    say(&mut mine, "після", None).await;
+    let heard = expect(&mut socket, |frame| {
+        frame["t"] == "filter_queue" || frame["message"]["text"] == "після"
+    })
+    .await;
+    assert_eq!(heard["t"], "message", "{heard}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_program_is_disconnected() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let mut programs = Vec::new();
+    for name in ["RustTheater", "Інша"] {
+        let token = owner
+            .post("/api/v1/admin/app-tokens", json!({ "name": name }))
+            .await
+            .1;
+        let id = token["token"]["id"].as_str().unwrap().to_owned();
+        let mut socket = app_socket(&h.base, token["secret"].as_str().unwrap()).await;
+        expect(&mut socket, |frame| frame["t"] == "hello").await;
+        programs.push((id, socket));
+    }
+    let (_, mut kept) = programs.pop().unwrap();
+    let (id, mut taken) = programs.pop().unwrap();
+    let path = format!("/api/v1/admin/app-tokens/{id}");
+    let revoked = owner.raw(reqwest::Method::DELETE, &path, None).await;
+    assert_eq!(revoked.status(), 200);
+    timeout(WAIT, async {
+        while let Some(Ok(message)) = taken.next().await {
+            if matches!(message, Message::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the revoked program is still connected");
+    h.app.publish(ServerEvent::RewardsChanged);
+    expect(&mut kept, |frame| frame["t"] == "rewards_changed").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

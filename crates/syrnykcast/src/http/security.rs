@@ -7,11 +7,8 @@
 use super::admin::store_settings;
 use super::auth::{check_new_password, new_password_hash, owner_credentials, password_matches};
 use super::local::is_local;
-use super::{
-    ApiError, ApiResult, Peer, client_ip, limit, read_cookie, require_owner_session, session_cookie,
-};
+use super::{ApiError, ApiResult, Peer, client_ip, limit, require_owner_session, session_hash};
 use crate::app::App;
-use crate::crypto::sha256_hex;
 use crate::security::{self, LoginCheck};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -53,52 +50,23 @@ pub(super) fn routes() -> Router<Arc<App>> {
 
 /// Owner sign-ins the panel lists.
 const LOGINS_SHOWN: u32 = 20;
-/// Hex characters of a session's public id.
-const SESSION_ID_CHARS: usize = 16;
-
-/// A session's id for the panel: derived from the stored hash, so it opens nothing by itself.
-fn session_id(token_hash: &str) -> String {
-    sha256_hex(token_hash.as_bytes())[..SESSION_ID_CHARS].to_owned()
-}
-
-fn current_hash(app: &App, headers: &HeaderMap) -> String {
-    read_cookie(headers, session_cookie(app))
-        .map(|token| sha256_hex(token.as_bytes()))
-        .unwrap_or_default()
-}
 
 /// The owner's open sessions and the latest owner sign-ins with where they came from.
 async fn sessions(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let owner = require_owner_session(&app, &headers).await?;
-    let current = current_hash(&app, &headers);
-    let now = syrnyk_bridge::now_ms();
-    let (open, logins) = app
+    let open = crate::sessions::open(&app, &owner.id, &session_hash(&app, &headers)).await?;
+    let logins = app
         .db
         .run(move |db| {
-            let mut statement = db.prepare(
-                "SELECT token_hash, created_at, expires_at FROM sessions
-                 WHERE person_id = ?1 AND expires_at > ?2 ORDER BY created_at DESC",
-            )?;
-            let open = statement
-                .query_map(rusqlite::params![owner.id, now], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut statement = db.prepare(
+            db.prepare(
                 "SELECT at, target FROM audit WHERE action = 'owner_login' ORDER BY id DESC LIMIT ?1",
-            )?;
-            let logins = statement
-                .query_map([LOGINS_SHOWN], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok((open, logins))
+            )?
+            .query_map([LOGINS_SHOWN], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()
         })
         .await?;
-    let open: Vec<Value> = open
-        .into_iter()
-        .map(|(hash, created, expires)| {
-            json!({ "id": session_id(&hash), "created_at": created, "expires_at": expires, "current": hash == current })
-        })
-        .collect();
     let logins: Vec<Value> = logins
         .into_iter()
         .map(|(at, place)| json!({ "at": at, "place": place }))
@@ -184,31 +152,12 @@ async fn end_session(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let owner = require_owner_session(&app, &headers).await?;
-    let current = current_hash(&app, &headers);
-    if session_id(&current) == id {
+    if crate::sessions::public_id(&session_hash(&app, &headers)) == id {
         return Err(ApiError::BadRequest(
             "Це ваш поточний сеанс. Щоб завершити його, натисніть «Вийти».".into(),
         ));
     }
-    let person = owner.id.clone();
-    let ended = app
-        .db
-        .run(move |db| {
-            let hashes = db
-                .prepare("SELECT token_hash FROM sessions WHERE person_id = ?1")?
-                .query_map([&person], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let Some(hash) = hashes.into_iter().find(|hash| session_id(hash) == id) else {
-                return Ok(false);
-            };
-            db.execute(
-                "DELETE FROM sessions WHERE person_id = ?1 AND token_hash = ?2",
-                (person, hash),
-            )
-            .map(|changed| changed > 0)
-        })
-        .await?;
-    if !ended {
+    if !crate::sessions::end_one(&app, &owner.id, id).await? {
         return Err(ApiError::NotFound);
     }
     app.audit(&owner.display_name, "owner_session_ended", "", "")
@@ -244,17 +193,8 @@ async fn start(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Jso
 }
 
 /// Signs out every other browser of the owner.
-async fn end_other_sessions(app: &App, headers: &HeaderMap, person: String) -> ApiResult<()> {
-    let current = current_hash(app, headers);
-    app.db
-        .run(move |db| {
-            db.execute(
-                "DELETE FROM sessions WHERE person_id = ?1 AND token_hash <> ?2",
-                (person, current),
-            )
-            .map(|_| ())
-        })
-        .await?;
+async fn end_other_sessions(app: &App, headers: &HeaderMap, person: &str) -> ApiResult<()> {
+    crate::sessions::end_others(app, person, &session_hash(app, headers)).await?;
     Ok(())
 }
 
@@ -366,7 +306,7 @@ async fn set_remote_access(
     }
     save_remote_access(&app, body.enabled).await?;
     if !body.enabled {
-        end_other_sessions(&app, &headers, owner.id.clone()).await?;
+        end_other_sessions(&app, &headers, &owner.id).await?;
     }
     let action = if body.enabled {
         "owner_remote_on"
@@ -418,7 +358,7 @@ async fn confirm(
             )
         })?;
     // Other browsers signed in with the password alone must sign in again.
-    end_other_sessions(&app, &headers, owner.id.clone()).await?;
+    end_other_sessions(&app, &headers, &owner.id).await?;
     app.audit(&owner.display_name, "2fa_enabled", "owner", "")
         .await?;
     Ok(Json(json!({ "recovery_codes": codes })))
@@ -506,7 +446,7 @@ async fn change_password(
         })
         .await?;
     // Whoever knew the old password must not stay signed in elsewhere.
-    end_other_sessions(&app, &headers, person).await?;
+    end_other_sessions(&app, &headers, &person).await?;
     app.audit(&owner.display_name, "password_changed", "owner", "")
         .await?;
     Ok(Json(json!({ "ok": true })))

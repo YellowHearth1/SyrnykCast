@@ -1922,6 +1922,7 @@ async fn update_person(
         Some(false) => return Err(ApiError::NotFound),
         Some(true) => {}
     }
+    crate::sessions::changed(&app, &id);
     app.audit(&actor.display_name, "person_updated", &id, "")
         .await?;
     Ok(Json(json!({ "ok": true })))

@@ -2471,6 +2471,11 @@ async function peoplePanel() {
       const exempt = check('Може обходити фільтр слів', person.filter_exempt);
       return card(person.display_name, el('p', { class: 'note', text: person.identities.join(', ') || 'без зовнішніх акаунтів' }), el('div', { class: 'row' }, ...boxes), exempt,
         el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api(`/api/v1/admin/people/${person.id}`, { method: 'PUT', body: { roles: boxes.filter((node) => node.box.checked).map((node) => node.roleId), filter_exempt: exempt.box.checked } })) }),
+        !isOwner || person.roles.includes('owner') ? null : el('button', { type: 'button', class: 'end-sign-ins', text: 'Завершити всі входи', 'aria-label': `Завершити всі входи: ${person.display_name}`, onclick: async () => {
+          if (!confirm(`Завершити всі входи «${person.display_name}»? Так роблять, коли акаунт людини вкрали. Роль, бали й повідомлення лишаються, а на сайт треба ввійти знову.`)) return;
+          const done = await run(() => api(`/api/v1/admin/people/${person.id}/sessions`, { method: 'DELETE' }), '');
+          if (done) flash(done.ended ? `Завершено входів: ${done.ended}.` : 'Ця людина зараз ніде не ввійшла.');
+        } }),
         !isOwner || person.roles.includes('owner') ? null : el('button', { class: 'danger', type: 'button', text: 'Видалити обліковий запис', 'aria-label': `Видалити обліковий запис: ${person.display_name}`, onclick: async () => {
           if (!confirm(`Видалити обліковий запис «${person.display_name}» назавжди? Зникнуть повідомлення, кліпи, бали, гаманець і підписка. Якщо людину заблоковано, вона зможе ввійти знову як нова.`)) return;
           if (await run(() => api(`/api/v1/admin/people/${person.id}/account`, { method: 'DELETE' }), 'Обліковий запис видалено.')) load();

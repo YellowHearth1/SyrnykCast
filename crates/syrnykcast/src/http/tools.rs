@@ -331,6 +331,7 @@ async fn set_site_role(
         })
         .await
         .map_err(|_| "Не вдалося змінити роль.".to_owned())?;
+    crate::sessions::changed(app, &person.id);
     Ok(None)
 }
 

@@ -403,6 +403,10 @@ export default {
   // ── Viewer page: the sign-in window and the account window ──
   // Button: at most 8 characters.
   signOut: 'Вийти',
+  onlyThisBrowser: 'Ви ввійшли лише в цьому браузері.',
+  otherSignIns: 'Інші браузери, де ви ввійшли: {count}. Останній такий вхід: {time}.',
+  endOtherSignIns: 'Вийти на всіх інших пристроях',
+  otherSignInsEnded: 'Готово. Тепер ви ввійшли лише в цьому браузері.',
   studio: 'Студія',
   settings: 'Налаштування',
   chooseLogin: 'Вхід на сайт',

@@ -403,6 +403,10 @@ export default {
   // ── Viewer page: the sign-in window and the account window ──
   // Button: at most 8 characters.
   signOut: 'Sign out',
+  onlyThisBrowser: 'You are signed in only in this browser.',
+  otherSignIns: 'Other browsers where you are signed in: {count}. The latest such sign-in: {time}.',
+  endOtherSignIns: 'Sign out on all other devices',
+  otherSignInsEnded: 'Done. You are now signed in only in this browser.',
   studio: 'Studio',
   settings: 'Settings',
   chooseLogin: 'Sign in',
