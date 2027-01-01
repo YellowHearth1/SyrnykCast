@@ -1,7 +1,8 @@
 //! Clips cut from a recording (requirements В-733, В-734): a viewer who went back in a broadcast,
 //! or watches a finished recording, saves a moment of up to five minutes as an MP4 file on their
 //! device. The pictures are copied, not re-encoded, so a clip costs the server a fraction of a
-//! second; cuts land on keyframes, a second apart at most. On request only, a clip from a recording
+//! second. Such a clip begins at the chosen moment: the pictures from the keyframe before it are in the
+//! file too, marked as not to be shown. On request only, a clip from a recording
 //! of lower quality is made taller (480p → 1080p) by FFmpeg's Lanczos scaling with sharpening, in
 //! the background on two cores at the lowest priority. Scaling adds no real detail: it only looks
 //! better than the browser's own enlargement.
@@ -69,7 +70,12 @@ pub fn prepare(
     from_window(folder, start, end, scratch)
 }
 
-/// A list for FFmpeg's concat reader: the parts that hold the moments, cut at both ends.
+/// A list for FFmpeg's concat reader: the parts that hold the moments, and where in them to begin.
+///
+/// The beginning is asked for by time and not as the list's own `inpoint`: that one falls back to the
+/// keyframe before it without a word, so the clip came early, and its end, the very moment somebody
+/// wanted to keep, was missing by as much. Now the pictures from the keyframe to the beginning stay in
+/// the file for the decoder, marked as not to be shown.
 fn from_parts(
     folder: &Path,
     parts: &[crate::record::Part],
@@ -81,9 +87,9 @@ fn from_parts(
         .iter()
         .filter(|part| part.end > start && part.start < end)
         .collect();
-    if used.is_empty() {
+    let Some(first) = used.first() else {
         return Err(ClipError::Outside);
-    }
+    };
     let mut list = String::from("ffconcat version 1.0\n");
     for part in &used {
         // Part names are FFmpeg's own (`read_parts` checks them); the path has no quote to escape
@@ -91,20 +97,19 @@ fn from_parts(
         let path = folder.join(&part.file);
         let quoted = path.to_string_lossy().replace('\'', "'\\''");
         list.push_str(&format!("file '{quoted}'\n"));
-        if start > part.start {
-            list.push_str(&format!("inpoint {:.3}\n", start - part.start));
-        }
-        if end < part.end {
-            list.push_str(&format!("outpoint {:.3}\n", end - part.start));
-        }
+        list.push_str(&format!("duration {:.6}\n", part.end - part.start));
     }
     let path = scratch.join("list.ffconcat");
     std::fs::write(&path, list).map_err(|_| ClipError::Files)?;
     Ok(ClipInput {
-        args: strings(&["-f", "concat", "-safe", "0", "-i"])
-            .into_iter()
-            .chain([path.to_string_lossy().into_owned()])
-            .collect(),
+        args: [
+            "-ss".to_owned(),
+            format!("{:.3}", (start - first.start).max(0.0)),
+        ]
+        .into_iter()
+        .chain(strings(&["-f", "concat", "-safe", "0", "-i"]))
+        .chain([path.to_string_lossy().into_owned()])
+        .collect(),
         seconds: end - start,
     })
 }
@@ -251,6 +256,11 @@ mod tests {
 
     /// A small recording folder made the way the recorder makes it: parts and the live window.
     fn recording(dir: &Path) -> PathBuf {
+        recorded(dir, "testsrc2=size=320x180:rate=30", 30)
+    }
+
+    /// The same of this picture, with a keyframe every so many frames.
+    fn recorded(dir: &Path, picture: &str, keyframes: u32) -> PathBuf {
         let folder = dir.join("rec");
         std::fs::create_dir_all(folder.join(LIVE_FOLDER)).unwrap();
         // The recorder's own two outputs: parts of 8 s and the window.
@@ -260,7 +270,7 @@ mod tests {
         let status = Command::new("ffmpeg")
             .current_dir(&folder)
             .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-            .args(["-i", "testsrc2=size=320x180:rate=30", "-f", "lavfi"])
+            .args(["-i", picture, "-f", "lavfi"])
             .args(["-i", "sine=frequency=440:sample_rate=48000", "-t", "24"])
             .args([
                 "-map",
@@ -272,9 +282,8 @@ mod tests {
                 "-preset",
                 "ultrafast",
             ])
-            .args([
-                "-g", "30", "-c:a", "libopus", "-b:a", "64k", "-f", "tee", &outputs,
-            ])
+            .args(["-g", &keyframes.to_string()])
+            .args(["-c:a", "libopus", "-b:a", "64k", "-f", "tee", &outputs])
             .status()
             .unwrap();
         assert!(status.success());
@@ -341,6 +350,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The second of the recording that a frame of the clip shows: the picture grows lighter by the same
+    /// step every second.
+    fn second_shown(clip: &Path, seek: &[&str]) -> u8 {
+        let output = Command::new("ffmpeg")
+            .args(["-v", "error"])
+            .args(seek)
+            .arg("-i")
+            .arg(clip)
+            .args([
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        (output.stdout[0] - 16 + 4) / 8
+    }
+
+    #[test]
+    fn a_clip_holds_the_chosen_moment_however_rare_the_keyframes_are() {
+        if !ffmpeg_found() {
+            return;
+        }
+        let dir = scratch("moment");
+        let folder = recorded(
+            &dir,
+            "color=s=64x36:r=30,geq=lum='16+8*floor(T)':cb=128:cr=128",
+            // OBS left to itself makes one in four to eight seconds.
+            120,
+        );
+        let window = read_window(&folder).unwrap();
+        for (from_parts, start, end, seconds) in [
+            (true, 5.5, 8.4, (5, 8)),
+            (true, 3.0, 12.5, (3, 12)),
+            (true, 0.0, 2.0, (0, 1)),
+            (false, 17.5, 20.5, (17, 20)),
+        ] {
+            let input = if from_parts {
+                prepare(&folder, start, end, &dir)
+            } else {
+                from_window(&folder, start, end, &dir)
+            };
+            let out = dir.join("clip.mp4");
+            let status = Command::new("ffmpeg")
+                .args(ffmpeg_args(&input.unwrap(), None, &out))
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let shown = (
+                second_shown(&out, &[]),
+                second_shown(&out, &["-sseof", "-0.2"]),
+            );
+            assert_eq!(shown, seconds, "{start}..{end} of {window:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn clips_come_from_parts_and_from_the_window_and_can_be_made_taller() {
         if !ffmpeg_found() {
@@ -350,7 +420,7 @@ mod tests {
         let folder = recording(&dir);
         // Across two complete parts: copied, about five seconds.
         let input = prepare(&folder, 6.0, 11.0, &dir).unwrap();
-        assert_eq!(input.args[..2], ["-f", "concat"]);
+        assert_eq!(input.args[..4], ["-ss", "6.000", "-f", "concat"]);
         let out = dir.join("parts.mp4");
         let status = Command::new("ffmpeg")
             .args(ffmpeg_args(&input, None, &out))

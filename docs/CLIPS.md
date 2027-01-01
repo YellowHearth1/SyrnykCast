@@ -41,7 +41,8 @@ limited.
 2. A viewer or `!кліп` creates a draft. When stream recordings are on (В-708), a clip can be cut from any moment of the
    stream by rewinding it (В-733); without recordings, only from the buffer of the last minutes.
 3. The editor works in the browser: the video, two handles for the start and the end, a title. It encodes nothing.
-4. The server cuts the chosen piece at keyframes. With a 1 s interval the precision is up to 1 s.
+4. The server cuts exactly the chosen piece without re-encoding: the frames from the keyframe before it stay in the file
+   for the decoder, marked as not to be shown.
 5. The clip is kept on the server, or handed out as MP4 to the user's computer, and then the server does not keep it.
 6. A link in the chat shows as a card: a frame, the title, the author, the length. The video loads only after a press.
 
