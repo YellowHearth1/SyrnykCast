@@ -20,7 +20,8 @@ streams go along only if you tick them, since they take the most room.
   panel, the webhook «Нагадування безпеки» (Security reminder) tells it, and the server tries again in 6 hours.
 - **If the database is damaged:** the server checks all of it before every copy. When it is damaged, there is no new copy,
   but the earlier, good ones stay. This happens when the power goes out suddenly or a disk is dying: check the disk and
-  restore the newest copy.
+  restore the newest copy. If the server does not even start because of it, its log explains that and has the command that
+  brings the newest copy back.
 - **To restore:** press «Відновити» (Restore) at the copy and restart the server. The database, the keys, the certificate
   and the clips on the site go back to the state of the copy, and the ones from before the restore go to the
   `before-import-…` folder next to it, so nothing is lost. Recordings of streams, the other copies and the Piper program

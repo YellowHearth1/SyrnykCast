@@ -1891,7 +1891,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, newStreamKey, helperPanel, chatSearch, failedBackup, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, obsDoor, serverHealth]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, chatSearch, failedBackup, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, obsDoor, serverHealth, newStreamKey]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

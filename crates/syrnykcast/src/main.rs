@@ -235,9 +235,15 @@ fn serve(args: &[String]) -> Result<(), String> {
         );
     }
     syrnykcast::backups::before_update(&config);
-    runtime()?
-        .block_on(server::serve(config, helper))
-        .map_err(|error| error.to_string())
+    let started = runtime()?.block_on(server::serve(config.clone(), helper));
+    started.map_err(|error| {
+        // The check reads the whole database, so it waits until the start has failed.
+        let settings = (!uses_env(args, in_container())).then_some(path.as_path());
+        match syrnykcast::backups::explain_damage(&config, settings) {
+            Some(damage) => format!("{damage}\n({error})"),
+            None => error.to_string(),
+        }
+    })
 }
 
 /// «1 файл», «3 файли», «5 файлів».
