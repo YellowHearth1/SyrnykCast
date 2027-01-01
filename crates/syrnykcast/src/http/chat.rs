@@ -3,6 +3,7 @@
 use super::{
     ApiError, ApiResult, Peer, client_ip, current_viewer, limit, require_permission, require_viewer,
 };
+use crate::action_log::{self, Group};
 use crate::app::{App, ServerEvent};
 use crate::chat::{self, ChatRefusal, ChatView};
 use crate::filter_queue::{self, CatchReason, Decision};
@@ -832,30 +833,35 @@ async fn disallow_person(
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn audit_log(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+struct LogQuery {
+    group: Option<Group>,
+    /// Number of the oldest line the page has.
+    before: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// «Журнал дій». Someone who may ban, but is not the owner, sees the group «moderation» alone.
+async fn audit_log(
+    State(app): State<Arc<App>>,
+    Query(query): Query<LogQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Vec<action_log::Entry>>> {
     let viewer = require_viewer(&app, &headers).await?;
     if !viewer.can(Permission::Ban) && !viewer.is_owner() {
         return Err(ApiError::Forbidden);
     }
-    let rows: Vec<Value> = app
-        .db
-        .run(|db| {
-            let mut statement = db.prepare(
-                "SELECT actor, action, target, detail, at FROM audit ORDER BY id DESC LIMIT 200",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok(json!({
-                    "actor": row.get::<_, String>(0)?,
-                    "action": row.get::<_, String>(1)?,
-                    "target": row.get::<_, String>(2)?,
-                    "detail": row.get::<_, String>(3)?,
-                    "at": row.get::<_, i64>(4)?,
-                }))
-            })?;
-            rows.collect()
-        })
-        .await?;
-    Ok(Json(Value::Array(rows)))
+    let group = if viewer.is_owner() {
+        query.group
+    } else {
+        Some(Group::Moderation)
+    };
+    let asked = action_log::Asked {
+        group,
+        before: query.before,
+        limit: query.limit.unwrap_or(action_log::MAX_ROWS),
+    };
+    Ok(Json(action_log::list(&app, asked).await?))
 }
 
 #[cfg(test)]

@@ -294,6 +294,15 @@ sign-ins). Every browser they were signed in from is signed out at once, and ope
 The role, points and messages stay, so take the role away as well until the person has their Twitch or Google account
 back: whoever holds that account can sign in again.
 
+## «Журнал дій» (Action log)
+
+Who did what on the site and when: bans and timeouts with their reason, deleted messages, roles given, the owner's
+sign-ins, new keys, changes of wallets and settings, and what connected programs did. The newest comes first, and the list
+can be narrowed to one group.
+
+A moderator whose role allows banning sees only the chat and moderation here, without sign-ins, keys, money and settings.
+The log holds no keys, passwords or texts of deleted messages for anybody.
+
 ## «Нагороди» (Rewards)
 
 Rewards for points, the queue to fulfil, the points rules, the [watch streak](streaks.md) (points for streams in a row and

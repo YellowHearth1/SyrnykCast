@@ -1943,6 +1943,80 @@ async fn moderators_search_the_kept_chat() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_log_names_people_and_shows_a_moderator_the_chat_alone() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    configure_provider(&owner, "github").await;
+    let (helper, guest) = (Browser::new(&h.base), Browser::new(&h.base));
+    let mut ids = Vec::new();
+    for (browser, login) in [(&helper, "taras"), (&guest, "olena")] {
+        browser.oauth("/auth/start/github", "github", login).await;
+        let me = browser.get("/api/v1/me").await.1;
+        ids.push(me["viewer"]["id"].as_str().unwrap().to_owned());
+    }
+    let role = json!({"roles": ["moderator"], "filter_exempt": false});
+    let path = format!("/api/v1/admin/people/{}", ids[0]);
+    assert_eq!(owner.put(&path, role).await.0, 200);
+    let ban = json!({"target": {"type": "person", "id": ids[1]}, "kind": "ban",
+        "reason": "реклама", "platforms": ["syrnykcast"]});
+    let (status, answer) = helper.post("/api/v1/mod/sanctions", ban).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        owner.post("/api/v1/admin/stream-key", json!({})).await.0,
+        200
+    );
+
+    let log = "/api/v1/mod/audit";
+    assert_eq!(guest.get(log).await.0, 403);
+    let line = |entries: &Value, action: &str| {
+        let mut entries = entries.as_array().unwrap().iter();
+        entries.find(|entry| entry["action"] == action).cloned()
+    };
+    let all = owner.get(log).await.1;
+    let banned = line(&all, "ban").unwrap();
+    assert_eq!(banned["actor"], "Тарас", "{banned}");
+    assert_eq!(
+        (&banned["about"], &banned["note"]),
+        (&json!("Олена"), &json!("реклама"))
+    );
+    assert_eq!(line(&all, "person_updated").unwrap()["about"], "Тарас");
+    assert_eq!(
+        line(&all, "stream_key_rotated").unwrap()["group"],
+        "security"
+    );
+    let role = json!({"id": "helpers", "title": "Помічники", "permissions": ["ban"]});
+    let (status, answer) = owner.post("/api/v1/admin/roles", role).await;
+    assert_eq!(status, 200, "{answer}");
+    let newest = owner.get(&format!("{log}?limit=1")).await.1;
+    assert_eq!(newest[0]["about"], "Помічники", "{newest}");
+    let all = owner.get(log).await.1;
+    // The moderator asks for the keys and still gets the chat alone.
+    for path in [log.to_owned(), format!("{log}?group=security")] {
+        let seen = helper.get(&path).await.1;
+        assert!(line(&seen, "ban").is_some(), "{seen}");
+        let entries = seen.as_array().unwrap();
+        assert!(
+            entries.iter().all(|entry| entry["group"] == "moderation"),
+            "{seen}"
+        );
+    }
+    // By parts: each answer goes on where the last one stopped.
+    let whole = all.as_array().unwrap().len();
+    let (mut before, mut seen) = (String::new(), Vec::new());
+    loop {
+        let part = owner.get(&format!("{log}?limit=2{before}")).await.1;
+        let part = part.as_array().unwrap().clone();
+        let Some(last) = part.last() else { break };
+        assert!(part.len() <= 2);
+        before = format!("&before={}", last["id"]);
+        seen.extend(part);
+    }
+    assert_eq!(seen.len(), whole);
+    let keys = owner.get(&format!("{log}?group=security")).await.1;
+    assert!(line(&keys, "ban").is_none() && line(&keys, "stream_key_rotated").is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn requests_from_other_sites_and_tampered_logins_are_refused() {
     let h = harness().await;
     let owner = owner(&h).await;

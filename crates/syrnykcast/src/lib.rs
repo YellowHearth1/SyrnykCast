@@ -3,6 +3,7 @@
 pub mod about_order;
 pub mod account_deletion;
 pub mod achievements;
+pub mod action_log;
 pub mod ai_report;
 pub mod alerts;
 pub mod app;

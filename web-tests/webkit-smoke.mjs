@@ -991,7 +991,7 @@ async function helperPanel(session) {
   try {
     problems.push(...await visit(session, '/admin', '.card', 'helper-panel'));
     const sections = await js('return [...document.querySelectorAll("#tabs button")].map((button) => button.dataset.panel);');
-    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'people', 'quotes', 'rewards', 'timers', 'votes', 'words'];
+    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'journal', 'people', 'quotes', 'rewards', 'timers', 'votes', 'words'];
     check(JSON.stringify([...sections].sort()) === JSON.stringify(expected), `the helper's sections: ${sections}`);
     for (const name of sections) {
       problems.push(...(await visit(session, `/admin#${name}`, '.card', `helper-${name}`)).map((error) => `${name}: ${error}`));
@@ -1007,6 +1007,14 @@ async function helperPanel(session) {
     // Leaving the page makes the next one start as the owner: a change after «#» alone reloads nothing.
     await visit(session, '/', 'button.account-button', 'owner-again');
   }
+  // «Журнал дій» in words, for a group chosen and for all.
+  problems.push(...await visit(session, '/admin#journal', '#journal-rows .list-row', 'journal'));
+  const lines = () => js('return [...document.querySelectorAll("#journal-rows b")].map((node) => node.textContent);');
+  const everything = await lines();
+  check(everything.length > 1 && everything.every((text) => /^[А-ЯҐЄІЇа-яґєії]/.test(text)), `the log without words: ${everything}`);
+  writeFileSync(join(results, 'webkit-admin-journal.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js(`const group = document.querySelector('#panel select'); group.value = 'people'; group.dispatchEvent(new Event('change'));`);
+  await until('the log of roles', async () => { const shown = await lines(); return shown.length > 0 && shown.every((text) => /рол|входи|запис|досягнення/.test(text)); });
   // The owner signs the helper out everywhere, as after a stolen account.
   problems.push(...await visit(session, '/admin#people', 'input[type=search]', 'owner-people'));
   await js(`window.confirm = () => true; const field = document.querySelector('#panel input[type=search]');
