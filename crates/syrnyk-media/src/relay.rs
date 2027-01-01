@@ -66,6 +66,11 @@ const NO_WAY_AFTER: Duration = Duration::from_secs(5);
 const NO_WAY_TOLD: Duration = Duration::from_secs(10 * 60);
 /// A forwarder's layer silent this long, while others come, counts as gone.
 const LAYER_GONE: Duration = Duration::from_secs(3);
+/// Keyframes this far apart make themselves felt: after a loss the picture stands until the next one,
+/// and OBS does not make one when asked. Left to itself it makes one in 250 frames.
+const RARE_KEYFRAMES: Duration = Duration::from_secs(3);
+/// How long the streamer is still told of rare keyframes after the last long pause between them.
+const RARE_TOLD: Duration = Duration::from_secs(60);
 /// Keyframe requests sent to OBS at most this often per layer.
 const KEYFRAME_REQUEST_GAP: Duration = Duration::from_secs(1);
 /// Memory limit for frames kept so new viewers start instantly. A longer stretch since the last
@@ -175,6 +180,9 @@ pub struct LayerStatus {
     /// other codecs.
     #[serde(default)]
     pub profile: String,
+    /// Whole seconds between keyframes when they are rare ([`RARE_KEYFRAMES`] or more apart), else 0.
+    #[serde(default)]
+    pub keyframe_s: u32,
 }
 
 /// A codec's name as browsers write it after `video/`.
@@ -1072,6 +1080,37 @@ fn drive(
     }
 }
 
+/// How far apart the keyframes of a layer come.
+#[derive(Default)]
+struct KeyframeGaps {
+    last: Option<Instant>,
+    /// The pause before the last one.
+    before: Duration,
+    /// The usual pause in whole seconds, when it is long, and when that was last seen.
+    rare: Option<(u64, Instant)>,
+}
+
+impl KeyframeGaps {
+    fn came(&mut self, now: Instant) {
+        let gap = self
+            .last
+            .replace(now)
+            .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+        // One long pause may be a break on the way; two in a row are how OBS is set up.
+        let usual = gap.min(std::mem::replace(&mut self.before, gap));
+        if usual >= RARE_KEYFRAMES {
+            let seconds = (usual + Duration::from_millis(500)).as_secs();
+            self.rare = Some((seconds, now));
+        }
+    }
+
+    fn rare_seconds(&self, now: Instant) -> u32 {
+        self.rare
+            .filter(|(_, at)| now.saturating_duration_since(*at) < RARE_TOLD)
+            .map_or(0, |(seconds, _)| u32::try_from(seconds).unwrap_or(u32::MAX))
+    }
+}
+
 /// Frames since the last keyframe of one layer, for instant start.
 #[derive(Default)]
 struct LayerState {
@@ -1091,6 +1130,7 @@ struct LayerState {
     sender: Option<(SystemTime, MediaTime)>,
     /// When the layer's last picture came.
     last_frame: Option<Instant>,
+    keyframes: KeyframeGaps,
 }
 
 impl LayerState {
@@ -1103,6 +1143,7 @@ impl LayerState {
         self.window_frames += 1;
         self.params = Some(frame.params);
         if frame.keyframe {
+            self.keyframes.came(frame.network_time);
             self.cache.clear();
             self.cached_bytes = 0;
             if frame.params.spec().codec == Codec::H264
@@ -2061,6 +2102,7 @@ impl Relay {
     }
 
     fn publish_status(&self, live: bool) {
+        let now = Instant::now();
         let layers = self
             .ranked_layers()
             .into_iter()
@@ -2091,6 +2133,7 @@ impl Relay {
                             .map(|params| h264_profile(&params).to_owned())
                             .unwrap_or_default()
                     },
+                    keyframe_s: state.map_or(0, |state| state.keyframes.rare_seconds(now)),
                 }
             })
             .collect();
@@ -2714,6 +2757,30 @@ mod tests {
             "2001:db8:1:2::".parse::<IpAddr>().unwrap()
         );
         assert!(!home_network("2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn rare_keyframes_are_noticed_and_a_break_on_the_way_is_not() {
+        let start = Instant::now();
+        let after = |times: &[f64]| {
+            let mut gaps = KeyframeGaps::default();
+            let mut now = start;
+            for time in times {
+                now = start + Duration::from_secs_f64(*time);
+                gaps.came(now);
+            }
+            (gaps.rare_seconds(now), gaps.rare_seconds(now + RARE_TOLD))
+        };
+        assert_eq!(after(&[0.0, 8.33, 16.67]), (8, 0), "OBS left to itself");
+        assert_eq!(after(&[0.0, 8.33]), (0, 0), "one pause says little");
+        assert_eq!(
+            after(&[0.0, 1.0, 2.0, 12.0, 13.0]),
+            (0, 0),
+            "the network was away"
+        );
+        assert_eq!(after(&[0.0, 2.0, 4.0, 6.0]), (0, 0), "as Twitch asks for");
+        // A cut in the picture makes one more keyframe in between; the advice does not blink.
+        assert_eq!(after(&[0.0, 8.33, 16.67, 18.0, 26.33]), (8, 0));
     }
 
     #[test]
