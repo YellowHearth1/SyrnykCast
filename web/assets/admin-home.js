@@ -2,6 +2,7 @@
 // and the newest channel events. Everything comes from /api/v1/admin/summary, counted on this server.
 import { api, el, formatTime, icon } from './common.js';
 import { card } from './admin-ui.js';
+import { backupWarning } from './admin-backups.js';
 import { healthWarning } from './admin-health.js';
 import { spaceWarning } from './admin-space.js';
 import { versionNote } from './admin-version.js';
@@ -85,6 +86,6 @@ export async function homePanel() {
   // Only a site whose address changed loads the list of what still knows the old one (В-753).
   const moved = summary.address_changed
     ? await import('./admin-address-change.js').then((module) => module.addressChangeCard()).catch(() => null) : null;
-  const [space, version, health] = await Promise.all(['space', 'version', 'health'].map((name) => api(`/api/v1/admin/${name}`).catch(() => null)));
-  return [moved, spaceWarning(space), healthWarning(health), versionNote(version), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
+  const [space, version, health, backups] = await Promise.all(['space', 'version', 'health', 'backups'].map((name) => api(`/api/v1/admin/${name}`).catch(() => null)));
+  return [moved, spaceWarning(space), backupWarning(backups), healthWarning(health), versionNote(version), tiles, el('div', { class: 'dash-columns' }, lastCard, waiting), events].filter(Boolean);
 }

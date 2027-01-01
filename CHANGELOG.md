@@ -15,6 +15,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   called monthly.
 - **Backups** every day and before an update that changes the database, with a way back from the panel. Recordings and the
   other copies stay in place, and an old version leaves a database that a newer one has changed alone and says how to go back.
+- **A damaged database** does not push out the good copies: the server checks the database before every copy, and when a
+  copy fails, the home page of the panel and a webhook say so.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.

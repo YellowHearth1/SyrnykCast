@@ -16,8 +16,11 @@ streams go along only if you tick them, since they take the most room.
   new one is ready. During a stream the copy waits until the stream ends, a day at most.
 - **Before an update:** when a new version changes the database, the server first makes a copy marked «перед оновленням»
   (before the update). The two newest of these stay.
-- **If a copy fails** (not enough room, the disk is not connected), the panel shows the reason, and the server tries again
-  in 6 hours.
+- **If a copy fails** (not enough room, the disk is not connected), the reason is shown here and on the home page of the
+  panel, the webhook «Нагадування безпеки» (Security reminder) tells it, and the server tries again in 6 hours.
+- **If the database is damaged:** the server checks all of it before every copy. When it is damaged, there is no new copy,
+  but the earlier, good ones stay. This happens when the power goes out suddenly or a disk is dying: check the disk and
+  restore the newest copy.
 - **To restore:** press «Відновити» (Restore) at the copy and restart the server. The database, the keys, the certificate
   and the clips on the site go back to the state of the copy, and the ones from before the restore go to the
   `before-import-…` folder next to it, so nothing is lost. Recordings of streams, the other copies and the Piper program

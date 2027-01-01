@@ -1202,6 +1202,26 @@ async function chatSearch(session) {
   check(!errors.length, `chat search: ${errors.join('; ')}`);
 }
 
+/** A backup that failed is said on the home page of the panel, with the way to the copies. */
+async function failedBackup(session) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const before = db.prepare("SELECT value FROM settings WHERE key = 'backups_last'").get();
+  const save = db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('backups_last', ?)");
+  save.run(JSON.stringify({ at: Date.now(), error: 'База даних пошкоджена, тож нову копію не зроблено.' }));
+  const warning = 'a.button.primary[href="#backups"]';
+  const errors = await visit(session, '/admin#home', warning, 'backup-failed');
+  const text = await js('return document.querySelector(arguments[0]).closest(".card").textContent;', warning);
+  check(text.includes('База даних пошкоджена'), `the failed backup on the home page: ${text}`);
+  writeFileSync(join(results, 'webkit-backup-failed.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  save.run(before?.value ?? JSON.stringify({ at: Date.now(), error: '' }));
+  db.close();
+  await visit(session, '/admin#home', '.stat-tiles', 'backup-made');
+  check(!await js('return !!document.querySelector(arguments[0]);', warning), 'the warning stayed after a good copy');
+  check(!errors.length, `failed backup: ${errors.join('; ')}`);
+}
+
 /**
  * The roles in «Люди й ролі»: the owner makes one with a few rights, and the person who has it
  * sees only the sections it opens, each of them without a refused request.
@@ -1839,7 +1859,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, newStreamKey, helperPanel, chatSearch, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, serverHealth]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, newStreamKey, helperPanel, chatSearch, failedBackup, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, serverHealth]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);
