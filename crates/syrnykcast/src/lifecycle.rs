@@ -128,6 +128,7 @@ impl PublicStatus {
         for layer in &mut state.layers {
             layer.kbps = layer.kbps.min(1);
             layer.fps = layer.fps.div_ceil(FEW_FRAMES).min(2);
+            layer.keyframe_s = layer.keyframe_s.min(1);
         }
         state
     }
@@ -470,6 +471,7 @@ mod tests {
                 fps: 30,
                 codec: "h264".into(),
                 profile: "baseline".into(),
+                keyframe_s: 0,
             }],
             audio_kbps: 96,
             proxy: None,
