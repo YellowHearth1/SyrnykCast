@@ -278,7 +278,8 @@ pub async fn speak(app: &App, id: &str, voice: &str) -> Result<axum::body::Bytes
         command.arg("--speaker").arg(speaker);
     }
     let result = tokio::time::timeout(TIMEOUT, async {
-        let mut child = command.spawn().map_err(|_| PiperError::Missing)?;
+        let mut child = crate::aside::spawn(&mut command, crate::aside::SOON)
+            .map_err(|_| PiperError::Missing)?;
         if let Some(mut stdin) = child.stdin.take() {
             // One line: piper reads a line as one sentence group.
             let line = words.replace(['\n', '\r'], " ");

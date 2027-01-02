@@ -308,7 +308,10 @@ async fn make(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let finished = tokio::time::timeout(CLIP_TIMEOUT, async { command.status().await }).await;
+    let finished = tokio::time::timeout(CLIP_TIMEOUT, async {
+        crate::aside::run(&mut command, crate::aside::LAST).await
+    })
+    .await;
     match finished {
         Ok(Ok(status)) if status.success() => {
             let bytes = tokio::fs::metadata(&output)

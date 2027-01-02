@@ -110,7 +110,7 @@ const STARTING: Duration = Duration::from_secs(5);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// The priority of an FFmpeg that encodes on the processor: about a third of what a program of
 /// ordinary priority gets while the processor is busy, and as much as ever while it is not.
-const GIVES_WAY: &str = "5";
+pub const GIVES_WAY: u8 = 5;
 const INPUT: &str = "in.h264";
 const LOG: &str = "ffmpeg.log";
 
@@ -207,6 +207,12 @@ impl TranscodeJob {
                     && LAYER_KBPS.contains(&layer.kbps)
             })
             && (!self.gpu || self.encoder == "h264_nvenc")
+    }
+
+    /// Whether FFmpeg encodes on the processor, which the relay, OBS and the game need first.
+    #[must_use]
+    pub fn gives_way(&self) -> bool {
+        self.encoder == "libx264"
     }
 }
 
@@ -420,13 +426,8 @@ impl FfmpegProcess {
         };
         // The processor makes the pictures: the relay, OBS and the game on the same computer go
         // first (В-706), and a layer that then comes too late is left out.
-        let nice = (job.encoder == "libx264")
-            .then(crate::clip::low_priority)
-            .flatten();
-        let mut command = if let Some(nice) = nice {
-            let mut command = Command::new(nice);
-            command.args(["-n", GIVES_WAY]).arg(ffmpeg);
-            command
+        let mut command = if job.gives_way() {
+            crate::gives_way::command(ffmpeg, GIVES_WAY)
         } else {
             Command::new(ffmpeg)
         };
@@ -438,6 +439,12 @@ impl FfmpegProcess {
             .spawn()
             .map(Self)
             .map_err(|error| error.to_string())
+    }
+
+    /// The number of the process.
+    #[must_use]
+    pub fn id(&self) -> u32 {
+        self.0.id()
     }
 }
 
@@ -1460,7 +1467,7 @@ mod tests {
             "{:?}",
             transcoder.state()
         );
-        if encoder == "libx264" && crate::clip::low_priority().is_some() {
+        if encoder == "libx264" && crate::gives_way::available() {
             let process = launcher.process.lock().unwrap();
             let id = process.as_ref().unwrap().0.id();
             assert_eq!(

@@ -33,7 +33,7 @@ const FFMPEG_THREADS: [&str; 6] = [
 /// If the system refuses the cap (an old kernel or a strict syscall filter), FFmpeg still runs
 /// within the timeout and the pixel limits, and the log says why.
 async fn run_capped(command: &mut Command) -> std::io::Result<std::process::ExitStatus> {
-    let mut child = command.spawn()?;
+    let mut child = aside::spawn(command, aside::LATER)?;
     cap_memory(child.id());
     child.wait().await
 }

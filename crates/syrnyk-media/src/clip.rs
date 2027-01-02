@@ -13,7 +13,7 @@
 use crate::live_window::{LIVE_FOLDER, LIVE_INIT, read_window};
 use crate::record::read_parts;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The longest clip, in seconds: the ceiling of the owner's choice (requirement В-119). The site
 /// itself allows a minute unless the owner chooses more.
@@ -225,15 +225,6 @@ pub fn ffmpeg_args(input: &ClipInput, upscale: Option<u32>, output: &Path) -> Ve
     args
 }
 
-/// A program that runs FFmpeg at the lowest priority, when the system has one.
-#[must_use]
-pub fn low_priority() -> Option<PathBuf> {
-    ["/usr/bin/nice", "/bin/nice"]
-        .iter()
-        .map(PathBuf::from)
-        .find(|path| path.is_file())
-}
-
 fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
 }
@@ -241,6 +232,7 @@ fn strings(items: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::process::Command;
 
     fn scratch(name: &str) -> PathBuf {

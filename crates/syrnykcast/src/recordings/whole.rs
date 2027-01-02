@@ -6,13 +6,13 @@
 
 use super::{folder, is_recording_name, parts, settings};
 use crate::app::{App, AppError};
+use crate::aside;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use syrnyk_media::clip::low_priority;
 use syrnyk_media::record::Part;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -302,24 +302,14 @@ async fn make(app: &App, id: i64, recording: &str, parts: &[Part]) -> Result<(),
 async fn join(app: &App, id: i64, total: f64, list: &Path, output: &Path) -> Result<(), String> {
     let ffmpeg = &app.config.media.ffmpeg;
     let args = ffmpeg_args(list, output);
-    let mut command = match low_priority() {
-        Some(nice) => {
-            let mut command = tokio::process::Command::new(nice);
-            command.args(["-n", "19"]).arg(ffmpeg).args(&args);
-            command
-        }
-        None => {
-            let mut command = tokio::process::Command::new(ffmpeg);
-            command.args(&args);
-            command
-        }
-    };
-    let mut child = command
+    let mut command = aside::command(ffmpeg, aside::LAST);
+    command
+        .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let mut child = aside::spawn(&mut command, aside::LAST)
         .map_err(|_| "На сервері немає FFmpeg, тож файл не зробити.".to_owned())?;
     if let Some(told) = child.stdout.take() {
         let mut lines = BufReader::new(told).lines();

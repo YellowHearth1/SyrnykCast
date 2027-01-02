@@ -364,10 +364,12 @@ pub async fn serve(
     let bind = config.bind;
     let (app, background) = build(config, Endpoints::default()).await?;
     if let Some(helper) = helper {
+        let helper = Arc::new(crate::probe_helper::ProbeClient::connect(helper)?);
+        // The start does not wait for the helper's answer.
+        let asked = Arc::clone(&helper);
+        tokio::spawn(async move { crate::aside::lower_sessions_through(&asked).await });
         // `set` can only fail if a helper was already connected, which cannot happen here.
-        let _ = app
-            .probe
-            .set(crate::probe_helper::ProbeClient::connect(helper)?);
+        let _ = app.probe.set(helper);
     }
     start_background(&app, background).await?;
     let listener = TcpListener::bind(bind).await?;

@@ -72,7 +72,8 @@ pub async fn current(app: &App) -> Option<Bytes> {
 
 /// Turns the first picture of a piece into a JPEG at most 1280 pixels wide.
 async fn decode(ffmpeg: &str, source: KeyPicture) -> std::io::Result<Bytes> {
-    let mut child = aside::command(ffmpeg, aside::LATER)
+    let mut command = aside::command(ffmpeg, aside::LATER);
+    command
         .args(["-hide_banner", "-loglevel", "error"])
         .args(["-threads", "1", "-f", "mp4", "-i", "pipe:0"])
         .args(["-an", "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2"])
@@ -81,8 +82,8 @@ async fn decode(ffmpeg: &str, source: KeyPicture) -> std::io::Result<Bytes> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
+        .kill_on_drop(true);
+    let mut child = aside::spawn(&mut command, aside::LATER)?;
     let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
     let work = async {
         let feed = async {

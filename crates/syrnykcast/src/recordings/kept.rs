@@ -478,7 +478,11 @@ pub(super) async fn still(app: &App, input: &Path, at: f64, height: u32, output:
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let made = tokio::time::timeout(FRAME_TIMEOUT, command.status()).await;
+    let made = tokio::time::timeout(
+        FRAME_TIMEOUT,
+        crate::aside::run(&mut command, crate::aside::LAST),
+    )
+    .await;
     matches!(made, Ok(Ok(status)) if status.success()) && output.is_file()
 }
 

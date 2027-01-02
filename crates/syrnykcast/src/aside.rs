@@ -5,9 +5,12 @@
 //! a lower priority, so while the processor is busy the video and the chat go first, and when it is
 //! not, the work takes as long as it always did.
 
+use crate::probe_helper::{ProbeClient, ProbeRequest};
 use std::ffi::OsStr;
-use std::path::Path;
-use tokio::process::Command;
+use std::process::ExitStatus;
+use std::sync::{Arc, OnceLock};
+use syrnyk_media::gives_way;
+use tokio::process::{Child, Command};
 
 /// Pictures, sounds and checks that somebody waits for: about a tenth of a busy core.
 pub const LATER: u8 = 10;
@@ -16,29 +19,77 @@ pub const LAST: u8 = 19;
 /// Words read aloud on the stream: they must come soon, but the picture is still first.
 pub const SOON: u8 = 5;
 
-/// A program to run at a lower priority. It starts as usual where the system has no `nice`, and where
-/// the program itself is missing, so that the mistake stays «not found» and not an exit code.
-#[must_use]
-pub fn command(program: impl AsRef<OsStr>, priority: u8) -> Command {
-    let program = program.as_ref();
-    match syrnyk_media::clip::low_priority() {
-        Some(nice) if installed(program) => {
-            let mut command = Command::new(nice);
-            command.arg("-n").arg(priority.to_string()).arg(program);
-            command
-        }
-        _ => Command::new(program),
+/// Who lowers the sessions of this process's programs, where sessions compete for the processor.
+static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+
+enum Sessions {
+    /// This process does it itself.
+    Here,
+    /// The isolated server cannot, so its helper does it.
+    Helper(Arc<ProbeClient>),
+}
+
+/// The helper lowers the sessions of its programs itself.
+pub fn lower_sessions_here() {
+    if gives_way::sessions_compete() && SESSIONS.set(Sessions::Here).is_ok() {
+        gives_way::use_own_sessions();
     }
 }
 
-fn installed(program: &OsStr) -> bool {
-    let program = Path::new(program);
-    // Like the system itself: only a bare name is looked for in the folders of programs.
-    if program.components().count() > 1 {
-        return program.is_file();
+/// The isolated server asks its helper to lower the sessions of its programs.
+pub async fn lower_sessions_through(helper: &Arc<ProbeClient>) {
+    // The server cannot see the switch of the system, so the helper answers for it.
+    let compete = helper.request(&ProbeRequest::SessionsCompete).await;
+    if compete.is_some_and(|answer| answer == true)
+        && SESSIONS.set(Sessions::Helper(Arc::clone(helper))).is_ok()
+    {
+        gives_way::use_own_sessions();
     }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// A program to run at a lower priority; start it with [`spawn`] or [`run`].
+#[must_use]
+pub fn command(program: impl AsRef<OsStr>, priority: u8) -> Command {
+    gives_way::command(program, priority).into()
+}
+
+/// Starts a program made with [`command`] and lowers its session where that matters.
+///
+/// # Errors
+/// Fails when the program does not start.
+pub fn spawn(command: &mut Command, priority: u8) -> std::io::Result<Child> {
+    let child = command.spawn()?;
+    if let Some(pid) = child.id() {
+        started(pid, priority);
+    }
+    Ok(child)
+}
+
+/// Like [`spawn`], and waits until the program ends.
+///
+/// # Errors
+/// Fails when the program does not start.
+pub async fn run(command: &mut Command, priority: u8) -> std::io::Result<ExitStatus> {
+    spawn(command, priority)?.wait().await
+}
+
+/// Lowers the session of a program that has just started, in the background: nobody waits for it.
+pub fn started(pid: u32, priority: u8) {
+    let Some(sessions) = SESSIONS.get() else {
+        return;
+    };
+    tokio::spawn(async move {
+        let lowered = match sessions {
+            Sessions::Here => gives_way::lower(pid, std::process::id(), priority).await,
+            Sessions::Helper(helper) => helper
+                .request(&ProbeRequest::GiveWay { pid, priority })
+                .await
+                .is_some_and(|answer| answer == true),
+        };
+        if !lowered {
+            tracing::debug!(pid, "the session of a program stayed as it was");
+        }
+    });
 }
 
 /// Runs a long computation on a thread of its own at a lower priority. The threads of the runtime

@@ -17,7 +17,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
+use syrnyk_media::gives_way;
 use syrnyk_media::probe::{benchmark, detect_hardware, is_known_encoder, measure_speed};
+use syrnyk_media::transcode::GIVES_WAY;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, oneshot};
 use tokio::time::timeout;
@@ -101,6 +103,16 @@ pub enum ProbeRequest {
         /// Run number of the job to stop.
         run: u64,
     },
+    /// Whether the system shares the processor between sessions first (requirement В-689). The
+    /// isolated server cannot see it.
+    SessionsCompete,
+    /// Lower the session of a program that the server has started.
+    GiveWay {
+        /// The number of its process.
+        pid: u32,
+        /// How far, as for `nice`.
+        priority: u8,
+    },
 }
 
 /// Folder for pictures being processed.
@@ -114,12 +126,15 @@ fn is_upload_name(name: &str) -> bool {
 }
 
 impl ProbeRequest {
-    /// The layers of a running broadcast start and stop at once; everything else loads the
-    /// computer and is done one after another.
+    /// The layers of a running broadcast start and stop at once, and giving way costs nothing;
+    /// everything else loads the computer and is done one after another.
     const fn waits_its_turn(&self) -> bool {
         !matches!(
             self,
-            Self::TranscodeStart { .. } | Self::TranscodeStop { .. }
+            Self::TranscodeStart { .. }
+                | Self::TranscodeStop { .. }
+                | Self::SessionsCompete
+                | Self::GiveWay { .. }
         )
     }
 
@@ -135,7 +150,9 @@ impl ProbeRequest {
     #[must_use]
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Detect | Self::TranscodeStop { .. } => true,
+            Self::Detect | Self::TranscodeStop { .. } | Self::SessionsCompete => true,
+            // Only lower than usual, and never another user's or the system's process.
+            Self::GiveWay { pid, priority } => *pid > 1 && (1..=19).contains(priority),
             Self::TranscodeStart { job } => job.is_valid(),
             Self::Optimize { name, .. } | Self::Frames { name } | Self::CleanSound { name, .. } => {
                 is_upload_name(name)
@@ -212,6 +229,9 @@ async fn answer(request: ProbeRequest, ffmpeg: &str, data_dir: &Path) -> Value {
             let base = crate::transcoding::transcode_dir(data_dir);
             match syrnyk_media::transcode::FfmpegProcess::start(ffmpeg, &base, &job) {
                 Ok(process) => {
+                    if job.gives_way() {
+                        crate::aside::started(process.id(), GIVES_WAY);
+                    }
                     *TRANSCODER.lock().unwrap_or_else(PoisonError::into_inner) =
                         Some((job.run, process));
                     json!({ "ok": true })
@@ -225,6 +245,12 @@ async fn answer(request: ProbeRequest, ffmpeg: &str, data_dir: &Path) -> Value {
                 running.take();
             }
             json!({ "ok": true })
+        }
+        ProbeRequest::SessionsCompete => json!(gives_way::sessions_compete()),
+        ProbeRequest::GiveWay { pid, priority } => {
+            // The helper is a child of the server, and so is the program.
+            let server = std::os::unix::process::parent_id();
+            json!(gives_way::lower(pid, server, priority).await)
         }
         ProbeRequest::CleanSound { format, name } => {
             let folder = uploads_dir(data_dir);
@@ -272,6 +298,7 @@ async fn answer_in_time(request: ProbeRequest, ffmpeg: &str, data_dir: &Path) ->
 /// Fails when isolation or standard input fails.
 pub fn run(ffmpeg: &str, data_dir: &Path) -> Result<(), String> {
     crate::sandbox::restrict_probe(data_dir).map_err(|error| error.to_string())?;
+    crate::aside::lower_sessions_here();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

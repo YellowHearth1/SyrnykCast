@@ -364,7 +364,7 @@ pub struct App {
     /// External service addresses; tests point them at local imitations.
     pub endpoints: crate::oauth::Endpoints,
     /// Isolated helper that tests encoders.
-    pub probe: std::sync::OnceLock<crate::probe_helper::ProbeClient>,
+    pub probe: std::sync::OnceLock<Arc<crate::probe_helper::ProbeClient>>,
     /// Serialises second-factor checks and counts wrong codes.
     pub second_factor: tokio::sync::Mutex<crate::security::AttemptGuard>,
     /// One-time code that authorises creating the owner account.

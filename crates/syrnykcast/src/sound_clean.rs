@@ -134,7 +134,7 @@ pub async fn clean_sound(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    match timeout(FFMPEG_TIMEOUT, command.status()).await {
+    match timeout(FFMPEG_TIMEOUT, aside::run(&mut command, aside::LATER)).await {
         Ok(Ok(status)) if status.success() => Ok(()),
         Ok(_) => Err("Не вдалося прочитати звук: файл пошкоджений або це не звук.".into()),
         Err(_) => Err("Звук обробляється занадто довго.".into()),
