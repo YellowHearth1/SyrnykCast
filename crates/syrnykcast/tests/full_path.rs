@@ -5193,7 +5193,9 @@ async fn a_site_knows_itself_behind_its_address() {
     assert_eq!(who(&format!("http://{address}")).await, Answer::Here);
     serving.abort();
     let _ = serving.await;
-    assert_eq!(who(&format!("http://{address}")).await, Answer::Silent);
+    // A client of its own: the first one may still hold a connection that outlived the listener.
+    let gone = url::Url::parse(&format!("http://{address}")).unwrap();
+    assert_eq!(ask(&reqwest::Client::new(), &gone).await, Answer::Silent);
 }
 
 #[tokio::test(flavor = "multi_thread")]
