@@ -9,7 +9,7 @@
 //! did not check.
 
 use serde::Serialize;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// The window's folder inside the recording's folder.
@@ -102,6 +102,37 @@ pub fn read_window(recording: &Path) -> Option<LiveWindow> {
         pieces,
         ended,
     })
+}
+
+/// Whether all of a piece reached the disk: after a power cut the newest files may be empty or end
+/// in the middle of a box.
+#[must_use]
+pub fn is_whole(path: &Path) -> bool {
+    let walk = || -> std::io::Result<bool> {
+        let mut file = std::fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        let (mut at, mut media) = (0_u64, false);
+        while at < length {
+            let mut head = [0_u8; 16];
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(&mut head[..8])?;
+            let size = match be_u32(&head, 0) {
+                Some(1) => {
+                    file.read_exact(&mut head[8..])?;
+                    be_u64(&head, 8).unwrap_or(0)
+                }
+                Some(size) => u64::from(size),
+                None => 0,
+            };
+            if size < 8 {
+                return Ok(false);
+            }
+            media |= head[4..8] == *b"mdat";
+            at = at.saturating_add(size);
+        }
+        Ok(media && at == length)
+    };
+    walk().unwrap_or(false)
 }
 
 /// The pieces of an HLS playlist with their lengths, and whether it is complete. Lines that are

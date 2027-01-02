@@ -6,8 +6,10 @@
 //! untouched, into parts of a few minutes: ordinary MP4 files with their index at the start, cut
 //! at keyframes, listed with their times in `parts.csv` as each one is complete. Browsers jump
 //! anywhere inside such a part at once, and the recordings page plays the parts one after another
-//! on one timeline. A crash or a power cut loses only the part being written; the parts before it
-//! play. At the end the folder is renamed from `<start>.part` to `<start>` — nothing is copied.
+//! on one timeline. A crash or a power cut stops the part being written before it has an index, so
+//! it is put together from the pieces of the live window ([`save_last_part`]) and only the last
+//! seconds are lost. At the end the folder is renamed from `<start>.part` to `<start>` — nothing is
+//! copied.
 //!
 //! One file for a whole broadcast did not work: a fragmented MP4 survives a crash, but Firefox
 //! saw 234 s of a five-hour recording and Chromium read all of it before playing; an ordinary MP4
@@ -20,7 +22,8 @@
 
 use crate::h264::picture_size;
 use crate::live_window::{
-    LIVE_FOLDER, LIVE_INIT, LIVE_PLAYLIST, LIVE_SEGMENT_SECONDS, window_pieces,
+    LIVE_FOLDER, LIVE_INIT, LIVE_PLAYLIST, LIVE_SEGMENT_SECONDS, is_whole, read_window,
+    window_pieces,
 };
 use crate::mpegts::TsWriter;
 use crate::relay::QualityChoice;
@@ -57,8 +60,7 @@ const FINISH_TIMEOUT: Duration = Duration::from_secs(30);
 pub const WRITING_SUFFIX: &str = ".part";
 /// The list of complete parts inside a recording's folder: `name,start,end` per line, seconds.
 pub const PARTS_LIST: &str = "parts.csv";
-/// Length of one part when nothing else is chosen: a crash loses at most this much, and the
-/// page switches parts this often.
+/// Length of one part when nothing else is chosen: the page switches parts this often.
 pub const PART_SECONDS: u32 = 300;
 const LOG: &str = "ffmpeg.log";
 
@@ -668,9 +670,11 @@ impl Worker {
         while matches!(job.child.try_wait(), Ok(None)) && started.elapsed() < FINISH_TIMEOUT {
             thread::sleep(Duration::from_millis(20));
         }
-        // FFmpeg has usually ended by itself already; a part it could not complete is removed.
+        // FFmpeg has usually ended by itself already; a part it could not complete is saved from
+        // the live window.
         let _ = job.child.kill();
         let _ = job.child.wait();
+        save_last_part(&self.ffmpeg, &job.folder);
         let parts = tidy(&job.folder);
         if parts.is_empty() {
             let _ = std::fs::remove_dir_all(&job.folder);
@@ -734,11 +738,120 @@ pub fn is_part_name(name: &str) -> bool {
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The file [`save_last_part`] writes; it gets a part's name once it is complete.
+const SAVING: &str = "saving.mp4";
+/// The list with the saved part, before it takes the place of the old one.
+const FRESH_LIST: &str = "parts.new";
+/// Less than this after the last complete part is not worth a part of its own.
+const WORTH_SAVING_SECONDS: f64 = 1.0;
+
+/// Puts together the part that was being written when FFmpeg, the server or the whole computer
+/// stopped, and adds it to the list. The part itself has no index and does not play, but the
+/// pieces of the live window hold all of it up to the last seconds. They go to FFmpeg one after
+/// another, copied and not encoded again, so it takes seconds and no more room than the part.
+/// Returns whether a part was added; doing it twice adds it once.
+pub fn save_last_part(ffmpeg: &str, folder: &Path) -> bool {
+    let Some(window) = read_window(folder) else {
+        return false;
+    };
+    let parts = read_parts(folder);
+    let done = parts.last().map_or(0.0, |part| part.end);
+    let live = folder.join(LIVE_FOLDER);
+    let pieces: Vec<_> = window
+        .pieces
+        .iter()
+        // FFmpeg cuts both at keyframes, so the next piece begins where the part ended.
+        .skip_while(|piece| piece.start < done - 0.25)
+        .take_while(|piece| is_whole(&live.join(&piece.file)))
+        .collect();
+    let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
+        return false;
+    };
+    let (start, end) = (first.start.max(done), last.end);
+    if end - start < WORTH_SAVING_SECONDS {
+        return false;
+    }
+    let next = parts.last().and_then(|part| part_number(&part.file));
+    let name = format!("part-{:05}.mp4", next.map_or(0, |number| number + 1));
+    // What FFmpeg left of this part does not play; its room is needed for the saved one.
+    let _ = std::fs::remove_file(folder.join(&name));
+    let joined = pieces.iter().map(|piece| live.join(&piece.file));
+    let sources = std::iter::once(live.join(LIVE_INIT)).chain(joined);
+    if let Err(error) = join_pieces(ffmpeg, folder, sources) {
+        tracing::warn!(folder = %folder.display(), %error, "the last part of a recording could not be saved");
+        let _ = std::fs::remove_file(folder.join(SAVING));
+        return false;
+    }
+    let mut list = String::new();
+    for part in &parts {
+        list.push_str(&list_line(&part.file, part.start, part.end));
+    }
+    list.push_str(&list_line(&name, start, end));
+    let fresh = folder.join(FRESH_LIST);
+    let saved = std::fs::rename(folder.join(SAVING), folder.join(&name))
+        .and_then(|()| std::fs::write(&fresh, list))
+        .and_then(|()| std::fs::rename(&fresh, folder.join(PARTS_LIST)));
+    if let Err(error) = saved {
+        tracing::warn!(folder = %folder.display(), %error, "the last part of a recording could not be saved");
+        return false;
+    }
+    tracing::info!(folder = %folder.display(), seconds = end - start, "the interrupted part of a recording was saved");
+    true
+}
+
+fn list_line(file: &str, start: f64, end: f64) -> String {
+    format!("{file},{start:.6},{end:.6}\n")
+}
+
+fn part_number(name: &str) -> Option<u32> {
+    is_part_name(name)
+        .then(|| name["part-".len()..name.len() - ".mp4".len()].parse().ok())
+        .flatten()
+}
+
+/// Gives FFmpeg the pieces as one fragmented MP4 and has it write [`SAVING`], an ordinary one.
+fn join_pieces(
+    ffmpeg: &str,
+    folder: &Path,
+    sources: impl Iterator<Item = PathBuf>,
+) -> std::io::Result<()> {
+    let mut child = Command::new(ffmpeg)
+        .current_dir(folder)
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "mp4", "-i", "pipe:0", "-map", "0", "-c", "copy"])
+        .args(["-movflags", "+faststart", "-f", "mp4", SAVING])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut sent = Ok(());
+    if let Some(mut stdin) = child.stdin.take() {
+        for source in sources {
+            sent = std::fs::File::open(source)
+                .and_then(|mut file| std::io::copy(&mut file, &mut stdin))
+                .map(|_| ());
+            if sent.is_err() {
+                break;
+            }
+        }
+    }
+    let status = child.wait()?;
+    sent?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("FFmpeg ended with {status}")))
+    }
+}
+
 /// Removes parts missing from the list (the one being written when FFmpeg stopped, which has no
 /// index and does not play) and the live window, and returns the complete parts.
 #[must_use]
 pub fn tidy(folder: &Path) -> Vec<Part> {
     let _ = std::fs::remove_dir_all(folder.join(LIVE_FOLDER));
+    for unfinished in [SAVING, FRESH_LIST] {
+        let _ = std::fs::remove_file(folder.join(unfinished));
+    }
     let parts = read_parts(folder);
     if let Ok(entries) = std::fs::read_dir(folder) {
         for entry in entries.filter_map(Result::ok) {
@@ -913,6 +1026,11 @@ mod tests {
     /// Sends `seconds` of a broadcast as fast as the recorder takes it, with sender reports that
     /// place both streams on one wall clock, as OBS does.
     fn broadcast(link: &RestreamLink, pictures: &[Vec<u8>], seconds: u64) {
+        send(link, pictures, seconds);
+        link.frames.send(RestreamFrame::End).unwrap();
+    }
+
+    fn send(link: &RestreamLink, pictures: &[Vec<u8>], seconds: u64) {
         let wall = SystemTime::now();
         let video_at = MediaTime::from_90khz(9_000_000);
         let audio_at = MediaTime::new(123_456, Frequency::FORTY_EIGHT_KHZ);
@@ -953,7 +1071,94 @@ mod tests {
                 }))
                 .unwrap();
         }
-        link.frames.send(RestreamFrame::End).unwrap();
+    }
+
+    fn copy_folder(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let path = entry.unwrap().path();
+            let target = to.join(path.file_name().unwrap());
+            if path.is_dir() {
+                copy_folder(&path, &target);
+            } else {
+                std::fs::copy(&path, &target).unwrap();
+            }
+        }
+    }
+
+    /// What a power cut leaves on the disk is a copy of the folder made while FFmpeg writes.
+    #[test]
+    fn a_power_cut_loses_seconds_and_not_the_part_being_written() {
+        if !ffmpeg_found() {
+            return;
+        }
+        let dir = scratch("power-cut");
+        let pictures = pictures(&dir, "320x180");
+        let (finished, _hears) = tokio::sync::mpsc::unbounded_channel();
+        let (_recorder, link) = Recorder::start(
+            "ffmpeg",
+            &dir.join("rec"),
+            8,
+            RecordQuality::default(),
+            Arc::new(|_| Ok(())),
+            finished,
+        )
+        .unwrap();
+        send(&link, &pictures, 21);
+        let started = Instant::now();
+        let folder = loop {
+            let found = std::fs::read_dir(dir.join("rec"))
+                .ok()
+                .and_then(|entries| entries.flatten().map(|e| e.path()).find(|p| p.is_dir()));
+            if let Some(folder) = found
+                && read_window(&folder).is_some_and(|w| w.pieces.last().unwrap().end > 19.5)
+            {
+                break folder;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "no window");
+            thread::sleep(Duration::from_millis(50));
+        };
+        let cut = dir.join("cut");
+        copy_folder(&folder, &cut);
+        assert_eq!(read_parts(&cut).len(), 2, "the third part is being written");
+
+        // The newest piece did not reach the disk whole.
+        let torn = dir.join("torn");
+        copy_folder(&cut, &torn);
+        let newest = &read_window(&cut).unwrap().pieces.pop().unwrap().file;
+        let newest = torn.join(LIVE_FOLDER).join(newest);
+        let half = std::fs::metadata(&newest).unwrap().len() / 2;
+        let file = std::fs::File::options().write(true).open(&newest).unwrap();
+        file.set_len(half).unwrap();
+
+        // And a cut before the first part was complete.
+        let early = dir.join("early");
+        copy_folder(&cut, &early);
+        std::fs::remove_file(early.join(PARTS_LIST)).unwrap();
+
+        for (folder, count, ends) in [(&cut, 3, 20.0), (&torn, 3, 18.0), (&early, 1, 20.0)] {
+            assert!(save_last_part("ffmpeg", folder));
+            assert!(!save_last_part("ffmpeg", folder), "nothing is left to save");
+            let parts = tidy(folder);
+            assert_eq!(parts.len(), count, "{parts:?}");
+            let last = parts.last().unwrap();
+            assert!((last.end - ends).abs() < 0.2, "{parts:?}");
+            let about = probe(&folder.join(&last.file));
+            let streams = about["streams"].as_array().unwrap();
+            let codecs: Vec<_> = streams.iter().map(|s| s["codec_name"].as_str()).collect();
+            assert_eq!(codecs, [Some("h264"), Some("opus")]);
+            let seconds: f64 = about["format"]["duration"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(
+                (seconds - (last.end - last.start)).abs() < 0.2,
+                "{seconds} {last:?}"
+            );
+            assert!(!folder.join(LIVE_FOLDER).exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn probe(file: &Path) -> serde_json::Value {

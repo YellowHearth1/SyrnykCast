@@ -18,6 +18,10 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A damaged database** does not push out the good copies: the server checks the database before every copy, and when a
   copy fails, the home page of the panel and a webhook say so. When the damage keeps the server from starting, its log has
   the command that restores the newest copy.
+- **When the power goes out** during a stream, the recording loses its last seconds and not the last five minutes, and a
+  short stream no longer disappears whole.
+- **A donation** is on the disk before the payment service hears that it arrived, so a power cut a second later does not
+  lose it.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.
@@ -66,6 +70,9 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Qualities made by the server** no longer drift from the sound when packets from OBS are lost.
 - **The panel in two windows:** commands, timers and channel friends added in another window no longer disappear.
 - **Polls with a large audience** load the server less: open pages gather the votes and ask once in a few seconds.
+- **Large sites:** a ban, clearing the chat, a bot raid on Twitch, deleting an account and removing old messages no longer
+  stop the chat when the database holds a million messages.
+- **The action log** finds rare events, such as sign-ins and changed keys, however many messages were deleted since.
 - **A new version:** the panel says when one is out.
 - **Donations to a monobank jar without a token on the server:** the site reads them from a file another program writes.
 - **A viewer's choice for a jar donation:** a GIF, a sound, a vote or a video by a short code in the comment.

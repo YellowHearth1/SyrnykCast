@@ -116,6 +116,18 @@ fn protect_files(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Indexes without which a large site reads a whole table while everything that writes waits: a ban,
+/// a deleted account, a message of the chat that grew too old. An index changes no data and every
+/// version of the program works with it, so these are made outside the numbered migrations. With a
+/// million messages they take about a second, once.
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS messages_person ON messages(person_id) WHERE person_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_reply ON messages(reply_to) WHERE reply_to IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_sticker ON messages(sent_at) WHERE sticker IS NOT NULL;
+CREATE INDEX IF NOT EXISTS relay_copies_source ON relay_copies(source_id);
+CREATE INDEX IF NOT EXISTS redemptions_time ON redemptions(created_at);
+";
+
 /// Shared database handle: the one connection that writes, and one more that only reads.
 ///
 /// SQLite in WAL mode lets a reader work while the writer writes, but one connection does one
@@ -191,6 +203,7 @@ impl Db {
             )?;
             transaction.commit()?;
         }
+        connection.execute_batch(INDEXES)?;
         let reader = Connection::open_with_flags(
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -217,6 +230,30 @@ impl Db {
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
         Self::on(&self.writer, work).await
+    }
+
+    /// Waits until everything written so far is on the disk itself. A write is safe from a crash of
+    /// the program at once, but the system keeps it in memory for up to half a minute, and a power
+    /// cut loses that. Fine for a line of the chat, not for a payment whose service has been told
+    /// that it arrived and will not send it again. The chat does not wait meanwhile.
+    ///
+    /// # Errors
+    /// Fails when the disk does.
+    pub async fn settle(&self) -> Result<(), DbError> {
+        let file = self.run(|db| Ok(db.path().map(str::to_owned))).await?;
+        let Some(file) = file.filter(|file| !file.is_empty()) else {
+            return Ok(());
+        };
+        let synced = tokio::task::spawn_blocking(move || {
+            // The newest writes are in the journal; what has left it is on the disk already.
+            match std::fs::File::open(format!("{file}-wal")) {
+                Ok(journal) => journal.sync_data(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+        });
+        synced.await.map_err(|_| DbError::Worker)??;
+        Ok(())
     }
 
     /// Like [`Db::run`] on the connection that only reads, for long counts that must not hold
@@ -258,6 +295,23 @@ impl Db {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_payment_reaches_the_disk_with_and_without_a_journal() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-db-settle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.db");
+        let db = Db::open(&path).unwrap();
+        db.run(|db| db.execute("INSERT INTO settings (key, value) VALUES ('k', 'v')", []))
+            .await
+            .unwrap();
+        assert!(std::fs::metadata(dir.join("test.db-wal")).unwrap().len() > 0);
+        db.settle().await.unwrap();
+        std::fs::remove_file(dir.join("test.db-wal")).unwrap();
+        db.settle().await.unwrap();
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn the_journal_file_shrinks_again_after_a_big_write() {

@@ -274,9 +274,10 @@ and off; the choice is remembered in the browser.
 
 Recording never slows the stream: it runs separately, and if the disk can't keep up, it skips frames until the next
 keyframe. The stream is recorded in 5-minute parts: ordinary MP4 files that a browser opens and rewinds at once. The
-recordings page plays the parts one after another on one timeline. If the computer switches off in the middle of a
-stream, only the part being recorded is lost; the rest stays and appears in the list after the next start. Recordings
-are in the site's data folder, in `recordings/`.
+recordings page plays the parts one after another on one timeline. If the power goes out or the computer switches off in
+the middle of a stream, only its last seconds are lost: after the next start the server puts the unfinished part together
+from the live window below, and the recording appears in the list by itself. Recordings are in the site's data folder,
+in `recordings/`.
 
 The part still being recorded is no good to a browser: the MP4 index appears only at the end of a part. So while the
 stream goes on, FFmpeg also writes a «live window» next to it: the last 7 minutes in 2-second pieces (fragmented MP4 and

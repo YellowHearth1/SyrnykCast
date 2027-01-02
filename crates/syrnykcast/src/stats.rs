@@ -166,6 +166,8 @@ const TALLIED_AUTHORS: &str = "SELECT platform, author_id, person_id, author_nam
 const TALLIED_PEOPLE: &str = "SELECT person_id, SUM(n) FROM chat_tallies
     WHERE kind = 'people' AND day >= ?1 / 86400000 AND person_id IS NOT NULL GROUP BY person_id";
 
+/// Counts for a period group by `+platform` or `+person_id`: the plus keeps SQLite from walking an
+/// index of all messages for the sake of the grouping, when the period is a small part of them.
 const PEOPLE_MESSAGES: &str =
     "notice IS NULL AND deleted_at IS NULL AND hidden = 0 AND is_owner = 0
     AND author_badges NOT LIKE '%\"bot\"%'";
@@ -261,7 +263,7 @@ pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError
             let mut statement = db.prepare(&format!(
                 "SELECT platform, SUM(n) AS n FROM (
                    SELECT platform, COUNT(*) AS n FROM messages WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1
-                   GROUP BY platform
+                   GROUP BY +platform
                    UNION ALL {TALLIED_BY_PLATFORM}
                  ) GROUP BY platform ORDER BY n DESC"
             ))?;
@@ -277,7 +279,7 @@ pub async fn channel(app: &App, period: Period) -> Result<ChannelStats, AppError
                      FROM (
                        SELECT platform, author_id, person_id, author_name, COUNT(*) AS n, MAX(sent_at) AS last_at
                        FROM messages WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1
-                       GROUP BY platform, author_id
+                       GROUP BY +platform, +author_id
                        UNION ALL {TALLIED_AUTHORS}
                      ) c
                      GROUP BY c.platform, c.author_id ORDER BY n DESC, MAX(c.last_at) DESC LIMIT ?2"
@@ -404,7 +406,7 @@ async fn count_ratings(app: &App, period: Period) -> Result<Ratings, AppError> {
                        (SELECT person_id, SUM(n) AS n FROM (
                           SELECT person_id, COUNT(*) AS n FROM messages
                           WHERE {PEOPLE_MESSAGES} AND sent_at >= ?1 AND person_id IS NOT NULL
-                          GROUP BY person_id
+                          GROUP BY +person_id
                           UNION ALL {TALLIED_PEOPLE}
                         ) GROUP BY person_id) c
                      JOIN people p ON p.id = c.person_id

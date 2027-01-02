@@ -612,9 +612,15 @@ pub async fn redemptions(
     Ok(app
         .db
         .run(move |db| {
+            // Two statements and not one with «or any»: SQLite chooses the index before it knows
+            // which was asked for.
+            let only = if status.is_some() {
+                "WHERE status = ?1"
+            } else {
+                "WHERE ?1 IS NULL"
+            };
             let mut statement = db.prepare(&format!(
-                "SELECT {REDEMPTION_COLUMNS} FROM redemptions WHERE (?1 IS NULL OR status = ?1) \
-                 ORDER BY created_at DESC LIMIT ?2"
+                "SELECT {REDEMPTION_COLUMNS} FROM redemptions {only} ORDER BY created_at DESC LIMIT ?2"
             ))?;
             statement
                 .query_map(

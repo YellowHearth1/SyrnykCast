@@ -869,9 +869,10 @@ async fn cleanup_for(app: &App, writing: u64) -> Result<(), AppError> {
     Ok(())
 }
 
-/// After a start: a recording cut short by a crash or a power cut keeps its complete parts, gets
-/// its final name and joins the list; folders that vanished leave it, unless the whole recordings
-/// folder cannot be read now, like a disk that is not mounted. Then old recordings are removed.
+/// After a start: a recording cut short by a crash or a power cut is put in order in the background
+/// ([`finish_interrupted`]) and joins the list; folders that vanished leave it, unless the whole
+/// recordings folder cannot be read now, like a disk that is not mounted. Then old recordings are
+/// removed.
 /// Clips that waited for their download are gone from the list, so their files go too.
 ///
 /// # Errors
@@ -888,7 +889,7 @@ pub async fn resume(app: &Arc<App>) -> Result<(), AppError> {
     .await
     .ok()
     .flatten();
-    let Some(found) = found else {
+    let Some((found, interrupted)) = found else {
         if !listed.is_empty() {
             tracing::warn!("the recordings folder could not be read; the list stays as it was");
         }
@@ -914,48 +915,83 @@ pub async fn resume(app: &Arc<App>) -> Result<(), AppError> {
             })
             .await?;
     }
+    if !interrupted.is_empty() {
+        // Minutes of a broadcast are read and written again, which a slow disk does not do at once;
+        // the site opens without waiting for it.
+        let app = Arc::clone(app);
+        tokio::spawn(async move {
+            for folder in interrupted {
+                if let Err(error) = add_interrupted(&app, folder).await {
+                    tracing::warn!(%error, "an interrupted recording did not join the list");
+                }
+            }
+        });
+    }
     cleanup(app).await
 }
 
-/// Finishes folders left half-written and returns every recording on the disk: folder name,
-/// length in milliseconds and size. `None` when the folder cannot be read.
-fn recover(dir: &Path) -> Option<Vec<(String, i64, i64)>> {
+async fn add_interrupted(app: &App, folder: PathBuf) -> Result<(), AppError> {
+    let ffmpeg = app.config.media.ffmpeg.clone();
+    let finished = tokio::task::spawn_blocking(move || finish_interrupted(&ffmpeg, &folder));
+    if let Some((file, duration, bytes)) = finished.await.ok().flatten() {
+        let started = file.parse::<i64>().unwrap_or_default();
+        insert(app, file, started, duration, bytes).await?;
+    }
+    Ok(())
+}
+
+/// A recording on the disk: folder name, length in milliseconds and size.
+type OnDisk = (String, i64, i64);
+
+/// Completes a folder that was being written when the server stopped: the last part is saved from
+/// the live window, and the folder gets its final name. One that holds nothing to play is removed.
+fn finish_interrupted(ffmpeg: &str, folder: &Path) -> Option<OnDisk> {
+    syrnyk_media::record::save_last_part(ffmpeg, folder);
+    if tidy(folder).is_empty() {
+        let _ = std::fs::remove_dir_all(folder);
+        return None;
+    }
+    let done = done_path(folder);
+    std::fs::rename(folder, &done).ok()?;
+    on_disk(&done)
+}
+
+fn on_disk(path: &Path) -> Option<OnDisk> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    if !is_recording_name(&name) {
+        return None;
+    }
+    let parts = syrnyk_media::record::read_parts(path);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "milliseconds of a recording are far below i64::MAX"
+    )]
+    let duration = (parts.last()?.end.max(0.0) * 1000.0).round() as i64;
+    let bytes = i64::try_from(folder_bytes(path)).unwrap_or(i64::MAX);
+    Some((name, duration, bytes))
+}
+
+/// Every complete recording on the disk, and the folders that were being written when the server
+/// stopped. `None` when the folder cannot be read.
+fn recover(dir: &Path) -> Option<(Vec<OnDisk>, Vec<PathBuf>)> {
     let entries = std::fs::read_dir(dir).ok()?;
-    let mut found = Vec::new();
+    let (mut found, mut interrupted) = (Vec::new(), Vec::new());
     for entry in entries.filter_map(Result::ok) {
-        let mut path = entry.path();
+        let path = entry.path();
         if !path.is_dir() {
             continue;
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(WRITING_SUFFIX) {
-            if tidy(&path).is_empty() {
-                let _ = std::fs::remove_dir_all(&path);
-                continue;
-            }
-            let done = done_path(&path);
-            if std::fs::rename(&path, &done).is_err() {
-                continue;
-            }
-            path = done;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(WRITING_SUFFIX)
+        {
+            interrupted.push(path);
+        } else {
+            found.extend(on_disk(&path));
         }
-        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-            continue;
-        };
-        if !is_recording_name(&name) {
-            continue;
-        }
-        let parts = syrnyk_media::record::read_parts(&path);
-        let Some(last) = parts.last() else { continue };
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "milliseconds of a recording are far below i64::MAX"
-        )]
-        let duration = (last.end.max(0.0) * 1000.0).round() as i64;
-        let bytes = i64::try_from(folder_bytes(&path)).unwrap_or(i64::MAX);
-        found.push((name, duration, bytes));
     }
-    Some(found)
+    Some((found, interrupted))
 }
 
 /// Space one hour of recording takes at `kbps`, in bytes.
@@ -1179,6 +1215,31 @@ mod tests {
         assert_eq!(guard(GB), Ok(()), "the old recording is gone");
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(recover(&dir).is_none(), "an unreadable folder is no list");
+    }
+
+    #[test]
+    fn a_recording_cut_short_keeps_its_complete_parts_without_a_live_window() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-recover-{}", std::process::id()));
+        for (folder, list) in [
+            ("1000", "part-00000.mp4,0.0,12.5\n"),
+            ("2000.part", "part-00000.mp4,0.0,300.0\n"),
+            ("3000.part", ""),
+        ] {
+            let folder = dir.join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("parts.csv"), list).unwrap();
+            std::fs::write(folder.join("part-00000.mp4"), b"12345").unwrap();
+        }
+        let (found, mut interrupted) = recover(&dir).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].0.as_str(), found[0].1), ("1000", 12_500));
+        interrupted.sort();
+        assert_eq!(interrupted, [dir.join("2000.part"), dir.join("3000.part")]);
+        let kept = finish_interrupted("ffmpeg", &interrupted[0]).unwrap();
+        assert_eq!((kept.0.as_str(), kept.1), ("2000", 300_000));
+        assert!(finish_interrupted("ffmpeg", &interrupted[1]).is_none());
+        assert!(!dir.join("3000.part").exists() && !dir.join("3000").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

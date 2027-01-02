@@ -78,8 +78,8 @@ pub async fn email_hash(app: &App, verified: Option<&str>) -> Result<Option<Stri
 pub(crate) fn is_banned(db: &Connection, person: &str) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sanctions s WHERE s.kind = 'ban' AND s.lifted_at IS NULL
-           AND (s.person_id = ?1 OR EXISTS (SELECT 1 FROM platform_links l WHERE l.person_id = ?1
-             AND l.platform = s.platform AND l.platform_user_id = s.platform_user_id)))",
+           AND (s.person_id = ?1 OR (s.platform, s.platform_user_id) IN (
+             SELECT platform, platform_user_id FROM platform_links WHERE person_id = ?1)))",
         [person],
         |row| row.get(0),
     )

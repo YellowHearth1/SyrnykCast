@@ -128,11 +128,11 @@ pub async fn block_reason(app: &App, person_id: &str) -> Result<Option<String>, 
         .db
         .run(move |db| {
             db.query_row(
+                // Asked for every message, so it goes by the indexes of both kinds of sanctions.
                 "SELECT s.kind, s.expires_at FROM sanctions s
                  WHERE s.lifted_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ?2)
-                   AND (s.person_id = ?1 OR EXISTS (
-                     SELECT 1 FROM platform_links l
-                     WHERE l.person_id = ?1 AND l.platform = s.platform AND l.platform_user_id = s.platform_user_id))
+                   AND (s.person_id = ?1 OR (s.platform, s.platform_user_id) IN (
+                     SELECT platform, platform_user_id FROM platform_links WHERE person_id = ?1))
                  ORDER BY s.expires_at IS NULL DESC, s.expires_at DESC LIMIT 1",
                 params![person_id, now],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -709,15 +709,28 @@ async fn mark_deleted(
         .and_then(|at| i64::try_from(at).ok())
         .unwrap_or(now);
     let since = broadcast.min(now - CLEAR_REACHES_MS);
-    let history = i64::from(crate::chat::MAX_HISTORY);
+    let history = if shown {
+        i64::from(crate::chat::MAX_HISTORY)
+    } else {
+        0
+    };
+    // `+platform` keeps SQLite from going through everything ever written on the platform: a clear
+    // reaches one day back. Raids bring hundreds of clears in a row, so one person's goes by theirs.
     app.db
         .run(move |db| {
+            if let Some(author) = author {
+                db.execute(
+                    "UPDATE messages SET deleted_at = ?1, deleted_by = ?2
+                     WHERE platform = ?3 AND author_id = ?4 AND sent_at >= ?5 AND deleted_at IS NULL",
+                    params![now, by, name, author, since],
+                )?;
+                return Ok(());
+            }
             db.execute(
                 "UPDATE messages SET deleted_at = ?1, deleted_by = ?2
-                 WHERE platform = ?3 AND deleted_at IS NULL AND (?4 IS NULL OR author_id = ?4)
-                   AND (sent_at >= ?5 OR (?6 AND id IN
-                     (SELECT id FROM messages ORDER BY sent_at DESC, id DESC LIMIT ?7)))",
-                params![now, by, name, author, since, shown, history],
+                 WHERE +platform = ?3 AND deleted_at IS NULL AND (sent_at >= ?4 OR id IN
+                     (SELECT id FROM messages ORDER BY sent_at DESC, id DESC LIMIT ?5))",
+                params![now, by, name, since, history],
             )
             .map(|_| ())
         })

@@ -10,10 +10,6 @@ use serde::{Deserialize, Serialize};
 
 /// Rows one answer holds at most.
 pub const MAX_ROWS: usize = 200;
-/// Rows read at once while looking for those of one kind.
-const PART: usize = 1_000;
-/// Rows one request looks through at most.
-const LOOKED_AT_MOST: usize = 50_000;
 
 /// What an action is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,54 +204,83 @@ fn in_words(
     Ok((about, plain.to_owned()))
 }
 
-fn read(db: &Connection, asked: &Asked) -> rusqlite::Result<Vec<Entry>> {
+/// The actions of a group that the log knows, each found by one step through the index: a site's log
+/// has a hundred thousand lines and a few dozen kinds of them.
+fn actions_of(db: &Connection, wanted: Group) -> rusqlite::Result<Vec<String>> {
+    let mut statement = db.prepare_cached(
+        "WITH RECURSIVE known(action) AS (
+           SELECT MIN(action) FROM audit
+           UNION ALL SELECT (SELECT MIN(action) FROM audit WHERE action > known.action) FROM known
+             WHERE known.action IS NOT NULL)
+         SELECT action FROM known WHERE action IS NOT NULL",
+    )?;
+    let known = statement.query_map([], |row| row.get::<_, String>(0))?;
+    known
+        .filter(|action| {
+            action
+                .as_ref()
+                .map_or(true, |action| group(action) == wanted)
+        })
+        .collect()
+}
+
+/// Numbers of the lines to show, the newest first. For a group the newest of each of its actions
+/// are put together: a sign-in from a year ago is found at once under a year of deleted messages.
+fn numbers(db: &Connection, asked: &Asked) -> rusqlite::Result<Vec<i64>> {
     let wanted = asked.limit.clamp(1, MAX_ROWS);
-    let mut before = asked.before.unwrap_or(i64::MAX);
-    let mut found = Vec::new();
-    let mut looked = 0;
-    while found.len() < wanted && looked < LOOKED_AT_MOST {
-        let rows: Vec<(i64, String, String, String, String, i64)> = db
-            .prepare_cached(&format!(
-                "SELECT id, actor, action, target, detail, at FROM audit WHERE id < ?1
-                 ORDER BY id DESC LIMIT {PART}"
-            ))?
-            .query_map([before], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        let Some(last) = rows.last() else { break };
-        before = last.0;
-        looked += rows.len();
-        for (id, actor, action, target, detail, at) in rows {
-            let group = group(&action);
-            if asked.group.is_some_and(|wanted| wanted != group) {
-                continue;
-            }
+    let before = asked.before.unwrap_or(i64::MAX);
+    let limit = i64::try_from(wanted).unwrap_or(i64::MAX);
+    let Some(group) = asked.group else {
+        return db
+            .prepare_cached("SELECT id FROM audit WHERE id < ?1 ORDER BY id DESC LIMIT ?2")?
+            .query_map([before, limit], |row| row.get(0))?
+            .collect();
+    };
+    let mut found: Vec<i64> = Vec::new();
+    let mut statement = db.prepare_cached(
+        "SELECT id FROM audit WHERE action = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3",
+    )?;
+    for action in actions_of(db, group)? {
+        let rows = statement.query_map(params![action, before, limit], |row| row.get(0))?;
+        for id in rows {
+            found.push(id?);
+        }
+    }
+    found.sort_unstable_by(|a, b| b.cmp(a));
+    found.truncate(wanted);
+    Ok(found)
+}
+
+fn read(db: &Connection, asked: &Asked) -> rusqlite::Result<Vec<Entry>> {
+    let mut statement =
+        db.prepare_cached("SELECT actor, action, target, detail, at FROM audit WHERE id = ?1")?;
+    numbers(db, asked)?
+        .into_iter()
+        .map(|id| {
+            let (actor, action, target, detail, at): (String, String, String, String, i64) =
+                statement.query_row([id], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })?;
             let (about, note) = in_words(db, &action, &target, &detail)?;
-            found.push(Entry {
+            Ok(Entry {
                 id,
                 actor,
+                group: group(&action),
                 action,
-                group,
                 target,
                 about,
                 detail,
                 note,
                 at,
-            });
-            if found.len() == wanted {
-                break;
-            }
-        }
-    }
-    Ok(found)
+            })
+        })
+        .collect()
 }
 
 /// Lines of the log, the newest first.
@@ -300,6 +325,43 @@ mod tests {
             assert_eq!(group(action), Group::Money, "{action}");
         }
         assert_eq!(group("something_new"), Group::Settings);
+    }
+
+    #[test]
+    fn a_rare_kind_is_found_under_everything_written_after_it() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE audit (id INTEGER PRIMARY KEY, actor TEXT, action TEXT, target TEXT, detail TEXT, at INTEGER);
+             CREATE INDEX audit_action ON audit(action);
+             CREATE TABLE sanctions (id TEXT, display_name TEXT, reason TEXT);
+             CREATE TABLE messages (id TEXT, author_name TEXT);
+             INSERT INTO audit (actor, action, target, detail, at) VALUES
+               ('Олена', 'password_changed', '', '', 1), ('Олена', 'backup.made', '', '', 2), ('Олена', 'owner_login', 'local', '', 3);
+             WITH RECURSIVE n(i) AS (SELECT 4 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
+               INSERT INTO audit (actor, action, target, detail, at)
+               SELECT 'Марко', CASE i % 3 WHEN 0 THEN 'ban' ELSE 'delete_message' END, '', '', i FROM n;",
+        )
+        .unwrap();
+        let ask = |group, before, limit| {
+            let asked = Asked {
+                group,
+                before,
+                limit,
+            };
+            let times = read(&db, &asked).unwrap().into_iter().map(|entry| entry.at);
+            times.collect::<Vec<_>>()
+        };
+        let keys = Some(Group::Security);
+        assert_eq!(ask(keys, None, 2), [3, 2]);
+        assert_eq!(ask(keys, Some(2), 2), [1]);
+        assert!(ask(Some(Group::Money), None, 50).is_empty());
+        // Two actions of one group keep their order in time, page after page.
+        assert_eq!(
+            ask(Some(Group::Moderation), None, 3),
+            [60_000, 59_999, 59_998]
+        );
+        assert_eq!(ask(Some(Group::Moderation), Some(6), 50), [5, 4]);
+        assert_eq!(ask(None, Some(5), 2), [4, 3]);
     }
 
     #[test]

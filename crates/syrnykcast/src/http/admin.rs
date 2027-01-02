@@ -1056,6 +1056,13 @@ async fn donatello_callback_off(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Tells a payment service that its message arrived. The service does not send the payment again
+/// after that, so the payment is on the disk first and a power cut a second later loses nothing.
+async fn taken(app: &App, answer: Value) -> ApiResult<Json<Value>> {
+    app.db.settle().await?;
+    Ok(Json(answer))
+}
+
 /// A donation pushed by Donatello's server. Answers say nothing about why a key is wrong, and
 /// callbacks that are off look like an unknown address.
 async fn donatello_callback(
@@ -1073,7 +1080,7 @@ async fn donatello_callback(
     )?;
     let key = headers.get("x-key").and_then(|value| value.to_str().ok());
     match crate::donatello::receive_callback(&app, key, &body).await {
-        Ok(()) => Ok(Json(json!({ "success": true }))),
+        Ok(()) => taken(&app, json!({ "success": true })).await,
         Err(crate::donatello::CallbackError::Off) => Err(ApiError::NotFound),
         Err(crate::donatello::CallbackError::WrongKey) => Err(ApiError::Unauthorized),
         Err(crate::donatello::CallbackError::Malformed) => {
@@ -1222,7 +1229,7 @@ async fn kofi_webhook(
         MINUTE_MS,
     )?;
     match crate::kofi::receive(&app, &body).await {
-        Ok(_) => Ok(Json(json!({ "ok": true }))),
+        Ok(_) => taken(&app, json!({ "ok": true })).await,
         Err(crate::kofi::WebhookError::Off) => Err(ApiError::NotFound),
         Err(crate::kofi::WebhookError::WrongToken) => Err(ApiError::Unauthorized),
         Err(crate::kofi::WebhookError::Malformed) => {
@@ -1288,7 +1295,7 @@ async fn buy_me_a_coffee_webhook(
         .get(crate::buy_me_a_coffee::SIGNATURE_HEADER)
         .and_then(|value| value.to_str().ok());
     match crate::buy_me_a_coffee::receive(&app, signature, &body).await {
-        Ok(_) => Ok(Json(json!({ "ok": true }))),
+        Ok(_) => taken(&app, json!({ "ok": true })).await,
         Err(crate::buy_me_a_coffee::WebhookError::Off) => Err(ApiError::NotFound),
         Err(crate::buy_me_a_coffee::WebhookError::WrongSignature) => Err(ApiError::Unauthorized),
         Err(crate::buy_me_a_coffee::WebhookError::Malformed) => {
@@ -1363,7 +1370,7 @@ async fn patreon_webhook(
     )
     .await
     {
-        Ok(_) => Ok(Json(json!({ "ok": true }))),
+        Ok(_) => taken(&app, json!({ "ok": true })).await,
         Err(crate::patreon::WebhookError::Off) => Err(ApiError::NotFound),
         Err(crate::patreon::WebhookError::WrongSignature) => Err(ApiError::Unauthorized),
         Err(crate::patreon::WebhookError::Malformed) => {
@@ -1480,7 +1487,7 @@ async fn monobank_hook(
         MINUTE_MS,
     )?;
     match crate::monobank::receive_hook(&app, &secret, &body).await {
-        Ok(()) => Ok(Json(json!({ "ok": true }))),
+        Ok(()) => taken(&app, json!({ "ok": true })).await,
         Err(crate::monobank::HookError::Unknown) => Err(ApiError::NotFound),
         Err(crate::monobank::HookError::Malformed) => {
             Err(ApiError::BadRequest("Це не рух коштів monobank.".into()))

@@ -98,9 +98,10 @@ pub async fn summary(app: &App) -> Result<Summary, AppError> {
             };
             let people_total = count("SELECT COUNT(*) FROM people WHERE created_at >= ?1", 0)?;
             let people_new_week = count("SELECT COUNT(*) FROM people WHERE created_at >= ?1", week)?;
+            // `+platform`: the week goes by the time of the messages, not through all of them.
             let messages_week = grouped(
                 "SELECT platform, SUM(n) FROM (
-                   SELECT platform, COUNT(*) AS n FROM messages WHERE sent_at >= ?1 AND notice IS NULL AND hidden = 0 AND deleted_at IS NULL GROUP BY platform
+                   SELECT platform, COUNT(*) AS n FROM messages WHERE sent_at >= ?1 AND notice IS NULL AND hidden = 0 AND deleted_at IS NULL GROUP BY +platform
                    UNION ALL SELECT platform, SUM(n) FROM chat_tallies WHERE day >= ?1 / 86400000 GROUP BY platform
                  ) GROUP BY platform",
                 week,
