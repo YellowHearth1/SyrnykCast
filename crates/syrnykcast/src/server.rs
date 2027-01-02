@@ -11,7 +11,7 @@ use crate::settings::SiteSettings;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
@@ -55,28 +55,6 @@ pub enum StartError {
     VpsTunnelDown,
 }
 
-/// Finds the address other computers can reach, when the owner did not set one.
-fn detect_announce(bind: SocketAddr) -> SocketAddr {
-    if !bind.ip().is_unspecified() {
-        return bind;
-    }
-    // Connecting a UDP socket sends nothing; it only asks the OS which interface would be used.
-    let local = UdpSocket::bind(("0.0.0.0", 0))
-        .and_then(|socket| socket.connect(("192.0.2.1", 9)).map(|()| socket))
-        .and_then(|socket| socket.local_addr())
-        .map_or(IpAddr::from([127, 0, 0, 1]), |address| address.ip());
-    SocketAddr::new(local, bind.port())
-}
-
-/// Uses the configured address when it resolves, and the detected local one otherwise.
-fn announce_address(config: &Config) -> SocketAddr {
-    let configured = config.media.announce.as_deref().and_then(|host| {
-        let mut addresses = host.to_socket_addrs().ok()?;
-        addresses.find(SocketAddr::is_ipv4)
-    });
-    configured.unwrap_or_else(|| detect_announce(config.media.udp_bind))
-}
-
 fn write_private_file(path: &Path, content: &str) -> Result<(), std::io::Error> {
     let _ = std::fs::remove_file(path);
     let mut file = OpenOptions::new()
@@ -109,7 +87,7 @@ pub async fn build(
     if crate::vps_relay::in_use(&config) && !crate::vps_relay::tunnel_is_up() {
         return Err(StartError::VpsTunnelDown);
     }
-    let mut announce = announce_address(&config);
+    let mut announce = crate::announce::at_start(&config);
     // With dynamic DNS the name may still point at an address the provider took back while the
     // server was off; the current outside address is the one viewers can reach.
     if let Some(current) = crate::dyndns::startup_announce(&config).await {
@@ -271,6 +249,7 @@ pub async fn start_background(app: &Arc<App>, background: Background) -> Result<
     tokio::spawn(crate::latest::run(Arc::clone(app)));
     tokio::spawn(crate::geo::run(Arc::clone(app)));
     tokio::spawn(crate::tunnel::run(Arc::clone(app)));
+    tokio::spawn(crate::announce::run(Arc::clone(app)));
     tokio::spawn(crate::dyndns::run(
         Arc::clone(app),
         crate::dyndns::Endpoints::default(),
