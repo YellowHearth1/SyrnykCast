@@ -55,6 +55,7 @@ mod rewards;
 mod rtmp_ingest;
 mod scene;
 mod security;
+mod sessions;
 mod share;
 mod stats;
 mod stickers;
@@ -281,6 +282,13 @@ pub(crate) fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value.to_owned())
+}
+
+/// The stored hash of the session this request came with; empty when it came without one.
+pub(super) fn session_hash(app: &App, headers: &HeaderMap) -> String {
+    read_cookie(headers, session_cookie(app))
+        .map(|token| crate::crypto::sha256_hex(token.as_bytes()))
+        .unwrap_or_default()
 }
 
 /// The signed-in person, if any.
@@ -698,6 +706,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(chat_overlay::routes())
         .merge(scene::routes())
         .merge(security::routes())
+        .merge(sessions::routes())
         .merge(subscriptions::routes())
         .merge(media_requests::routes())
         .merge(donatello::routes())

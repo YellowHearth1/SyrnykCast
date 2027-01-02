@@ -25,6 +25,17 @@ unconnected: the site works without them.
 The person card shows the same for each particular viewer. Press a name in the studio chat. If an action is unavailable,
 it says why next to it.
 
+### Search the chat
+
+The **«Пошук у чаті»** (Search the chat) card in the studio looks through all the chat the site still keeps, from all three
+platforms: by a word, by a name or by both together (`olena crypto`). Capital and small letters are the same. The newest
+comes first; press a name to open the person's card, or delete a message right in the list. When the chat is long, the
+site says how far back it has looked, and «Шукати давніше» (Look further back) goes on. At the bottom of a person's card
+there is **«Повідомлення цієї людини»** (Messages of this person): everything that account wrote.
+
+The owner can search, and so can those whose role allows deleting messages. Deleted messages are not shown, and those
+hidden by the filter are marked. The owner decides in the settings how many days the chat is kept.
+
 ## What the shared chat looks like
 
 - On the site you see the platform, the name, the badges and a line saying whom they are replying to.
@@ -299,6 +310,9 @@ queue is cleared. Untick «Shoutout на Twitch» (Shoutout on Twitch) to keep t
 
 In the studio, under the game field, tick Twitch and YouTube. The **«Оновити»** (Update) button changes the title
 everywhere, and on Twitch the category too, if it exists there. The result for each platform shows right under the form.
+
+**«Нещодавні етери»** (Recent streams) under the title puts back the title and the game of one of the last eight
+streams. It only fills in the fields: change what you need and press «Оновити».
 
 ## What this guide does not guarantee yet
 

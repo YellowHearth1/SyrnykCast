@@ -439,6 +439,10 @@ export default {
   // ── Viewer page: the sign-in window and the account window ──
   // Button: at most 8 characters.
   signOut: 'Sign out',
+  onlyThisBrowser: 'You are signed in only in this browser.',
+  otherSignIns: 'Other browsers where you are signed in: {count}. The latest such sign-in: {time}.',
+  endOtherSignIns: 'Sign out on all other devices',
+  otherSignInsEnded: 'Done. You are now signed in only in this browser.',
   studio: 'Studio',
   settings: 'Settings',
   chooseLogin: 'Sign in',
@@ -1059,6 +1063,10 @@ export default {
   moderatorBadge: 'Moderator',
   userHandle: 'Mention name',
   userMessages: 'Messages here',
+  userPoints: 'Points',
+  userPointsAmount: 'How many points',
+  userPointsGive: 'Give',
+  userPointsTake: 'Take',
   userFirstSeen: 'First seen',
   userLastSeen: 'Last seen',
   userProfile: 'Site profile',
@@ -1178,6 +1186,16 @@ export default {
   followThanksReset: 'Reset to defaults',
 
   // ── Studio: «Hidden names» (follows the bot thanked without the name, and why) ──
+  recentStreams: 'Recent streams',
+  chatSearchTitle: 'Search the chat',
+  chatSearchHint: 'A word or a name',
+  chatSearchButton: 'Find',
+  chatSearchPerson: 'Messages of this person',
+  chatSearchOlder: 'Look further back',
+  chatSearchUntil: 'Looked through the chat back to {time}.',
+  chatSearchEnd: 'That is everything the chat has.',
+  chatSearchNothing: 'Nothing found.',
+  chatSearchHidden: 'hidden',
   hiddenNamesTitle: 'Hidden names',
   hiddenNamesHint: 'Follows the bot thanked without the name. The name itself is not shown here: in the chat this person appears under a stand-in name.',
   hiddenNameMark: 'name hidden',

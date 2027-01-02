@@ -417,12 +417,21 @@ pub async fn create_session(app: &App, person_id: String, days: i64) -> Result<S
 /// Ends a session.
 pub async fn delete_session(app: &App, token: &str) -> Result<(), AppError> {
     let hash = sha256_hex(token.as_bytes());
-    app.db
+    let person: Option<String> = app
+        .db
         .run(move |db| {
-            db.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash])
-                .map(|_| ())
+            db.query_row(
+                "DELETE FROM sessions WHERE token_hash = ?1 RETURNING person_id",
+                [hash],
+                |row| row.get(0),
+            )
+            .optional()
         })
         .await?;
+    // Other tabs of the same browser came with the same session.
+    if let Some(person) = person {
+        crate::sessions::changed(app, &person);
+    }
     Ok(())
 }
 
@@ -468,7 +477,11 @@ pub fn load_viewer(db: &Connection, person_id: &str) -> rusqlite::Result<Option<
 
 /// Finds the person for a session cookie.
 pub async fn viewer_for_session(app: &App, token: &str) -> Result<Option<Viewer>, AppError> {
-    let hash = sha256_hex(token.as_bytes());
+    viewer_for_hash(app, sha256_hex(token.as_bytes())).await
+}
+
+/// Finds the person for the stored hash of a session, for connections that outlive one request.
+pub async fn viewer_for_hash(app: &App, hash: String) -> Result<Option<Viewer>, AppError> {
     let viewer = app
         .db
         .run(move |db| {

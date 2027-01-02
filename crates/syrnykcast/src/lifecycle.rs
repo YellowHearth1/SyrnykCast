@@ -223,6 +223,7 @@ async fn start_record(app: &App, viewers: usize) -> Result<Broadcast, AppError> 
         })
         .await?;
     crate::chapters::note_game(app, true).await;
+    crate::recent_streams::remember(app).await;
     Ok(Broadcast {
         id,
         started_ms,

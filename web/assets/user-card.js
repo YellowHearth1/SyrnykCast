@@ -3,6 +3,7 @@ import { api, el, formatTime } from './common.js';
 import { t } from './i18n.js';
 import { platformMark } from './badges.js';
 import { fitCapHeights } from './cap-height.js';
+import { personMessages } from './chat-search.js';
 
 const PLATFORM_ORDER = ['twitch', 'youtube', 'syrnykcast'];
 const TIMEOUTS = [[60, 'minute'], [600, 'tenMinutes'], [3600, 'hour'], [86400, 'day']];
@@ -80,6 +81,24 @@ function toolButton(card, tool, form, reload) {
   return el('div', { class: 'user-tool' }, button);
 }
 
+/** The person's points and the way to give or take some, for whoever runs the rewards. */
+function pointsPart(card, status) {
+  const shown = el('b', { text: card.points.toLocaleString() });
+  const amount = el('input', { type: 'number', min: 1, max: 1000000, step: 1, inputMode: 'numeric', class: 'points-amount', 'aria-label': t('userPointsAmount'), placeholder: t('userPointsAmount') });
+  const change = (sign) => async () => {
+    const wanted = Math.trunc(Number(amount.value));
+    if (!wanted || wanted < 0) { amount.focus(); return; }
+    try {
+      const { balance } = await api('/api/v1/admin/points/grant', { method: 'POST', body: { person_id: card.profile.id, amount: sign * wanted } });
+      shown.textContent = balance.toLocaleString();
+      amount.value = '';
+      status.textContent = t('done');
+    } catch (error) { status.textContent = error.message; }
+  };
+  return el('section', { class: 'stack user-points' }, el('h3', {}, `${t('userPoints')}: `, shown),
+    el('div', { class: 'row' }, el('div', { class: 'grow' }, amount), el('button', { type: 'button', class: 'give-points', text: t('userPointsGive'), onclick: change(1) }), el('button', { type: 'button', class: 'take-points', text: t('userPointsTake'), onclick: change(-1) })));
+}
+
 function render(dialog, card, reload, message = '', personId = null, viewer = null) {
   const reason = el('input', { maxLength: 300, placeholder: t('reasonHint'), 'aria-label': t('reason') });
   const seconds = el('select', { 'aria-label': t('timeoutLength') }, ...TIMEOUTS.map(([value, name]) => el('option', { value, text: t(`for_${name}`), selected: value === 600 })));
@@ -100,7 +119,7 @@ function render(dialog, card, reload, message = '', personId = null, viewer = nu
     personId ? el('button', { type: 'button', text: t('achievements'), onclick: () => import('./profile-card.js').then((module) => module.openProfile(personId, viewer)) }) : null,
     el('div', { class: 'grid-2' }, el('label', { class: 'field' }, t('reason'), reason), el('label', { class: 'field' }, t('timeoutLength'), seconds)),
     canBan ? el('label', { class: 'check' }, deleteAll, el('span', { text: t('banDeleteAll') })) : null,
-    status, ...sections));
+    status, ...sections, card.points == null ? null : pointsPart(card, status), card.messages ? personMessages(card.platform, card.id) : null));
 }
 
 /** Opens the card of the author of a chat message. */

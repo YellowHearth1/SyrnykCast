@@ -3,6 +3,7 @@
 use super::{ApiError, ApiResult, Peer, client_ip, limit, require_permission};
 use crate::app::{App, AppError};
 use crate::chat;
+use crate::chat_search;
 use crate::linked::load_account;
 use crate::moderation::{self, PlatformResult, Target};
 use crate::people::{self, Viewer};
@@ -31,6 +32,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/v1/mod/user", get(user_card))
         .route("/api/v1/mod/user/action", post(user_action))
+        .route("/api/v1/mod/messages", get(search_messages))
         .route("/api/v1/mod/announce", post(announce))
         .route("/api/v1/mod/clear-chat", post(clear_chat))
         .route("/api/v1/mod/chat-modes", put(chat_modes))
@@ -264,6 +266,13 @@ async fn user_card(
         site_vip: has_role(profile.as_ref(), BuiltinRole::Vip),
     };
     let links = current_links(&app).await?;
+    // Only those who can change the points see how many there are.
+    let points = match &profile {
+        Some(person) if actor.can(Permission::ManageRewards) => {
+            Some(crate::rewards::balance(&app, &person.id).await?)
+        }
+        _ => None,
+    };
     let accounts = match &profile {
         Some(person) => people::identities(&app, person.id.clone()).await?,
         None => Vec::new(),
@@ -284,8 +293,48 @@ async fn user_card(
             "id": person.id, "name": person.display_name, "roles": person.roles, "avatar": person.avatar,
         })),
         "accounts": accounts,
+        "points": points,
         "tools": tools_for(reference.platform, person, rights_of(&actor), &links),
     })))
+}
+
+#[derive(Deserialize)]
+struct MessagesQuery {
+    /// Words that a message or its author's name must have.
+    #[serde(default)]
+    q: String,
+    /// With `author`: only messages of this account.
+    platform: Option<Platform>,
+    author: Option<String>,
+    /// Where an earlier answer stopped.
+    before: Option<String>,
+}
+
+/// Searches of this kind a person may start per minute.
+const SEARCHES_PER_MINUTE: usize = 60;
+
+/// Search in the kept chat: the Studio's «Пошук у чаті» and the messages in a person's card.
+async fn search_messages(
+    State(app): State<Arc<App>>,
+    Query(query): Query<MessagesQuery>,
+    peer: Peer,
+    headers: HeaderMap,
+) -> ApiResult<Json<chat_search::Page>> {
+    require_permission(&app, &headers, Permission::DeleteMessages).await?;
+    limit(
+        &app,
+        "chat-search",
+        client_ip(&app, &headers, peer.0),
+        SEARCHES_PER_MINUTE,
+        MINUTE_MS,
+    )?;
+    let search = chat_search::Search::new(&query.q, query.platform.zip(query.author));
+    if search.is_empty() {
+        return Err(ApiError::BadRequest("Напишіть, що шукати.".into()));
+    }
+    Ok(Json(
+        chat_search::find(&app, search, query.before.as_deref()).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -331,6 +380,7 @@ async fn set_site_role(
         })
         .await
         .map_err(|_| "Не вдалося змінити роль.".to_owned())?;
+    crate::sessions::changed(app, &person.id);
     Ok(None)
 }
 

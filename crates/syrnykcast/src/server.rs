@@ -139,6 +139,7 @@ pub async fn build(
         db,
         secrets,
         events: event_channel(),
+        rights_changed: crate::sessions::change_channel(),
         settings: RwLock::new(Arc::new(SiteSettings::default())),
         rules: RwLock::new(Arc::new(RuleSet::default_rules().map_err(AppError::from)?)),
         media,

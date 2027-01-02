@@ -3,12 +3,13 @@
 use super::{
     ApiError, ApiResult, Peer, client_ip, current_viewer, limit, require_permission, require_viewer,
 };
+use crate::action_log::{self, Group};
 use crate::app::{App, ServerEvent};
 use crate::chat::{self, ChatRefusal, ChatView};
 use crate::filter_queue::{self, CatchReason, Decision};
 use crate::moderation::{self, SanctionKind, SanctionRequest, Target};
 use crate::obs_pages::{Page, Screen};
-use crate::people::Viewer;
+use crate::people::{self, Viewer};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
@@ -16,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use futures_util::stream::{SplitSink, SplitStream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -26,6 +28,12 @@ use syrnyk_core::chat::Platform;
 use syrnyk_core::pacing::SlidingWindow;
 use syrnyk_core::roles::Permission;
 use tokio::sync::broadcast::error::RecvError;
+
+/// How often an open connection of a signed-in person looks at its session by itself: for a session
+/// that ran out or was ended from the command line, which nothing here announces.
+const SESSION_CHECK: Duration = Duration::from_secs(45);
+/// The closing code for a page whose session has ended.
+const SIGNED_OUT: u16 = 4001;
 
 /// Largest chat frame from a browser: the longest message the site allows (2000 characters,
 /// at most `chat_guard::MAX_BYTES`) with room for the JSON around it.
@@ -155,7 +163,10 @@ async fn websocket(
     if origin.is_some_and(|origin| origin != super::local::request_origin(&app)) {
         return Err(ApiError::Forbidden);
     }
-    let viewer = current_viewer(&app, &headers).await?;
+    let signed = current_viewer(&app, &headers).await?.map(|viewer| Signed {
+        viewer,
+        session: super::session_hash(&app, &headers),
+    });
     let slot =
         SocketSlot::take(&app, client_ip(&app, &headers, peer.0)).ok_or(ApiError::TooMany)?;
     // Both limits: one frame is read whole before the message limit is looked at, and the
@@ -165,7 +176,7 @@ async fn websocket(
         .max_frame_size(MAX_FRAME_BYTES)
         .read_buffer_size(READ_BUFFER_BYTES)
         .on_upgrade(move |socket| async move {
-            crate::one_request::alone(run_socket(Arc::clone(&app), socket, viewer, slot.address))
+            crate::one_request::alone(run_socket(Arc::clone(&app), socket, signed, slot.address))
                 .await;
             drop(slot);
         })
@@ -359,9 +370,33 @@ async fn chat_command(app: &App, viewer: &Viewer, text: &str) -> Option<Reply> {
     }
 }
 
+/// The person behind a chat connection and the session their page came with.
+struct Signed {
+    viewer: Viewer,
+    session: String,
+}
+
+impl Signed {
+    /// Reads the person again through their session: roles may change during a long connection, and
+    /// the session may have ended, then it is `false`. A busy database changes nothing.
+    async fn refresh(&mut self, app: &App) -> bool {
+        match people::viewer_for_hash(app, self.session.clone()).await {
+            Ok(Some(viewer)) => {
+                self.viewer = viewer;
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(%error, "could not look at a chat connection's session");
+                true
+            }
+        }
+    }
+}
+
 async fn handle_frame(
     app: &Arc<App>,
-    viewer: Option<&Viewer>,
+    signed: Option<&Signed>,
     screen: &Screen<'_>,
     text: &str,
 ) -> Reply {
@@ -375,11 +410,12 @@ async fn handle_frame(
         }
         Err(_) => return refuse("Некоректне повідомлення."),
     };
-    let Some(viewer) = viewer else {
+    let Some(signed) = signed else {
         return refuse("Щоб писати в чат, увійдіть.");
     };
-    // Roles may change during a long connection, so they are read again for each message.
-    let current = match crate::people::viewer_by_id(app, viewer.id.clone()).await {
+    // Through the session and not by the person's id: a page whose session was ended elsewhere
+    // must not go on writing under their name. Roles are read again for each message as well.
+    let current = match people::viewer_for_hash(app, signed.session.clone()).await {
         Ok(Some(current)) => current,
         _ => return refuse("Сеанс більше не дійсний."),
     };
@@ -410,10 +446,33 @@ fn beat() -> Value {
     json!({ "t": "beat", "at": syrnyk_bridge::now_ms() })
 }
 
-async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>, address: IpAddr) {
-    let staff = is_staff(viewer.as_ref());
-    let _watching = Watching::start(&app, viewer.as_ref());
+/// How long a page has to answer the last frame.
+const GOODBYE: Duration = Duration::from_secs(2);
+
+/// Closes the connection so that the page learns why. Dropping it while something the page sent is
+/// still unread resets it, and then the reason can be lost on the way.
+async fn say_goodbye(
+    mut sender: SplitSink<WebSocket, Message>,
+    mut receiver: SplitStream<WebSocket>,
+    code: u16,
+    reason: &'static str,
+) {
+    let close = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    if super::deliver(&mut sender, Message::Close(Some(close))).await {
+        let answer = async { while let Some(Ok(_)) = receiver.next().await {} };
+        let _ = tokio::time::timeout(GOODBYE, answer).await;
+    }
+}
+
+async fn run_socket(app: Arc<App>, socket: WebSocket, mut signed: Option<Signed>, address: IpAddr) {
+    let mut staff = is_staff(signed.as_ref().map(|signed| &signed.viewer));
+    let _watching = Watching::start(&app, signed.as_ref().map(|signed| &signed.viewer));
     let screen = Screen::new(&app.obs_pages, address);
+    let mut changes = app.rights_changed.subscribe();
+    let mut looked = tokio::time::Instant::now();
     let mut events = app.events.subscribe();
     let (mut sender, mut receiver) = socket.split();
     let status = ServerEvent::Status {
@@ -438,6 +497,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>, ad
     let mut gate = FrameGate::new();
     let mut heard = tokio::time::Instant::now();
     loop {
+        let mut look = false;
         tokio::select! {
             incoming = receiver.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
@@ -445,15 +505,13 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>, ad
                     let now = u64::try_from(syrnyk_bridge::now_ms()).unwrap_or(0);
                     let reply = match gate.admit(now) {
                         Admission::Handle => {
-                            Some(handle_frame(&app, viewer.as_ref(), &screen, text.as_str()).await)
+                            Some(handle_frame(&app, signed.as_ref(), &screen, text.as_str()).await)
                         }
                         Admission::Warn => Some(Reply::Error(ChatRefusal::TooFast.to_string())),
                         Admission::Drop => None,
                         Admission::Close => {
                             tracing::info!("chat connection closed for flooding");
-                            let close = CloseFrame { code: 1008, reason: "flood".into() };
-                            let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                            return;
+                            return say_goodbye(sender, receiver, 1008, "flood").await;
                         }
                     };
                     if let Some(reply) = reply {
@@ -476,7 +534,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>, ad
             },
             event = events.recv() => match event {
                 Ok(published) => {
-                    if !event_visible(published.event(), staff, viewer.as_ref().map(|viewer| viewer.id.as_str())) {
+                    if !event_visible(published.event(), staff, signed.as_ref().map(|signed| signed.viewer.id.as_str())) {
                         continue;
                     }
                     let Some(frame) = published.frame() else { continue };
@@ -486,9 +544,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>, ad
                 }
                 Err(RecvError::Lagged(_)) => {
                     // The browser reloads history after reconnecting.
-                    let close = CloseFrame { code: 4000, reason: "lagged".into() };
-                    let _ = super::deliver(&mut sender, Message::Close(Some(close))).await;
-                    return;
+                    return say_goodbye(sender, receiver, 4000, "lagged").await;
                 }
                 Err(RecvError::Closed) => return,
             },
@@ -505,7 +561,21 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>, ad
                 {
                     return;
                 }
+                look = looked.elapsed() >= SESSION_CHECK;
             }
+            change = changes.recv(), if signed.is_some() => match change {
+                Ok(person) => look = signed.as_ref().is_some_and(|signed| signed.viewer.id == person),
+                // Which people the missed ones were is not known.
+                Err(RecvError::Lagged(_)) => look = true,
+                Err(RecvError::Closed) => return,
+            },
+        }
+        if look && let Some(signed) = &mut signed {
+            looked = tokio::time::Instant::now();
+            if !signed.refresh(&app).await {
+                return say_goodbye(sender, receiver, SIGNED_OUT, "signed out").await;
+            }
+            staff = is_staff(Some(&signed.viewer));
         }
     }
 }
@@ -826,30 +896,35 @@ async fn disallow_person(
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn audit_log(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+struct LogQuery {
+    group: Option<Group>,
+    /// Number of the oldest line the page has.
+    before: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// «Журнал дій». Someone who may ban, but is not the owner, sees the group «moderation» alone.
+async fn audit_log(
+    State(app): State<Arc<App>>,
+    Query(query): Query<LogQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Vec<action_log::Entry>>> {
     let viewer = require_viewer(&app, &headers).await?;
     if !viewer.can(Permission::Ban) && !viewer.is_owner() {
         return Err(ApiError::Forbidden);
     }
-    let rows: Vec<Value> = app
-        .db
-        .run(|db| {
-            let mut statement = db.prepare(
-                "SELECT actor, action, target, detail, at FROM audit ORDER BY id DESC LIMIT 200",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok(json!({
-                    "actor": row.get::<_, String>(0)?,
-                    "action": row.get::<_, String>(1)?,
-                    "target": row.get::<_, String>(2)?,
-                    "detail": row.get::<_, String>(3)?,
-                    "at": row.get::<_, i64>(4)?,
-                }))
-            })?;
-            rows.collect()
-        })
-        .await?;
-    Ok(Json(Value::Array(rows)))
+    let group = if viewer.is_owner() {
+        query.group
+    } else {
+        Some(Group::Moderation)
+    };
+    let asked = action_log::Asked {
+        group,
+        before: query.before,
+        limit: query.limit.unwrap_or(action_log::MAX_ROWS),
+    };
+    Ok(Json(action_log::list(&app, asked).await?))
 }
 
 #[cfg(test)]

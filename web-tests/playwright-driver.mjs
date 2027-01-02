@@ -57,7 +57,11 @@ async function command(method, session, parts, body) {
   const { page, context, elements } = session;
   const what = `${method} ${parts.filter((part, index) => !(parts[0] === 'element' && index === 1) && !(parts[0] === 'cookie' && index === 1)).join('/')}`;
   switch (what) {
-    case 'POST url': session.frame = null; await page.goto(body.url, { waitUntil: 'load' }); return null;
+    case 'POST url':
+      session.frame = null;
+      // To the same address with a «#» Playwright only moves within the page; WebDriver opens it anew.
+      if (page.url() === body.url) await page.reload({ waitUntil: 'load' }); else await page.goto(body.url, { waitUntil: 'load' });
+      return null;
     // Scripts run in the frame chosen by its number, or in the page itself after `null`.
     case 'POST frame': {
       const frame = body.id === null ? null : page.mainFrame().childFrames()[body.id];

@@ -15,10 +15,23 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   called monthly.
 - **Backups** every day and before an update that changes the database, with a way back from the panel. Recordings and the
   other copies stay in place, and an old version leaves a database that a newer one has changed alone and says how to go back.
+- **A damaged database** does not push out the good copies: the server checks the database before every copy, and when a
+  copy fails, the home page of the panel and a webhook say so. When the damage keeps the server from starting, its log has
+  the command that restores the newest copy.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.
 - **Your own account:** a viewer deletes it without asking anybody.
+- **Sign out on all other devices:** everyone ends their other sign-ins themselves, and the owner ends every sign-in of
+  a person whose account was stolen. An open page whose sign-in ended loses the chat at once.
+- **Chat search** for moderators: by a word or a name in the Studio, and everything a person wrote in their card.
+- **A new stream key** ends the broadcast that came with the old one at once, so a stranger's broadcast on the channel
+  stops with one press.
+- **The action log** in the panel: who banned whom, gave a role, changed a key or a setting. Moderators see only
+  moderation.
+- **A person's points** in their card: give some or take some by hand.
+- **Recent streams** in the Studio: the title and the game of an earlier broadcast with one press.
+- **A stream for signed-in people only:** switched on in the middle of a broadcast, it stops for guests at once.
 - **A link to the site** shows a card in messengers: the channel, and during a stream its title, game and a frame of it.
 - **Recordings** have covers, and a recording, a moment of it or a clip has a link of its own.
   The owner can show the stream chat beside them.

@@ -428,6 +428,7 @@ async fn set_role(
         Some(false) if give => Answer::Refused(format!("«{name}» уже {title}.")),
         Some(false) => Answer::Refused(format!("«{name}» і так не {title}.")),
         Some(true) => {
+            crate::sessions::changed(app, id);
             let action = if give { "role_given" } else { "role_taken" };
             app.audit(&actor.display_name, action, id, role.id())
                 .await?;

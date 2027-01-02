@@ -1082,10 +1082,147 @@ async function phoneWindows(session) {
   check(problems.length === 0, `the viewer's windows on a narrow screen:\n${problems.join('\n')}`);
 }
 
-/** The account window opens and offers the person's data. */
+/**
+ * A new stream key ends the broadcast that came with the old one, over WHIP and over RTMP, at once
+ * and for good: the site does not wait for OBS to come back, and the old key opens nothing.
+ */
+async function newStreamKey(session) {
+  const caster = process.env.BROADCASTER_BIN || join(dirname(process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast')), 'examples/test_broadcaster');
+  const status = async () => (await fetch(`${base}/api/v1/status`)).json();
+  const send = (path, method, body) => inPage(session, 'fetch(arguments[0], { method: arguments[1], headers: { "Content-Type": "application/json" }, body: arguments[2] }).then((r) => r.json()).then((answer) => arguments[3](answer));', [path, method, JSON.stringify(body)]);
+  const read = () => inPage(session, 'fetch("/api/v1/admin/overview").then((r) => r.json()).then((body) => arguments[0](body.stream_key));', []);
+  const change = async (way, old) => {
+    await until(`live over ${way}`, async () => (await status()).live, 30000);
+    // A broadcast of a moment would end without waiting for OBS anyway.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const fresh = (await send('/api/v1/admin/stream-key', 'POST', {})).stream_key;
+    check(fresh && fresh !== old, `a new key over ${way}`);
+    await until(`the end of the broadcast over ${way}`, async () => { const now = await status(); return !now.live && !now.returning; }, 5000);
+    const refused = await fetch(`${base}/whip`, { method: 'POST', headers: { Authorization: `Bearer ${old}`, 'Content-Type': 'application/sdp' }, body: 'v=0' });
+    check(refused.status === 401, `the old key after ${way}: ${refused.status}`);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    check(!(await status()).live, `the broadcast over ${way} came back`);
+  };
+  if (existsSync(caster)) {
+    const key = await read();
+    const sender = startProcess(children, caster, [base, key], { env: process.env });
+    await change('WHIP', key);
+    sender.kill('SIGKILL');
+  } else console.log(`webkit smoke: no ${caster}, the key change over WHIP is skipped`);
+  if (spawnSync('ffmpeg', ['-version']).status === 0) {
+    const rtmpPort = port + 118;
+    await send('/api/v1/admin/rtmp-ingest', 'PUT', { enabled: true, port: rtmpPort });
+    const key = await read();
+    const sender = startProcess(children, 'ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=60', '-f', 'lavfi', '-i', 'sine=d=60',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-bf', '0', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'flv', `rtmp://127.0.0.1:${rtmpPort}/live/${key}`], { env: process.env });
+    await change('RTMP', key);
+    await until('the RTMP connection closed', async () => sender.exitCode !== null, 10000);
+    await send('/api/v1/admin/rtmp-ingest', 'PUT', { enabled: false, port: rtmpPort });
+  }
+}
+
+/**
+ * The account window opens, offers the person's data and signs the person out everywhere else:
+ * another sign-in of the same person is written directly, and after one press it is gone.
+ */
 async function accountWindow(session) {
-  await wd('POST', `/session/${session}/execute/sync`, { script: 'document.querySelector("button.account-button").click();', args: [] });
-  await until('the account window', async () => wd('POST', `/session/${session}/execute/sync`, { script: 'return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');', args: [] }));
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const now = Date.now();
+  const count = () => db.prepare('SELECT COUNT(*) AS open FROM sessions').get().open;
+  db.prepare('INSERT INTO sessions (token_hash, person_id, created_at, expires_at) SELECT ?, person_id, ?, ? FROM sessions LIMIT 1').run('a-lost-phone', now - 86_400_000, now + 86_400_000);
+  await js('document.querySelector("button.account-button").click();');
+  await until('the account window', async () => js('return !!document.querySelector(\'dialog[open] a[href="/api/v1/me/data"]\');'));
+  await until('the button for other sign-ins', async () => js('return !!document.getElementById("end-other-sign-ins");'));
+  await js('document.getElementById("end-other-sign-ins").scrollIntoView({ block: "center" });');
+  writeFileSync(join(results, 'webkit-account-sign-ins.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.getElementById("end-other-sign-ins").click();');
+  await until('the other sign-ins to end', async () => js('return !document.getElementById("end-other-sign-ins") && !!document.getElementById("other-sign-ins").textContent;'));
+  check(count() === 1, `sign-ins left: ${count()}`);
+  db.close();
+}
+
+/**
+ * «Пошук у чаті» in the Studio: a word in another case finds the message, a name opens the card,
+ * the card lists what the person wrote, and a found message is deleted from the list.
+ */
+async function chatSearch(session) {
+  const js = (script) => wd('POST', `/session/${session}/execute/sync`, { script, args: [] });
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const add = db.prepare("INSERT INTO messages (id, platform, author_id, author_name, text, sent_at) VALUES (?, 'twitch', ?, ?, ?, ?)");
+  add.run('search-1', '901', 'Олена', 'Сирники з вишнею', 1_700_000_000_000);
+  add.run('search-2', '901', 'Олена', 'а я люблю з маком', 1_700_000_001_000);
+  for (let n = 0; n < 40; n += 1) add.run(`search-many-${n}`, '902', 'Тарас', `балачка ${n}`, 1_700_000_002_000 + n);
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('recent_streams', ?)").run(JSON.stringify([{ title: 'Сирники, серія 2', game: 'Hollow Knight', game_url: 'https://example.com/hollow-knight' }]));
+  const errors = await visit(session, '/studio', '#chat-search form', 'studio-search');
+  await until('the recent streams', async () => js('return !document.getElementById("recent-streams").hidden;'));
+  await js('document.getElementById("recent-streams").open = true;');
+  writeFileSync(join(results, 'webkit-studio-recent.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.querySelector(".recent-stream").click();');
+  const filled = await js('return ["title", "game", "game-url"].map((id) => document.getElementById(id).value);');
+  check(JSON.stringify(filled) === JSON.stringify(['Сирники, серія 2', 'Hollow Knight', 'https://example.com/hollow-knight']), `the recent stream: ${filled}`);
+  const search = (words) => js(`document.getElementById('chat-search-words').value = ${JSON.stringify(words)}; document.querySelector('#chat-search form').requestSubmit();`);
+  const found = () => js('return [...document.querySelectorAll("#chat-search-results .found-text")].map((node) => node.textContent);');
+  await search('СИРНИКИ олена');
+  await until('the message in another case', async () => JSON.stringify(await found()) === JSON.stringify(['Сирники з вишнею']));
+  await js('document.querySelector("#chat-search-results .link-button").click();');
+  await until('the card of the author', async () => js('return !!document.querySelector("#user-card[open] .person-messages");'));
+  await js('document.querySelector("#user-card .person-messages").open = true;');
+  await until('what the person wrote', async () => js('return document.querySelectorAll("#user-card .found-text").length === 2;'));
+  writeFileSync(join(results, 'webkit-person-messages.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.getElementById("user-card").close();');
+  // The owner wrote this one: the card of somebody with an account changes their points.
+  const owner = db.prepare('SELECT id, points FROM people ORDER BY created_at LIMIT 1').get();
+  db.prepare("INSERT INTO messages (id, platform, author_id, author_name, text, sent_at) VALUES ('search-points', 'syrnykcast', ?, 'Власник', 'про бали', 1700000003000)").run(owner.id);
+  await search('про бали');
+  await until('the message of the owner', async () => JSON.stringify(await found()) === JSON.stringify(['про бали']));
+  await js('document.querySelector("#chat-search-results .link-button").click();');
+  await until('the points in the card', async () => js('return !!document.querySelector("#user-card[open] .user-points");'));
+  const points = () => js('return Number(document.querySelector("#user-card .user-points h3 b").textContent.replace(/\\D/g, ""));');
+  const changePoints = (button, amount) => js(`document.querySelector('#user-card .points-amount').value = '${amount}'; document.querySelector('#user-card .${button}-points').click();`);
+  await changePoints('give', 1500);
+  await until('the points given', async () => (await points()) === owner.points + 1500);
+  await changePoints('take', 500);
+  await until('the points taken', async () => (await points()) === owner.points + 1000);
+  await js('document.querySelector("#user-card .user-points").scrollIntoView({ block: "center" });');
+  writeFileSync(join(results, 'webkit-person-points.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.getElementById("user-card").close();');
+  db.prepare('UPDATE people SET points = ? WHERE id = ?').run(owner.points, owner.id);
+  await search('балачка');
+  await until('the first part of a long list', async () => (await found()).length === 30);
+  await js('document.querySelector("#chat-search-results .stack-tight > button").click();');
+  await until('the rest of a long list', async () => (await found()).length === 40);
+  await js('document.getElementById("chat-search").scrollIntoView({ block: "start" });');
+  writeFileSync(join(results, 'webkit-studio-search.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js('document.querySelector("#chat-search-results .list-row button.danger").click();');
+  await until('the deleted message to go', async () => (await found()).length === 39);
+  check(db.prepare("SELECT COUNT(*) AS gone FROM messages WHERE platform = 'twitch' AND author_id = '902' AND deleted_at IS NOT NULL").get().gone === 1, 'the found message is not deleted');
+  db.exec("DELETE FROM messages WHERE id LIKE 'search-%'");
+  db.close();
+  await visit(session, '/', 'button.account-button', 'after-search');
+  check(!errors.length, `chat search: ${errors.join('; ')}`);
+}
+
+/** A backup that failed is said on the home page of the panel, with the way to the copies. */
+async function failedBackup(session) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const js = (script, ...args) => wd('POST', `/session/${session}/execute/sync`, { script, args });
+  const db = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  const before = db.prepare("SELECT value FROM settings WHERE key = 'backups_last'").get();
+  const save = db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('backups_last', ?)");
+  save.run(JSON.stringify({ at: Date.now(), error: 'База даних пошкоджена, тож нову копію не зроблено.' }));
+  const warning = 'a.button.primary[href="#backups"]';
+  const errors = await visit(session, '/admin#home', warning, 'backup-failed');
+  const text = await js('return document.querySelector(arguments[0]).closest(".card").textContent;', warning);
+  check(text.includes('База даних пошкоджена'), `the failed backup on the home page: ${text}`);
+  writeFileSync(join(results, 'webkit-backup-failed.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  save.run(before?.value ?? JSON.stringify({ at: Date.now(), error: '' }));
+  db.close();
+  await visit(session, '/admin#home', '.stat-tiles', 'backup-made');
+  check(!await js('return !!document.querySelector(arguments[0]);', warning), 'the warning stayed after a good copy');
+  check(!errors.length, `failed backup: ${errors.join('; ')}`);
 }
 
 /**
@@ -1119,7 +1256,7 @@ async function helperPanel(session) {
   try {
     problems.push(...await visit(session, '/admin', '.card', 'helper-panel'));
     const sections = await js('return [...document.querySelectorAll("#tabs button")].map((button) => button.dataset.panel);');
-    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'people', 'quotes', 'rewards', 'scene', 'timers', 'votes', 'words'];
+    const expected = ['achievements', 'alerts', 'auto_replies', 'caught', 'chat_overlay', 'commands', 'emotes', 'friends', 'journal', 'people', 'quotes', 'rewards', 'scene', 'timers', 'votes', 'words'];
     check(JSON.stringify([...sections].sort()) === JSON.stringify(expected), `the helper's sections: ${sections}`);
     for (const name of sections) {
       problems.push(...(await visit(session, `/admin#${name}`, '.card', `helper-${name}`)).map((error) => `${name}: ${error}`));
@@ -1135,6 +1272,24 @@ async function helperPanel(session) {
     // Leaving the page makes the next one start as the owner: a change after «#» alone reloads nothing.
     await visit(session, '/', 'button.account-button', 'owner-again');
   }
+  // «Журнал дій» in words, for a group chosen and for all.
+  problems.push(...await visit(session, '/admin#journal', '#journal-rows .list-row', 'journal'));
+  const lines = () => js('return [...document.querySelectorAll("#journal-rows b")].map((node) => node.textContent);');
+  const everything = await lines();
+  check(everything.length > 1 && everything.every((text) => /^[А-ЯҐЄІЇа-яґєії]/.test(text)), `the log without words: ${everything}`);
+  writeFileSync(join(results, 'webkit-admin-journal.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
+  await js(`const group = document.querySelector('#panel select'); group.value = 'people'; group.dispatchEvent(new Event('change'));`);
+  await until('the log of roles', async () => { const shown = await lines(); return shown.length > 0 && shown.every((text) => /рол|входи|запис|досягнення/.test(text)); });
+  // The owner signs the helper out everywhere, as after a stolen account.
+  problems.push(...await visit(session, '/admin#people', 'input[type=search]', 'owner-people'));
+  await js(`window.confirm = () => true; const field = document.querySelector('#panel input[type=search]');
+    field.value = 'Олена'; field.dispatchEvent(new Event('input', { bubbles: true }));`);
+  await until('the helper among the people', async () => js('return document.querySelectorAll(".end-sign-ins").length === 1;'));
+  await js('document.querySelector(".end-sign-ins").click();');
+  const open = new DatabaseSync(join(dataDir, 'data', 'syrnykcast.db'));
+  await until('the end of the helper\'s sign-ins', async () => open.prepare("SELECT COUNT(*) AS left FROM sessions WHERE person_id = 'smoke-helper'").get().left === 0);
+  open.close();
+  writeFileSync(join(results, 'webkit-admin-person.png'), Buffer.from(await wd('GET', `/session/${session}/screenshot`), 'base64'));
   check(!problems.length, `the helper's panel:\n${problems.join('\n')}`);
 }
 
@@ -1738,7 +1893,7 @@ async function main() {
     if (errors.length) problems.push(`signed-in: ${errors.join('; ')}`);
     // `SMOKE_ONLY=helperPanel,tomatoes` runs only the named checks, for work on one of them.
     const only = process.env.SMOKE_ONLY?.split(',');
-    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, obsDoor, serverHealth]) {
+    for (const part of [frequentEmoji, accountWindow, favouriteEmoji, channelGoals, lookFromAccount, panelMarks, panelPicture, foldedPoll, tomatoes, phoneWindows, slowComputer, donationSources, monobankFile, stickerBan, chatReadAloud, economyMode, latestCard, cardOrder, freeTiles, liveStream, rtmpDoor, helperPanel, chatSearch, failedBackup, sharedLinks, namedButtons, alertPlaces, siteMarks, obsScene, playerElsewhere, panelTwice, obsDoor, serverHealth, newStreamKey]) {
       if (!only || only.includes(part.name)) await part(session);
     }
     if (!only || only.includes('donatelloExtras')) await donatelloExtras(session);

@@ -73,6 +73,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/api/v1/admin/summary", get(summary))
         .route("/api/v1/admin/settings", put(save_settings))
         .route("/api/v1/admin/stream", put(save_stream))
+        .route("/api/v1/admin/stream/recent", get(recent_streams))
         .route("/api/v1/admin/rules", get(get_rules).put(save_rules))
         .route(
             "/api/v1/admin/providers/{id}",
@@ -760,8 +761,14 @@ async fn save_settings(
         || settings.relay.youtube_delay_s != app.site().relay.youtube_delay_s;
     let free_site_changed =
         (settings.free_site != app.site().free_site).then_some(settings.free_site);
+    let closed_to_guests = settings.members_only_stream && !app.site().members_only_stream;
     app.save_setting("site", &settings).await?;
     store_settings(&app, settings);
+    if closed_to_guests {
+        // Whoever watches already was let in without a sign-in. Players of signed-in people come
+        // back by themselves in a moment, the others are asked to sign in.
+        app.media.close_viewers();
+    }
     app.audit(&owner.display_name, "settings", "site", "")
         .await?;
     if moderator_changed {
@@ -861,6 +868,14 @@ async fn save_stream(
         "game": game.as_ref().map(|game| &game.card),
         "platforms": synced,
     })))
+}
+
+/// Titles and games of the latest broadcasts, for the Studio's form.
+async fn recent_streams(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    require_permission(&app, &headers, Permission::ManageStream).await?;
+    Ok(Json(
+        json!({ "streams": crate::recent_streams::list(&app).await? }),
+    ))
 }
 
 async fn get_rules(
@@ -1927,6 +1942,7 @@ async fn update_person(
         Some(false) => return Err(ApiError::NotFound),
         Some(true) => {}
     }
+    crate::sessions::changed(&app, &id);
     app.audit(&actor.display_name, "person_updated", &id, "")
         .await?;
     Ok(Json(json!({ "ok": true })))

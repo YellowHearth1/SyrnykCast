@@ -24,6 +24,7 @@ A list of steps with ticks that the server sets itself. In detail: [the first ru
   a «Завершити» (End) button next to each one except the current, and the last 20 password sign-ins with the time and
   whether they came from the server computer or over the internet. Ending works from any address, so a stolen session can
   be closed at once; then change the password on the server computer. IP addresses are not stored.
+  A page left open in the closed browser loses the chat and the staff's news at once too.
 - **«Перегляд паролів і ключів» (Password and key review):** when the owner password, the OBS stream key and the
   relaying keys for Twitch and YouTube last changed. The password is due after a year, the stream key after half a
   year, the relaying keys after a year; then a reminder appears at the top of the panel with where to change each one.
@@ -84,6 +85,8 @@ the app itself. The token is used for one request and is not kept.
 The `/studio` page is for the stream. It has the shared chat, the stream title and the game with an update on Twitch and
 YouTube, announcements to all platforms, chat modes, clearing the chat and the list of punishments. Press a person's name
 in the chat, and their card opens: what is known about them and what exactly can be done with them on each platform.
+Whoever manages the rewards also sees the person's points there and can give or take some by hand, for example to make up
+for a reward that did not work.
 A ban hides the person's messages from the last hour; the box «Під час бану видалити всі повідомлення людини, а не
 лише за останню годину» (With a ban, delete all of their messages, not only the last hour) under the reason hides all of
 them from the site's chat and its history.
@@ -302,6 +305,20 @@ only a mark. When you delete your own role, everyone who had it loses it.
 A helper sees only the sections of the panel that their role opens: emoji, rewards, forbidden words and others. The link
 to the panel is in the account window and in the studio. Keys, payments, site settings and the roles themselves stay with
 the owner. «Роздавати ролі» (Give roles) is a strong right: a person with it can give themselves any role except owner.
+
+If someone's account was stolen, a moderator's for example, find the person and press **«Завершити всі входи»** (End all
+sign-ins). Every browser they were signed in from is signed out at once, and open pages lose the chat under their name.
+The role, points and messages stay, so take the role away as well until the person has their Twitch or Google account
+back: whoever holds that account can sign in again.
+
+## «Журнал дій» (Action log)
+
+Who did what on the site and when: bans and timeouts with their reason, deleted messages, roles given, the owner's
+sign-ins, new keys, changes of wallets and settings, and what connected programs did. The newest comes first, and the list
+can be narrowed to one group.
+
+A moderator whose role allows banning sees only the chat and moderation here, without sign-ins, keys, money and settings.
+The log holds no keys, passwords or texts of deleted messages for anybody.
 
 ## «Нагороди» (Rewards)
 

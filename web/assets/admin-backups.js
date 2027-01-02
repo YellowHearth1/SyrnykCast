@@ -16,6 +16,13 @@ function lastText(state) {
   return ['good', `Остання копія: ${moment(state.last.at)}, цілість перевірено.`];
 }
 
+/** The warning on the home page while the copies fail; nothing when they are made or switched off. */
+export function backupWarning(state) {
+  if (!state?.settings.enabled || !state.last?.error) return null;
+  return card('Нову резервну копію не зроблено', el('p', { class: 'err', role: 'alert', text: state.last.error }),
+    el('a', { class: 'button primary', href: '#backups', text: 'Відкрити «Резервні копії»' }));
+}
+
 export function backupsPanel() {
   const box = el('div', { class: 'stack' }, el('p', { class: 'note', text: 'Завантаження…' }));
   const act = async (work, done) => {

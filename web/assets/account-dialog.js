@@ -1,5 +1,5 @@
 // Sign-in and account dialogs of the viewer page. Loaded only when somebody opens them.
-import { api, el, $, icon } from './common.js';
+import { api, el, $, icon, formatTime } from './common.js';
 import { t } from './i18n.js';
 import { panelsFor } from './admin-rights.js';
 
@@ -145,8 +145,34 @@ async function chatLinkSection(fail) {
       shown.hidden = false;
     } catch (failure) { fail(failure); }
   } });
-  return el('section', { class: 'stack-tight chat-link' },
+  return el('section', { class: 'stack-tight link-chat-account' },
     el('h3', { text: t('chatLinkTitle') }), el('p', { class: 'note', text: t('chatLinkHint') }), ...rows, el('div', { class: 'row' }, ask), shown);
+}
+
+/**
+ * Other browsers where this person is signed in, and the button that signs them all out: for a lost
+ * phone or someone else's computer. The site keeps no device names or addresses, only the time.
+ */
+async function otherSignIns() {
+  const { sessions } = await api('/api/v1/me/sessions').catch(() => ({}));
+  if (!sessions) return null;
+  const others = sessions.filter((session) => !session.current);
+  const said = el('p', { class: 'note', id: 'other-sign-ins', role: 'status', text: others.length
+    ? t('otherSignIns').replace('{count}', String(others.length)).replace('{time}', formatTime(others[0].created_at))
+    : t('onlyThisBrowser') });
+  if (!others.length) return said;
+  const button = el('button', { type: 'button', id: 'end-other-sign-ins', text: t('endOtherSignIns'), onclick: async () => {
+    button.disabled = true;
+    try {
+      await api('/api/v1/me/sessions', { method: 'DELETE' });
+      said.textContent = t('otherSignInsEnded');
+      button.remove();
+    } catch (failure) {
+      said.textContent = failure.message;
+      button.disabled = false;
+    }
+  } });
+  return el('div', { class: 'stack-tight' }, said, el('div', { class: 'row' }, button));
 }
 
 /** «Видалити обліковий запис»: folded, with what disappears and the person's name typed to confirm. */
@@ -196,6 +222,7 @@ export async function accountForm(viewer) {
   const ratingsBox = el('input', { type: 'checkbox', checked: outOfRatings, onchange: () => api('/api/v1/me/ratings', { method: 'PUT', body: { hidden: ratingsBox.checked } }).catch(fail) });
   const ratingsChoice = el('label', { class: 'check' }, ratingsBox, el('span', { text: t('hideFromRatings') }));
   const blocked = await import('./blocked-people.js').then((module) => blockedSection(module)).catch(() => null);
+  const signIns = await otherSignIns();
   const links = [];
   if (viewer.permissions.includes('delete_messages')) links.push(el('a', { href: '/studio', text: t('studio') }));
   if (viewer.roles.includes('owner') || panelsFor(viewer.permissions).length) links.push(el('a', { href: '/admin', text: t('settings') }));
@@ -208,6 +235,7 @@ export async function accountForm(viewer) {
     // Everything the site keeps about the person, as one file they can read or take elsewhere.
     el('p', { class: 'note' }, el('a', { href: '/api/v1/me/data', download: 'syrnykcast-my-data.json', text: t('myDataDownload') }), ` ${t('myDataNote')}`),
     viewer.roles.includes('owner') ? null : deletionPart(viewer),
+    signIns,
     el('button', { type: 'button', text: t('signOut'), onclick: act(() => api('/api/v1/logout', { method: 'POST' })) }),
     el('button', { type: 'button', text: t('close'), onclick: () => dialog.close() })));
   if (!dialog.open) dialog.showModal();

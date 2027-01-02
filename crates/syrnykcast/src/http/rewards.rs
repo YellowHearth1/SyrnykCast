@@ -406,16 +406,17 @@ struct GrantBody {
     amount: i64,
 }
 
-/// Staff give points by hand, for example to make up for a reward that failed.
+/// Staff give points by hand, for example to make up for a reward that failed, or take them back
+/// with a negative amount, down to nothing.
 async fn grant_points(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(body): Json<GrantBody>,
 ) -> ApiResult<Json<Value>> {
     let viewer = require_permission(&app, &headers, Permission::ManageRewards).await?;
-    if !(1..=MAX_GRANT).contains(&body.amount) {
+    if body.amount == 0 || !(-MAX_GRANT..=MAX_GRANT).contains(&body.amount) {
         return Err(ApiError::BadRequest(format!(
-            "Можна нарахувати від 1 до {MAX_GRANT} балів."
+            "Можна нарахувати чи забрати від 1 до {MAX_GRANT} балів."
         )));
     }
     if crate::people::viewer_by_id(&app, body.person_id.clone())
@@ -625,6 +626,7 @@ async fn revoke_token(
     if !app_tokens::revoke(&app, id.clone()).await? {
         return Err(ApiError::NotFound);
     }
+    crate::sessions::changed(&app, &id);
     app.audit(&owner.display_name, "app_token.revoke", &id, "")
         .await?;
     Ok(Json(json!({ "ok": true })))
@@ -913,6 +915,7 @@ fn clip_event(message: &ChatView, clip: &syrnyk_core::chat::ClipCard) -> Value {
 }
 
 async fn run_app_socket(app: Arc<App>, socket: WebSocket, token: AppToken) {
+    let mut changes = app.rights_changed.subscribe();
     let mut events = app.events.subscribe();
     let (mut sender, mut receiver) = socket.split();
     let hello = json!({ "t": "hello", "token_name": token.name, "api_version": APP_API_VERSION })
@@ -944,6 +947,18 @@ async fn run_app_socket(app: Arc<App>, socket: WebSocket, token: AppToken) {
                 }
                 Err(RecvError::Closed) => return,
             },
+            // A program whose token was taken back must not go on listening.
+            change = changes.recv() => {
+                let about_it = match change {
+                    Ok(id) => id == token.id,
+                    Err(RecvError::Lagged(_)) => true,
+                    Err(RecvError::Closed) => return,
+                };
+                if about_it && matches!(app_tokens::works(&app, token.id.clone()).await, Ok(false)) {
+                    let _ = super::deliver(&mut sender, Message::Close(None)).await;
+                    return;
+                }
+            }
             _ = ping.tick() => {
                 if heard.elapsed() > PING_INTERVAL * 3
                     || !super::deliver(&mut sender, Message::Ping(Vec::new().into())).await

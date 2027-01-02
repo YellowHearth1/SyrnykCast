@@ -152,6 +152,7 @@ pub async fn delete(app: &App, person_id: &str) -> Result<(), DeletionError> {
     if !existed {
         return Err(DeletionError::Missing);
     }
+    crate::sessions::changed(app, person_id);
     app.publish(ServerEvent::UserCleared {
         person_id: Some(person_id.to_owned()),
         author_id: None,

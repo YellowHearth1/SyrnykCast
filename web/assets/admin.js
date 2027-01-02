@@ -52,12 +52,12 @@ const PANELS = {
   home: ['Головна', homePanel], stats: ['Статистика', () => lazy('./admin-stats.js', 'statsPanel')()], alerts: ['Сповіщення', () => lazy('./admin-alerts.js', 'alertsPanel')(isOwner)], chat_overlay: ['Чат на екрані', () => lazy('./admin-chat-overlay.js', 'chatOverlayPanel')(data?.settings.bot_name || 'Бот')], scene: ['Сцена для OBS', () => lazy('./admin-scene.js', 'scenePanel')(data?.settings.bot_name || 'Бот')], commands: ['Команди бота', () => lazy('./admin-commands.js', 'commandsPanel')(data?.settings.game_title || '')], friends: ['Друзі каналу', lazy('./admin-friends.js', 'friendsPanel')], timers: ['Таймери бота', lazy('./admin-timers.js', 'timersPanel')], auto_replies: ['Авто-відповіді', lazy('./admin-auto-replies.js', 'autoRepliesPanel')], quotes: ['Цитати', lazy('./admin-quotes.js', 'quotesPanel')],
   start: ['Що зробити спершу', () => startPanel(() => show('start'))], security: ['Безпека', securityPanel], channel: ['Канал', channelPanel], stream: ['Трансляція', streamPanel],
   login: ['Вхід', () => lazy('./admin-login.js', 'loginPanel')(data, refresh)], accounts: ['Бот і платформи', accountsPanel], donations: ['Донати й збори', () => lazy('./admin-donations.js', 'donationsPanel')((section) => show(section))], donatello: ['Donatello', donatelloPanel], monobank: ['monobank', () => lazy('./admin-monobank.js', 'monobankPanel')(() => show('monobank'))], fluxer: ['Спільнота Fluxer', () => lazy('./admin-fluxer.js', 'fluxerPanel')(() => show('fluxer'))], privatbank: ['ПриватБанк', () => lazy('./admin-privatbank.js', 'privatbankPanel')(() => show('privatbank'))], kofi: ['Ko-fi', () => lazy('./admin-kofi.js', 'kofiPanel')(() => show('kofi'))], buy_me_a_coffee: ['Buy Me a Coffee', () => lazy('./admin-buy-me-a-coffee.js', 'buyMeACoffeePanel')(() => show('buy_me_a_coffee'))], patreon: ['Patreon', () => lazy('./admin-patreon.js', 'patreonPanel')(() => show('patreon'))], requests: ['Замовлення відео', requestsPanel], cinema: ['Кінозал', cinemaPanel], votes: ['Голосування й ставки', lazy('./admin-votes.js', 'votesPanel')], health: ['Стан сервера', () => lazy('./admin-health.js', 'healthPanel')()], space: ['Місце на диску', lazy('./admin-space.js', 'spacePanel')], backups: ['Резервні копії', lazy('./admin-backups.js', 'backupsPanel')], moving: ['Перенесення сайту', lazy('./admin-moving.js', 'movingPanel')], subscriptions: ['Підписки', subscriptionsPanel], emotes: ['Емоджі', emotesPanel], look: ['Вигляд', lookPanel], site: ['Сайт', sitePanel],
-  words: ['Заборонені слова', wordsPanel], caught: ['Видалено фільтром', caughtPanel], admission: ['Допуск у чат', () => lazy('./admin-admission.js', 'admissionPanel')(data.settings, saveSettings)], people: ['Люди й ролі', peoplePanel], rewards: ['Нагороди', rewardsPanel], achievements: ['Досягнення', achievementsPanel], webhooks: ['Вебхуки', webhooksPanel], messaging: ['Особисті повідомлення', lazy('./admin-messaging.js', 'messagingPanel')], network: ['Домен і мережа', networkPanel],
+  words: ['Заборонені слова', wordsPanel], caught: ['Видалено фільтром', caughtPanel], admission: ['Допуск у чат', () => lazy('./admin-admission.js', 'admissionPanel')(data.settings, saveSettings)], people: ['Люди й ролі', peoplePanel], journal: ['Журнал дій', () => lazy('./admin-journal.js', 'journalPanel')(isOwner)], rewards: ['Нагороди', rewardsPanel], achievements: ['Досягнення', achievementsPanel], webhooks: ['Вебхуки', webhooksPanel], messaging: ['Особисті повідомлення', lazy('./admin-messaging.js', 'messagingPanel')], network: ['Домен і мережа', networkPanel],
 };
 /** An icon for every section, so the menu can be scanned by shape as well as by word. */
 const NAV_ICONS = {
   home: 'home-outline', stats: 'monitor-dashboard', start: 'rocket-launch-outline', stream: 'video-outline', alerts: 'bell-outline', chat_overlay: 'chat-outline', scene: 'theater', requests: 'music-note', cinema: 'video-outline', votes: 'forum-outline', health: 'monitor-dashboard', space: 'monitor-dashboard', backups: 'history', moving: 'upload',
-  channel: 'card-account-details-outline', look: 'palette-outline', people: 'account-group-outline', commands: 'robot-outline', timers: 'timer-sand', auto_replies: 'reply-outline', friends: 'heart-outline', quotes: 'message-text-outline',
+  channel: 'card-account-details-outline', look: 'palette-outline', people: 'account-group-outline', journal: 'history', commands: 'robot-outline', timers: 'timer-sand', auto_replies: 'reply-outline', friends: 'heart-outline', quotes: 'message-text-outline',
   rewards: 'star-four-points-outline', achievements: 'trophy-outline', emotes: 'emoticon-happy-outline', words: 'comment-remove-outline',
   caught: 'shield-alert-outline', admission: 'account-plus-outline', accounts: 'robot-outline', donations: 'calendar-heart', donatello: 'heart-outline', monobank: 'heart', fluxer: 'account-group-outline', privatbank: 'bank-outline', kofi: 'coffee-outline', buy_me_a_coffee: 'gift-outline', patreon: 'star-outline', subscriptions: 'diamond-stone', login: 'login', webhooks: 'webhook', messaging: 'send',
   network: 'lan', site: 'cog-outline', security: 'lock-outline',
@@ -66,7 +66,7 @@ const NAV_ICONS = {
 const GROUPS = [
   ['', ['home', 'stats']],
   ['Етер', ['stream', 'scene', 'alerts', 'chat_overlay', 'requests', 'cinema', 'votes', 'channel', 'look']],
-  ['Спільнота', ['people', 'commands', 'timers', 'auto_replies', 'quotes', 'friends', 'subscriptions', 'rewards', 'achievements', 'emotes', 'words', 'caught', 'admission']],
+  ['Спільнота', ['people', 'journal', 'commands', 'timers', 'auto_replies', 'quotes', 'friends', 'subscriptions', 'rewards', 'achievements', 'emotes', 'words', 'caught', 'admission']],
   ['Підключення', ['accounts', 'donations', 'donatello', 'monobank', 'privatbank', 'kofi', 'buy_me_a_coffee', 'patreon', 'fluxer', 'login', 'webhooks', 'network']],
   ['Сайт і безпека', ['site', 'security', 'messaging', 'health', 'space', 'backups', 'moving', 'start']],
 ];
@@ -544,7 +544,7 @@ function streamPanel() {
   return [
     card('Підключення OBS', url.node, key.node,
       el('button', { type: 'button', text: 'Створити новий ключ', onclick: async () => {
-        if (!confirm('Старий ключ перестане працювати. Продовжити?')) return;
+        if (!confirm('Старий ключ перестане працювати одразу, і етер, який із ним іде, зупиниться. Новий треба вставити в OBS. Продовжити?')) return;
         const result = await run(() => api('/api/v1/admin/stream-key', { method: 'POST' }));
         if (result) { data.stream_key = result.stream_key; key.box.value = result.stream_key; }
       } }),
@@ -2541,6 +2541,11 @@ async function peoplePanel() {
       const exempt = check('Може обходити фільтр слів', person.filter_exempt);
       return card(person.display_name, el('p', { class: 'note', text: person.identities.join(', ') || 'без зовнішніх акаунтів' }), el('div', { class: 'row' }, ...boxes), exempt,
         el('button', { class: 'primary', type: 'button', text: 'Зберегти', onclick: () => run(() => api(`/api/v1/admin/people/${person.id}`, { method: 'PUT', body: { roles: boxes.filter((node) => node.box.checked).map((node) => node.roleId), filter_exempt: exempt.box.checked } })) }),
+        !isOwner || person.roles.includes('owner') ? null : el('button', { type: 'button', class: 'end-sign-ins', text: 'Завершити всі входи', 'aria-label': `Завершити всі входи: ${person.display_name}`, onclick: async () => {
+          if (!confirm(`Завершити всі входи «${person.display_name}»? Так роблять, коли акаунт людини вкрали. Роль, бали й повідомлення лишаються, а на сайт треба ввійти знову.`)) return;
+          const done = await run(() => api(`/api/v1/admin/people/${person.id}/sessions`, { method: 'DELETE' }), '');
+          if (done) flash(done.ended ? `Завершено входів: ${done.ended}.` : 'Ця людина зараз ніде не ввійшла.');
+        } }),
         !isOwner || person.roles.includes('owner') ? null : el('button', { class: 'danger', type: 'button', text: 'Видалити обліковий запис', 'aria-label': `Видалити обліковий запис: ${person.display_name}`, onclick: async () => {
           if (!confirm(`Видалити обліковий запис «${person.display_name}» назавжди? Зникнуть повідомлення, кліпи, бали, гаманець і підписка. Якщо людину заблоковано, вона зможе ввійти знову як нова.`)) return;
           if (await run(() => api(`/api/v1/admin/people/${person.id}/account`, { method: 'DELETE' }), 'Обліковий запис видалено.')) load();
