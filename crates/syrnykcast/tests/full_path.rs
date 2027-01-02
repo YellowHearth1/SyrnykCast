@@ -9871,6 +9871,38 @@ async fn alerts_are_set_up_tested_and_follows_are_announced_once() {
     let sample = expect(&mut overlay, |frame| frame["t"] == "alert_test").await;
     assert_eq!(sample["variant"], 0);
 
+    // The page for OBS says which it is, and the panel knows whether anybody can see the sample.
+    let pages = owner.get("/api/v1/admin/obs-pages").await.1;
+    assert_eq!(pages, json!({"site": h.base, "open": {}}));
+    assert_eq!(viewer.get("/api/v1/admin/obs-pages").await.0, 403);
+    assert_eq!(anonymous.get("/api/v1/admin/obs-pages").await.0, 401);
+    let here = json!({"t": "here", "pages": ["scene", "alerts", "alerts"], "obs": true});
+    let mut source = anonymous.socket().await;
+    source
+        .send(Message::Text(here.to_string().into()))
+        .await
+        .unwrap();
+    expect(&mut source, |frame| frame["t"] == "beat").await;
+    expect(&mut source, |frame| frame["t"] == "beat").await;
+    let in_obs = json!({"obs": 1, "obs_elsewhere": 0, "browser": 0});
+    assert_eq!(
+        owner.get("/api/v1/admin/obs-pages").await.1["open"],
+        json!({"scene": in_obs, "alerts": in_obs})
+    );
+    let sent = owner
+        .post("/api/v1/admin/alerts/test", json!({"kind": "raid"}))
+        .await;
+    assert_eq!(sent.1["open"]["alerts"], in_obs);
+    source.close(None).await.unwrap();
+    let closed = async {
+        while owner.get("/api/v1/admin/obs-pages").await.1["open"] != json!({}) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), closed)
+        .await
+        .expect("a page that was closed still counts as open");
+
     // A sound is rebuilt (В-713): the overlay gets Opus in Ogg with nothing but the sound.
     let upload = |path: &str, body: Vec<u8>| {
         let request = owner

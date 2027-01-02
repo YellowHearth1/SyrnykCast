@@ -52,6 +52,9 @@ Where it is already (first slice, 14.12.2026):
   `secret.key`), the `scripts/login/<service>.sh` script, how to make the app on the service by hand, replace the secret
   or turn sign-in off, and «Copy a description for AI» when the service did not accept the keys or they could not be
   saved.
+- **Creator's panel → Сповіщення** (Alerts) and **Сцена для OBS** (the scene for OBS): the address, the size of the source,
+  what to add to the address for separate sources, how to get the sound into the OBS mixer. Under each address for OBS
+  the panel says whether the page is open now, and when it is not, what to check and “Copy the description for AI”.
 - **The setup wizard**: step 1 (the settings file and the data folder) and step 3, Applying (the settings file, the
   network plan, the Caddyfile, the command with administrator rights and the result of each step).
 

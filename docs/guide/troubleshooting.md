@@ -75,6 +75,24 @@ If there is no card, OBS did not reach the site at all:
 - Paste the key again, without spaces. If you made a new one, the old one no longer works.
 - Look at the server log: `docker compose logs --tail 50 syrnykcast`.
 
+## Alerts, the chat or the scene do not show in OBS
+
+Under each address for OBS the panel says whether the page is open now: **«В OBS»** (in OBS), **«Лише в браузері»** (only in
+a browser) or **«Не відкрито»** (not open). Not open means that OBS does not show it, whatever the settings of its look:
+
+1. There is no source yet: in OBS **Sources → + → Browser**, paste the address from the panel.
+2. There is a source: double-click it, compare the address and press “Refresh cache of current page” at the bottom.
+3. “Shutdown source when not visible” is ticked in its properties: then the page is open only while a scene with it is
+   shown.
+4. An address with `localhost` works only in OBS on the server's computer. When OBS is on another computer and the site on a
+   VPS or a separate server at home, paste the second address of the same card, **«Для OBS на іншому комп'ютері, ніж
+   сервер»** (for OBS on another computer than the server).
+
+Come back from OBS to the panel: it checks again by itself. When the page is open from another network than the panel, it
+says so: usual with a VPS, and with a server at home it may not be your OBS, because these pages are open to everyone.
+
+It says «В OBS», and the stream shows nothing: the source is behind another one, hidden with the eye, or on another scene.
+
 ## Viewers don't see the video
 
 Open `/check` from a phone without Wi-Fi.

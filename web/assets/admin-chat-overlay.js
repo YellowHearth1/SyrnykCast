@@ -3,6 +3,7 @@
 // OBS sources without reloading them.
 import { fitCapHeights } from './cap-height.js';
 import { api, el } from './common.js';
+import { obsPageLine, sendSample } from './admin-obs-pages.js';
 import { card, check, copyRow, field, flash, input, run } from './admin-ui.js';
 import { markLines, marksCard } from './admin-marks.js';
 import {
@@ -201,11 +202,12 @@ export async function chatOverlayPanel(botName) {
       card('Чат на екрані етеру',
         el('p', { class: 'note', text: 'Повідомлення з цього сайту, Twitch і YouTube в одному стовпчику поверх етеру. Біля кожного імені логотип платформи й значки людини з неї: власник, модератор, VIP, підписник, учасник, бот. Збережене OBS підхопить сам.' }),
         address.node,
+        obsPageLine('chat', { name: 'Чат на екрані', address: address.box.value }),
         el('ol', {}, ...['OBS → Джерела → + → Браузер.', 'Вставте адресу. Ширина 440, висота 1080 або як вам зручно на сцені.',
           'Щоб показати лише одну платформу в цьому джерелі, допишіть до адреси ?platforms=twitch (або youtube, syrnykcast).'].map((text) => el('li', { text }))),
         el('p', { class: 'note', text: `Бот каналу всюди зветься «${botName}», хоч би як звався його акаунт на Twitch чи YouTube. Ім'я змінюється в розділі «Сайт».` }),
         el('div', { class: 'row wrap' },
-          el('button', { type: 'button', text: 'Показати зразок в OBS', onclick: async () => { if (await save(false)) await run(() => api('/api/v1/admin/chat-overlay/test', { method: 'POST' }), 'Зразки повідомлень надіслано у відкриті джерела OBS.'); } }),
+          el('button', { type: 'button', text: 'Показати зразок в OBS', onclick: async () => { if (await save(false)) await sendSample('/api/v1/admin/chat-overlay/test', undefined, 'chat', 'Зразки повідомлень надіслано у відкриті джерела OBS.'); } }),
           el('a', { href: '/chat-overlay?demo=1', target: '_blank', rel: 'noopener', text: 'Відкрити сторінку з прикладами' }))),
       card('Готові теми',
         el('p', { class: 'note', text: 'Одне натискання змінює вигляд, усе інше лишається вашим. Потім можна підправити під себе.' }),

@@ -32,6 +32,7 @@ mod messaging;
 mod moving;
 mod network;
 mod nudity;
+mod obs_pages;
 mod packs;
 mod saved_media;
 /// Link previews store their pictures the way uploads do (`crate::link_previews`).
@@ -733,6 +734,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(stickers::routes(&app))
         .merge(country_allowlist::routes())
         .merge(network::routes())
+        .merge(obs_pages::routes())
         .merge(pages::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(

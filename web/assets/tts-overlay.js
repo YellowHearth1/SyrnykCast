@@ -131,4 +131,4 @@ enabled = Boolean((await api('/api/v1/tts').catch(() => null))?.enabled);
 serverVoices = (await api('/api/v1/tts/voices').catch(() => null))?.voices || [];
 fillVoices();
 document.getElementById('tts').dataset.ready = 'true';
-listen(handle);
+listen('tts', handle);

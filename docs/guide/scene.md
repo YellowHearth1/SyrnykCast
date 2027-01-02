@@ -74,7 +74,7 @@ itself.
 
 | What you see | What to do |
 |---|---|
-| Nothing in OBS | Press **Показати зразок в OBS**. Still nothing: check the address and whether the source is behind the game |
+| Nothing in OBS | Look under the address for OBS: it says whether the page is open and what to check ([more](troubleshooting.md#alerts-the-chat-or-the-scene-do-not-show-in-obs)). Then press **Показати зразок в OBS** |
 | No goals | None are set yet: the panel says so under the switches |
 | Alerts sound twice | The `/alerts` page is still in the OBS scene too: remove one of the two |
 | Everything is tiny or cut | The source is not 1920×1080: correct its width and height in the source's properties |

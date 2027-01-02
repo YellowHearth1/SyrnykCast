@@ -185,6 +185,35 @@ async function testOwnLook(browser, owner) {
   check(own.replace(/"/g, '').startsWith('DejaVu Serif,'), `the device font is not used in the chat: ${own}`);
 }
 
+/** Under the address for OBS the panel says where the page is open (В-757); it asks again when the person comes back. */
+async function testWhereOpen(browser, owner, live) {
+  const state = owner.locator('.obs-page-state');
+  const says = async (mark) => {
+    await owner.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await state.locator(`.pill >> text="${mark}"`).waitFor({ timeout: 10_000 });
+  };
+  await says('Лише в браузері');
+  // What OBS gives every page in its browser source.
+  const obs = await browser.newContext({ viewport: SOURCE });
+  await obs.addInitScript(() => { window.obsstudio = {}; });
+  const source = await obs.newPage();
+  await source.goto(`${base}/chat-overlay`);
+  await source.waitForSelector('#chat-overlay[data-ready]');
+  await says('В OBS');
+  check(await owner.locator('text=Що перевірити в OBS').isHidden(), 'the steps stay although OBS has the page open');
+  await obs.close();
+  await live.goto('about:blank');
+  await says('Не відкрито');
+  await owner.click('text=Що перевірити в OBS');
+  for (const [name, width] of [['phone', 390], ['desktop', 1280]]) {
+    await owner.setViewportSize({ width, height: 900 });
+    await state.scrollIntoViewIfNeeded();
+    await owner.screenshot({ path: join(results, `where-open-${name}.png`) });
+  }
+  await owner.click('text=Показати зразок в OBS');
+  await owner.locator('#failed >> text=Зразка ніхто не побачив').waitFor();
+}
+
 async function main() {
   const server = startProcess(children, (process.env.SYRNYKCAST_BIN || join(root, 'target/debug/syrnykcast')), ['serve', '--config', configPath], { env: { ...process.env, RUST_LOG: 'warn' } });
   await until('the server', async () => (await fetch(`${base}/healthz`)).ok);
@@ -265,6 +294,7 @@ async function main() {
   await owner.click('text=Показати зразок в OBS');
   await live.waitForSelector('.co-msg >> text=xX_Gamer_Xx');
   await live.screenshot({ path: join(results, 'live-samples.png') });
+  await testWhereOpen(browser, owner, live);
 
   await testCommandsPanel(owner);
   await testOwnLook(browser, owner);

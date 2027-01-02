@@ -6,6 +6,7 @@
 //! Pictures and fonts are uploaded through the alert uploads, which store any checked media.
 //! Changing settings and sending sample messages need the `ManageSite` permission.
 
+use super::obs_pages::open_now;
 use super::{ApiError, ApiResult, Peer, client_ip, limit, require_permission};
 use crate::app::App;
 use crate::chat_overlay::{self, ChatOverlayError};
@@ -101,5 +102,7 @@ async fn test(
         60_000,
     )?;
     chat_overlay::test(&app);
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(
+        json!({ "ok": true, "open": open_now(&app, &headers, peer) }),
+    ))
 }

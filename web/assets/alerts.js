@@ -188,5 +188,5 @@ function demo() {
 
 await loadConfig();
 // A donation that came while OBS had no connection is still announced.
-listen(fromEvent, () => { loadConfig(); showFilm(); }, (messages) => messages.forEach((message) => fromEvent({ t: 'message', message })));
+listen('alerts', fromEvent, () => { loadConfig(); showFilm(); }, (messages) => messages.forEach((message) => fromEvent({ t: 'message', message })));
 if (override.demo) demo();

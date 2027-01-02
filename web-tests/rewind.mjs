@@ -405,6 +405,9 @@ async function goBack(browser, label, { checkExtras = false, ...options }) {
   });
   await untilSeen('a part not played yet asked for', async () => {
     const { parts } = await rewindState();
+    // On a busy computer a part may play although no request for it was seen here: then it is the next one's turn.
+    const playing = await playerState(page);
+    if (!asked && playing.ready >= 2) taken.add(partNumber(playing.src));
     if (!asked) wanted = parts.findIndex((_, number) => !taken.has(number));
     // The page learns of a new part a moment later than the server has it.
     if (wanted >= 0 && !asked) { await seekTo(page, parts[wanted].start + 2); await page.waitForTimeout(400); }

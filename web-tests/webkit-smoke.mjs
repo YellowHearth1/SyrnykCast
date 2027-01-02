@@ -1172,11 +1172,13 @@ async function sharedLinks(session) {
   // This WebKitGTK plays no H.264, so the module itself is asked for two moments of the recording.
   const lines = await inPage(session, `(async () => {
     const { RecordingChat } = await import('/assets/recording-chat.js');
-    const list = document.getElementById('chat-list');
+    // A list of its own: the page fills the one on screen for the moment of the link, sooner or later.
+    const list = document.getElementById('chat-list').cloneNode(false);
     const chat = new RecordingChat(list);
     await chat.open(900);
     const words = async (time) => { chat.show(time); await new Promise((next) => setTimeout(next, 600)); chat.show(time); return [...list.children].map((node) => node.textContent); };
-    return [document.getElementById('chat').hidden, await words(2), await words(3.9), await words(1.5), await words(0.5)];
+    const said = [await words(2), await words(3.9), await words(1.5), await words(0.5)];
+    return [document.getElementById('chat').hidden, ...said];
   })().then(arguments[0]);`, []);
   check(JSON.stringify(lines) === JSON.stringify([false, ['Тарас: початок'], ['Тарас: початок', 'Тарас: кінець'], ['Тарас: початок'], []]), `the chat beside the recording: ${JSON.stringify(lines)}`);
   // The chapters: a press goes to the moment, the one on the screen is marked.

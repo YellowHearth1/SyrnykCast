@@ -62,4 +62,4 @@ const follow = () => { turn = turn.then(apply).catch((error) => console.error(er
 
 await follow();
 scene.dataset.ready = 'true';
-listen((event) => { if (event.t === 'scene_changed') follow(); }, follow);
+listen('scene', (event) => { if (event.t === 'scene_changed') follow(); }, follow);

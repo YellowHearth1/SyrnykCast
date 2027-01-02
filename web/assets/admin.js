@@ -1,6 +1,7 @@
 // Owner settings. Secrets are never displayed back except the stream key and webhook secret.
 import { api, el, $, fillBox, formatTime } from './common.js';
 import { insertText, wrapSelection } from './panel-text.js';
+import { obsPageLine } from './admin-obs-pages.js';
 import { card, check, commandRow, copyRow, field, flash, input, mergeList, outsideLink, run } from './admin-ui.js';
 import { startPanel } from './admin-start.js';
 import { filterQueueView } from './filter-queue.js';
@@ -593,6 +594,7 @@ function sceneCard() {
   return card('Сцена для OBS',
     el('p', { class: 'note', text: 'Чат, цілі, голосування й сповіщення однією адресою, а місця вибираються в панелі. Хто додає її, тому окремі адреси нижче не потрібні.' }),
     copyRow('Адреса для OBS', `${location.origin}/scene`).node,
+    obsPageLine('scene', { name: 'Сцена для OBS', address: `${location.origin}/scene`, sound: true, brief: true }),
     el('a', { href: '#scene', text: 'Налаштувати сцену' }));
 }
 
@@ -601,6 +603,7 @@ function alertsCard() {
   return card('Сповіщення на екрані',
     el('p', { class: 'note', text: 'Нові послідовники, підписки, рейди, підтримка й нагороди з усіх платформ: текст, картинка або GIF, звук, анімація для кожного виду.' }),
     copyRow('Адреса для OBS', `${location.origin}/alerts`).node,
+    obsPageLine('alerts', { name: 'Сповіщення', address: `${location.origin}/alerts`, sound: true, brief: true }),
     el('a', { href: '#alerts', text: 'Налаштувати сповіщення' }));
 }
 
@@ -609,6 +612,7 @@ function chatOverlayCard() {
   return card('Чат на екрані',
     el('p', { class: 'note', text: 'Повідомлення з цього сайту, Twitch і YouTube в одному стовпчику поверх етеру, з логотипами й значками платформ.' }),
     copyRow('Адреса для OBS', `${location.origin}/chat-overlay`).node,
+    obsPageLine('chat', { name: 'Чат на екрані', address: `${location.origin}/chat-overlay`, brief: true }),
     el('a', { href: '#chat_overlay', text: 'Налаштувати чат на екрані' }));
 }
 
@@ -631,7 +635,7 @@ function emoteWallCard() {
   const update = () => { row.box.value = address(); preview.href = `${address()}&demo=1`; };
   for (const control of [style, size, max, events.box, emoji.box]) control.addEventListener('input', update);
   return card('Стіна емоджі', el('p', { class: 'note', text: 'Емоджі з чатів сайту, Twitch і YouTube літають по екрану трансляції.' }),
-    el('div', { class: 'grid-2' }, field('Як рухаються', style), field('Розмір, пікселів', size), field('Найбільше на екрані одночасно', max)), events, emoji, row.node, preview,
+    el('div', { class: 'grid-2' }, field('Як рухаються', style), field('Розмір, пікселів', size), field('Найбільше на екрані одночасно', max)), events, emoji, row.node, obsPageLine('emotes', { name: 'Стіна емоджі', address: row.box.value , brief: true }), preview,
     el('ol', {}, ...['OBS → Джерела → + → Браузер.', 'Вставте адресу, ширину й висоту як у сцені, наприклад 1920 × 1080.', 'Фон сторінки прозорий, тож стіну видно поверх гри.'].map((text) => el('li', { text }))));
 }
 
@@ -1222,6 +1226,7 @@ function channelGoalsCard() {
       copyRow('Усі цілі: адреса для OBS', `${location.origin}/goals-overlay`).node,
       ...kinds.filter(([kind]) => goals.some((item) => item.kind === kind)).map(([kind, label]) => copyRow(`Лише «${label}»: адреса для OBS`, `${location.origin}/goals-overlay?kind=${kind}`).node),
       copyRow('Лише ціль збору: адреса для OBS', `${location.origin}/goals-overlay?kind=fund`).node,
+      obsPageLine('goals', { name: 'Цілі каналу', address: `${location.origin}/goals-overlay` }),
       chatGoalsChoice(),
       el('button', { class: 'primary', type: 'button', text: 'Зберегти цілі', onclick: () => run(() => api('/api/v1/admin/channel-goals', { method: 'PUT', body: { goals: rows.map((row) => row.read()).filter(Boolean) } })).then((done) => { if (done) load(); }) }));
   }).catch((error) => box.replaceChildren(el('p', { class: 'err', text: error.message })));
