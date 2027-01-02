@@ -741,7 +741,16 @@ pub fn router(app: Arc<App>) -> Router {
             Arc::clone(&app),
             remember_client,
         ))
+        .layer(middleware::from_fn(answer_alone))
         .with_state(app)
+}
+
+/// A mistake of the program in one request answers that request with an error and leaves the
+/// stream and everybody else alone.
+pub(crate) async fn answer_alone(request: Request, next: Next) -> Response {
+    crate::one_request::alone(next.run(request))
+        .await
+        .unwrap_or_else(|| ApiError::Internal.into_response())
 }
 
 #[cfg(test)]

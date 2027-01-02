@@ -501,6 +501,7 @@ fn main() -> ExitCode {
         .with(tracing_subscriber::fmt::layer())
         .with(syrnykcast::server_health::Journal)
         .init();
+    syrnykcast::one_request::guard_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("network-apply") {
         let Some(plan) = option(&args, "--plan") else {

@@ -48,3 +48,4 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **The panel in two windows:** commands, timers and channel friends added in another window no longer disappear.
 - **Polls with a large audience** load the server less: open pages gather the votes and ask once in a few seconds.
 - **A new version:** the panel says when one is out.
+- **A mistake in one request** no longer ends the stream for everybody: it ends only that request.

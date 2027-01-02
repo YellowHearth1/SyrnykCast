@@ -27,6 +27,9 @@ pub const IDENTIFIER: &str = "syrnykcast-channel";
 pub const STALE_LIVE_SECONDS: i64 = 60 * 60;
 /// Notes older than this are left out: the site has probably gone.
 pub const FORGET_AFTER_SECONDS: i64 = 30 * 24 * 60 * 60;
+/// How far ahead of this clock a note's time may be: clocks differ a little. A note from further in
+/// the future is refused, or it would stay «live» and first in the list for as long as it claims.
+pub const AHEAD_SECONDS: i64 = 60 * 60;
 /// Streamers who joined within this time are shown as new.
 pub const NEW_FOR_SECONDS: i64 = 30 * 24 * 60 * 60;
 /// Public relays run by others. Chosen for wide use; none is run from muscovy.
@@ -294,7 +297,8 @@ pub fn listing_from(event: &Event, now: i64) -> Option<Listing> {
     if event.kind != KIND
         || !tagged
         || first(event, "d") != Some(IDENTIFIER)
-        || now - event.created_at > FORGET_AFTER_SECONDS
+        // Anybody may sign a note with any time in it, so no plain subtraction here.
+        || !(now - FORGET_AFTER_SECONDS..=now + AHEAD_SECONDS).contains(&event.created_at)
     {
         return None;
     }
@@ -315,9 +319,10 @@ pub fn listing_from(event: &Event, now: i64) -> Option<Listing> {
             .unwrap_or(0),
         starts: first(event, "starts")
             .and_then(|time| time.parse().ok())
-            .filter(|_| live),
+            .filter(|start| live && (1..=now + AHEAD_SECONDS).contains(start)),
         joined: first(event, JOINED_TAG)
             .and_then(|time| time.parse().ok())
+            .filter(|joined| (1..=event.created_at).contains(joined))
             .unwrap_or(event.created_at),
         pubkey: event.pubkey.clone(),
         updated: event.created_at,
@@ -379,7 +384,7 @@ pub fn merge_without(
 /// True for streamers who joined recently: the list promotes them.
 #[must_use]
 pub const fn is_new(listing: &Listing, now: i64) -> bool {
-    now - listing.joined <= NEW_FOR_SECONDS
+    now.saturating_sub(listing.joined) <= NEW_FOR_SECONDS
 }
 
 #[cfg(test)]
@@ -543,6 +548,42 @@ mod tests {
             None,
             "pictures come only from the site itself"
         );
+    }
+
+    #[test]
+    fn a_note_with_an_impossible_time_neither_stops_the_app_nor_stays_live() {
+        let signed = |change: &dyn Fn(&mut Listing), created_at| {
+            let mut odd = listing();
+            change(&mut odd);
+            sign_listing(&[7; 32], &odd, created_at, &[1; 32]).unwrap()
+        };
+        for created_at in [i64::MIN, -1, 0, NOW + AHEAD_SECONDS + 1, i64::MAX] {
+            let event = signed(&|_| {}, created_at);
+            assert!(verify(&event));
+            assert_eq!(listing_from(&event, NOW), None, "{created_at}");
+        }
+        let ahead = signed(&|_| {}, NOW + 60);
+        assert!(
+            listing_from(&ahead, NOW).unwrap().live,
+            "clocks differ a little"
+        );
+        for time in [i64::MIN, -5, NOW + FORGET_AFTER_SECONDS, i64::MAX] {
+            let event = signed(
+                &|odd| {
+                    odd.joined = time;
+                    odd.starts = Some(time);
+                },
+                NOW,
+            );
+            let read = listing_from(&event, NOW).unwrap();
+            assert_eq!((read.joined, read.starts), (NOW, None), "{time}");
+            assert!(is_new(&read, NOW));
+        }
+        let far = Listing {
+            joined: i64::MIN,
+            ..listing()
+        };
+        assert!(!is_new(&far, NOW));
     }
 
     #[test]

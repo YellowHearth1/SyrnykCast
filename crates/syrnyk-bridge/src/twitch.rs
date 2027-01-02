@@ -118,6 +118,15 @@ fn parse_time_ms(text: &str) -> Option<i64> {
     let minute: i64 = clock_parts.next()?.parse().ok()?;
     let second: i64 = clock_parts.next()?.parse().ok()?;
     let millis: i64 = format!("{fraction:0<3}").get(..3)?.parse().ok()?;
+    if !(0..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
     let shifted_year = if month <= 2 { year - 1 } else { year };
     let era = shifted_year.div_euclid(400);
     let year_of_era = shifted_year.rem_euclid(400);
@@ -1629,6 +1638,14 @@ mod tests {
             timestamp_ms("2026-11-18T10:07:13.5Z"),
             Some(1_794_996_433_500)
         );
+        for odd in [
+            "9223372036854775807-01-01T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-11-18T9223372036854775807:00:00Z",
+            "2026-11-18T10:07:-9223372036854775808Z",
+        ] {
+            assert_eq!(timestamp_ms(odd), None, "{odd}");
+        }
         let event = json!({"user_id": "5", "user_name": "x", "reason": "", "ends_at": "2026-11-18T10:07:13Z"});
         let Some(BridgeEvent::UserBanned { until_ms, .. }) =
             parse_notification("channel.ban", &event, "1")

@@ -166,7 +166,8 @@ impl TokenCell {
         if fresh.refresh_token.is_some() {
             tokens.refresh_token = fresh.refresh_token;
         }
-        tokens.expires_at_ms = now_ms() + fresh.expires_in.unwrap_or(3_600) * 1_000;
+        tokens.expires_at_ms =
+            now_ms().saturating_add(fresh.expires_in.unwrap_or(3_600).saturating_mul(1_000));
         let scopes = scopes_from(&fresh.scope);
         if !scopes.is_empty() {
             tokens.scopes = scopes;

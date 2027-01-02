@@ -185,17 +185,18 @@ fn youtube_duration(text: &str) -> Option<i64> {
         }
         let value: i64 = number.parse().ok()?;
         number.clear();
-        total += value
-            * match c {
-                'h' => 3_600,
-                'm' => 60,
-                's' => 1,
-                _ => return None,
-            };
+        let unit = match c {
+            'h' => 3_600,
+            'm' => 60,
+            's' => 1,
+            _ => return None,
+        };
+        // Checked: a link may name any number.
+        total = total.checked_add(value.checked_mul(unit)?)?;
         seen = true;
     }
     if !number.is_empty() {
-        total += number.parse::<i64>().ok()?;
+        total = total.checked_add(number.parse().ok()?)?;
         seen = true;
     }
     seen.then_some(total)
@@ -424,6 +425,17 @@ mod tests {
             Some(42)
         );
         assert_eq!(link_start("https://youtube.com/watch?v=dQw4w9WgXcQ"), None);
+        // Too large a number is no moment.
+        for huge in [
+            "9999999999999999h",
+            "9223372036854775807s1s",
+            "2562047788015215h1h",
+            "9223372036854775807s9223372036854775807",
+            "99999999999999999999h",
+        ] {
+            let link = format!("https://youtu.be/dQw4w9WgXcQ?t={huge}");
+            assert_eq!(link_start(&link), None, "{huge}");
+        }
     }
 
     #[test]
