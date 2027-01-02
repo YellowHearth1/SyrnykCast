@@ -54,4 +54,6 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Large sites:** a ban, clearing the chat, a bot raid on Twitch, deleting an account and removing old messages no longer
   stop the chat when the database holds a million messages.
 - **The action log** finds rare events, such as sign-ins and changed keys, however many messages were deleted since.
+- **A wrong clock** of the server's computer is named in the panel and beside a refused two-factor code, with the command
+  that sets it.
 - **A new version:** the panel says when one is out.

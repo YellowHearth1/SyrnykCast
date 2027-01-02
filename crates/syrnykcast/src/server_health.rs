@@ -4,6 +4,7 @@
 //! is sent anywhere.
 
 use crate::app::App;
+use crate::clock::{Clock, Reading};
 use crate::system_files::{SystemFile, read};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -68,12 +69,15 @@ pub enum Trouble {
     Memory,
     /// The server's own work comes late.
     Late,
+    /// The computer's clock shows the wrong time.
+    Clock,
 }
 
 /// The looks of the last hour.
 #[derive(Default)]
 pub struct Health {
     looks: Mutex<VecDeque<Look>>,
+    pub(crate) clock: Clock,
 }
 
 /// What the owner sees.
@@ -91,6 +95,10 @@ pub struct State {
     own_memory: Option<u64>,
     /// When the server started, Unix milliseconds.
     started_at: i64,
+    /// What the computer's clock shows now, Unix milliseconds, so a browser can compare its own.
+    now: i64,
+    /// How far that clock is off, once another server's answer has told the right time.
+    clock: Option<Reading>,
     /// Viewers watching now.
     viewers: usize,
     /// Open chat connections.
@@ -271,13 +279,18 @@ pub fn state(app: &App) -> State {
         memory_total,
         own_memory: read(SystemFile::OwnMemory).as_deref().and_then(own_memory),
         started_at: app.started_at,
+        now: syrnyk_bridge::now_ms(),
+        clock: crate::clock::last(app),
         viewers: app.media.status().borrow().viewers,
         chats: app
             .chat_sockets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .0,
-        troubles: troubles(&looks, memory_total),
+        troubles: troubles(&looks, memory_total)
+            .into_iter()
+            .chain(crate::clock::is_wrong(app).then_some(Trouble::Clock))
+            .collect(),
         journal: journal_entries(&LOG),
         looks,
     }

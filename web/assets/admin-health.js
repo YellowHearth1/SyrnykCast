@@ -2,7 +2,7 @@
 // over the last hour, what is wrong in plain words, and the latest troubles from the log, so that
 // nobody needs a terminal for it.
 import { api, el, formatTime, icon } from './common.js';
-import { card, flash } from './admin-ui.js';
+import { card, commandRow, flash } from './admin-ui.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const REFRESH_MS = 10_000;
@@ -21,10 +21,45 @@ const TROUBLES = {
   late: ['Сервер не встигає виконувати свою роботу вчасно.', 'Чат і відео теж запізнюються. Найчастіше винен зайнятий процесор або дуже повільний диск.', 'space'],
 };
 
+/** Two clocks further apart than this are not both right; a slow answer takes less. */
+const CLOCKS_APART_S = 60;
+
+/** `2 год 5 хв` from seconds, whatever their sign. */
+function length(seconds) {
+  const minutes = Math.floor(Math.abs(seconds) / 60);
+  if (minutes < 1) return `${Math.abs(Math.round(seconds))} с`;
+  if (minutes < 60) return `${minutes} хв`;
+  return minutes < 2880 ? `${Math.floor(minutes / 60)} год ${minutes % 60} хв` : `${number(Math.floor(minutes / 1440))} дн.`;
+}
+
+/**
+ * What is wrong with the server's clock: what it is, what to do. The server compares it with the
+ * time in GitHub's answers; before the first one the clock of this browser has to do.
+ */
+export function clockTrouble(state, here = Date.now()) {
+  const advice = 'Через це не підходять коди двофакторного входу, а розклад, тайм-аути й дати в чаті збиваються. Увімкніть на комп\'ютері сервера час з інтернету: у налаштуваннях дати й часу або командою:';
+  if (state.troubles?.includes('clock')) {
+    const off = state.clock?.off_s;
+    return [off == null ? 'Годинник комп\'ютера сервера показує зовсім не той час.' : `Годинник комп'ютера сервера ${off < 0 ? 'відстає' : 'поспішає'} на ${length(off)}.`, advice];
+  }
+  const apart = state.now == null || state.clock ? 0 : (state.now - here) / 1000;
+  if (Math.abs(apart) < CLOCKS_APART_S) return null;
+  return [`Годинники комп'ютера сервера й цього пристрою розходяться на ${length(apart)}.`, `Перевірте, який із них показує не той час. Якщо сервера: ${advice.charAt(0).toLowerCase()}${advice.slice(1)}`];
+}
+
+/** Everything wrong right now: the words, the advice, the panel section that helps, a command. */
+function found(state) {
+  const clockWords = clockTrouble(state);
+  return [...(state.troubles ?? []).filter((kind) => TROUBLES[kind]).map((kind) => TROUBLES[kind]),
+    ...(clockWords ? [[...clockWords, null, 'sudo timedatectl set-ntp true']] : [])];
+}
+
 /** The warning on the home page; nothing while the computer copes. */
 export function healthWarning(state) {
-  if (!state?.troubles?.length) return null;
-  return card('Комп\'ютер сервера не справляється', ...state.troubles.map((kind) => el('p', { class: 'err', role: 'alert', text: TROUBLES[kind][0] })),
+  const wrong = state ? found(state) : [];
+  if (!wrong.length) return null;
+  const copes = wrong.every(([, , , command]) => command);
+  return card(copes ? 'Годинник сервера' : 'Комп\'ютер сервера не справляється', ...wrong.map(([what]) => el('p', { class: 'err', role: 'alert', text: what })),
     el('a', { class: 'button primary', href: '#health', text: 'Подивитися, що зробити' }));
 }
 
@@ -113,12 +148,12 @@ function tiles(state) {
 }
 
 function troubles(state) {
-  if (!state.looks.length) return el('p', { class: 'note', role: 'status', text: 'Сервер щойно запустився. Перші цифри будуть за десять секунд.' });
-  if (!state.troubles.length) return el('p', { class: 'good', role: 'status', text: 'Комп\'ютер справляється.' });
-  return el('div', { class: 'stack-tight', role: 'alert' }, ...state.troubles.map((kind) => {
-    const [what, advice, panel] = TROUBLES[kind];
-    return el('div', {}, el('p', { class: 'err', text: what }), el('p', { class: 'note' }, advice, panel ? ' ' : null, panel ? el('a', { href: `#${panel}`, text: 'Відкрити' }) : null));
-  }));
+  const wrong = found(state);
+  if (!wrong.length && !state.looks.length) return el('p', { class: 'note', role: 'status', text: 'Сервер щойно запустився. Перші цифри будуть за десять секунд.' });
+  if (!wrong.length) return el('p', { class: 'good', role: 'status', text: 'Комп\'ютер справляється.' });
+  return el('div', { class: 'stack-tight', role: 'alert' }, ...wrong.map(([what, advice, panel, command]) =>
+    el('div', {}, el('p', { class: 'err', text: what }), el('p', { class: 'note' }, advice, panel ? ' ' : null, panel ? el('a', { href: `#${panel}`, text: 'Відкрити' }) : null),
+      command ? commandRow(command) : null)));
 }
 
 const logLine = (entry) => `${new Date(entry.at).toISOString()} ${entry.error ? 'ERROR' : 'WARN'} ${entry.text}${entry.times > 1 ? ` (×${entry.times})` : ''}`;

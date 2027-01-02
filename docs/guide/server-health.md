@@ -27,6 +27,15 @@ The warning appears here and on the panel's home page:
   There is more advice in the [guide for a weak computer](weak-computer.md).
 - **Almost all memory is taken.** When it runs out, the system may close the server in the middle of a stream.
 - **The server does not keep up.** Most often a busy processor or a very slow disk is to blame.
+- **The clock shows the wrong time.** Then even right codes of the two-factor sign-in do not fit, and the schedule and
+  timeouts go wrong. Turn on time from the internet: `sudo timedatectl set-ntp true`; on a system without systemd install
+  `chrony`. If Windows is on the same computer and the time is off by a few hours, run
+  `sudo timedatectl set-local-rtc 1` as well. A flat battery on the motherboard also loses the time when the computer has
+  been off for long.
+
+The server takes the right time from GitHub's answer when it asks about a new version once a day; there is no separate
+request for it. Until the first answer the panel compares the server's clock with your browser's. While the time is wrong
+the server checks it every ten minutes, so the warning goes away by itself.
 
 ## If somebody helps you with the server
 

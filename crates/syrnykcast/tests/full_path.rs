@@ -51,6 +51,8 @@ struct Mock {
     fluxer_with_role: Vec<String>,
     /// The newest version GitHub knows of, if any.
     latest_release: Option<&'static str>,
+    /// What the imitated GitHub says the time is, when it is not this computer's.
+    github_date: Option<&'static str>,
     /// Bodies of the invites the bot made.
     fluxer_invites: Vec<Value>,
     /// The ПриватБанк account's statement, oldest first.
@@ -163,11 +165,18 @@ async fn mono_statement(
 
 /// The newest published version, or GitHub's 404 while there is none.
 async fn latest_release(State(mock): State<Shared>) -> axum::response::Response {
-    let latest = mock.lock().unwrap().latest_release;
-    latest.map_or_else(
+    let (latest, date) = {
+        let mock = mock.lock().unwrap();
+        (mock.latest_release, mock.github_date)
+    };
+    let mut answer = latest.map_or_else(
         || StatusCode::NOT_FOUND.into_response(),
         |tag| Json(json!({"tag_name": tag, "body": "…"})).into_response(),
-    )
+    );
+    if let Some(date) = date {
+        answer.headers_mut().insert("date", date.parse().unwrap());
+    }
+    answer
 }
 
 /// The bot token the imitated Fluxer accepts, and its community, channel and roles.
@@ -6976,6 +6985,44 @@ async fn the_owner_learns_of_a_new_version_and_may_switch_the_look_off() {
     );
     let stranger = Browser::new(&h.base);
     assert_eq!(stranger.get(path).await.0, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_clock_is_named_in_the_panel_and_beside_a_refused_code() {
+    let h = harness().await;
+    let owner = owner(&h).await;
+    let state = async || owner.get("/api/v1/admin/health").await.1;
+    let before = state().await;
+    assert!(before["clock"].is_null() && before["now"].is_i64());
+
+    let look = "/api/v1/admin/version";
+    assert_eq!(owner.post(look, json!({})).await.0, 200);
+    let right = state().await;
+    assert!(right["clock"]["off_s"].as_i64().unwrap().abs() < 30);
+    assert!(!right["troubles"].to_string().contains("clock"));
+    let confirm = json!({"code": "000000"});
+    let start = owner.post("/api/v1/admin/security/totp/start", json!({}));
+    assert_eq!(start.await.0, 200);
+    let path = "/api/v1/admin/security/totp/confirm";
+    let refused = owner.post(path, confirm.clone()).await.1;
+    assert!(!refused.to_string().contains("Годинник"), "{refused}");
+
+    h.mock.lock().unwrap().github_date = Some("Thu, 01 Jan 2015 00:00:00 GMT");
+    assert_eq!(owner.post(look, json!({})).await.0, 200);
+    let wrong = state().await;
+    assert!(wrong["clock"]["off_s"].as_i64().unwrap() > 86_400);
+    assert!(wrong["troubles"].to_string().contains("clock"), "{wrong}");
+    let refused = owner.post(path, confirm).await.1;
+    let words = refused["error"].as_str().unwrap();
+    assert!(
+        words.contains("Годинник комп'ютера сервера поспішає на"),
+        "{words}"
+    );
+
+    // The owner has set the clock.
+    h.mock.lock().unwrap().github_date = None;
+    assert_eq!(owner.post(look, json!({})).await.0, 200);
+    assert!(!state().await["troubles"].to_string().contains("clock"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

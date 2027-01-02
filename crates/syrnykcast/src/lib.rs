@@ -25,6 +25,7 @@ pub mod chat_link;
 pub mod chat_overlay;
 pub mod chat_search;
 pub mod cinema;
+pub mod clock;
 pub mod commands;
 pub mod complaints;
 pub mod config;
