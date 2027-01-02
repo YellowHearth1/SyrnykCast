@@ -47,4 +47,7 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Qualities made by the server** no longer drift from the sound when packets from OBS are lost.
 - **The panel in two windows:** commands, timers and channel friends added in another window no longer disappear.
 - **Polls with a large audience** load the server less: open pages gather the votes and ask once in a few seconds.
+- **Large sites:** a ban, clearing the chat, a bot raid on Twitch, deleting an account and removing old messages no longer
+  stop the chat when the database holds a million messages.
+- **The action log** finds rare events, such as sign-ins and changed keys, however many messages were deleted since.
 - **A new version:** the panel says when one is out.

@@ -109,6 +109,18 @@ fn protect_files(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Indexes without which a large site reads a whole table while everything that writes waits: a ban,
+/// a deleted account, a message of the chat that grew too old. An index changes no data and every
+/// version of the program works with it, so these are made outside the numbered migrations. With a
+/// million messages they take about a second, once.
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS messages_person ON messages(person_id) WHERE person_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_reply ON messages(reply_to) WHERE reply_to IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_sticker ON messages(sent_at) WHERE sticker IS NOT NULL;
+CREATE INDEX IF NOT EXISTS relay_copies_source ON relay_copies(source_id);
+CREATE INDEX IF NOT EXISTS redemptions_time ON redemptions(created_at);
+";
+
 /// Shared database handle: the one connection that writes, and one more that only reads.
 ///
 /// SQLite in WAL mode lets a reader work while the writer writes, but one connection does one
@@ -163,6 +175,7 @@ impl Db {
             )?;
             transaction.commit()?;
         }
+        connection.execute_batch(INDEXES)?;
         let reader = Connection::open_with_flags(
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,

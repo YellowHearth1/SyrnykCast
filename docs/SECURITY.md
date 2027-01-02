@@ -145,7 +145,11 @@ Network inputs reviewed by hand, with fixes in the same day's commits and a test
   2 January came RUSTSEC-2026-0756, a panic on deeply nested CSS in a `style` attribute: 4.2.9. Only the owner writes
   this HTML. `scripts/check.sh` runs `cargo audit` whenever it is installed.
 - **Database under load.** Long counts (the streamer's statistics, the ratings) held the only database connection, so the
-  chat waited: 1.7 s for the chat history with a million messages. They now use a read-only connection.
+  chat waited: 1.7 s for the chat history with a million messages. They now use a read-only connection. On 2 January the
+  writes followed: removing old messages that had copies on Twitch or YouTube held the chat of such a site for 13 s at a
+  time, and each ban with its messages for 0.1 s and more. Now the longest wait is about 50 ms. The test `query_plans`
+  asks SQLite how it would run every statement in the source and fails when one goes through a whole table that grows
+  with the chat.
 - **Checks.** ESLint (when installed) and WebKit now also look for failing code in every panel card and on every page.
   A card in the emoji section did not open because of such an error, and is fixed.
 

@@ -54,7 +54,7 @@ pub(crate) struct Change<'a> {
 fn counted_before(db: &Connection, reference: &str) -> rusqlite::Result<bool> {
     Ok(db
         .query_row(
-            "SELECT 1 FROM wallet_entries WHERE reference = ?1",
+            "SELECT 1 FROM wallet_entries WHERE reference = ?1 AND reference <> ''",
             [reference],
             |_| Ok(()),
         )
