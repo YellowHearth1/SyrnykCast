@@ -352,9 +352,14 @@ async function checkInk(page, where, selectors, density) {
   const letterOf = (image, { letter, top, bottom }) => inkOf(image, letter.left * density, letter.right * density, (top - clip.y) * density, (bottom - clip.y) * density);
   // A busy Firefox may lay the text out in a font that came a moment ago and draw it only later.
   let image = null;
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
     image = decodePng(await page.screenshot({ clip, scale: 'device' }));
     if (regions.every((row) => !row.letter || letterOf(image, row))) break;
+    // Hidden and shown again, the words are drawn anew; their places stay.
+    await page.evaluate(() => new Promise((done) => {
+      document.body.style.visibility = 'hidden';
+      requestAnimationFrame(() => { document.body.style.visibility = ''; requestAnimationFrame(done); });
+    }));
     await page.waitForTimeout(200);
   }
   const worst = { centre: 0, height: 0, faint: 0 };
