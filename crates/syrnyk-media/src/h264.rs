@@ -6,6 +6,7 @@
 /// NAL unit types used here.
 const NAL_IDR: u8 = 5;
 const NAL_SPS: u8 = 7;
+const NAL_PPS: u8 = 8;
 const NAL_AUD: u8 = 9;
 
 /// Splits Annex B data into NAL units without their start codes.
@@ -49,6 +50,30 @@ fn nal_type(unit: &[u8]) -> Option<u8> {
 #[must_use]
 pub fn is_keyframe(access_unit: &[u8]) -> bool {
     nal_units(access_unit).any(|unit| nal_type(unit) == Some(NAL_IDR))
+}
+
+/// Stands between the two copies of the parameter sets: a note of 16 bytes that decoders pass over
+/// (user data, section D.1.7). Without it the packetizer would take the second copy for the first.
+const SPARE_NOTE: &[u8] = b"\0\0\0\x01\x06\x05\x10syrnykcast-spare\x80";
+
+/// A keyframe with its parameter sets twice, or `None` when it does not begin with them. They travel in
+/// one small packet, and Chromium throws the whole keyframe away when that packet is late: the pictures
+/// come before it knows how to read them. With a second copy right behind, both must be lost for that.
+#[must_use]
+pub fn with_spare_parameter_sets(keyframe: &[u8]) -> Option<Vec<u8>> {
+    let mut sets = Vec::new();
+    let (mut sequence, mut picture) = (false, false);
+    for unit in nal_units(keyframe) {
+        match nal_type(unit) {
+            Some(NAL_SPS) => sequence = true,
+            Some(NAL_PPS) => picture = true,
+            Some(NAL_AUD) => continue,
+            _ => break,
+        }
+        sets.extend_from_slice(&[0, 0, 0, 1]);
+        sets.extend_from_slice(unit);
+    }
+    (sequence && picture).then(|| [&sets, SPARE_NOTE, keyframe].concat())
 }
 
 /// Picture width and height from the first sequence parameter set in the data.
@@ -277,6 +302,30 @@ mod tests {
         data.extend(hex(sps));
         data.extend([0, 0, 1, 0x68, 0xce, 0x38, 0x80]);
         data
+    }
+
+    #[test]
+    fn a_keyframe_carries_its_parameter_sets_twice() {
+        let types = |data: &[u8]| nal_units(data).filter_map(nal_type).collect::<Vec<_>>();
+        let sets = annex_b("6742c01fd9005005bb0110000003001000000303c0f1832480");
+        // A delimiter before them and the note of x264 after them, as OBS sends.
+        let picture = [
+            &[0, 0, 1, 6, 5, 1, 1, 0x80, 0, 0, 1, 0x65][..],
+            &[0x88; 3000],
+        ]
+        .concat();
+        let keyframe = [&[0, 0, 0, 1, 9, 0xf0][..], &sets, &picture].concat();
+        let spare = with_spare_parameter_sets(&keyframe).unwrap();
+        assert_eq!(types(&spare), [7, 8, 6, 9, 7, 8, 6, 5]);
+        assert!(spare.starts_with(&sets[..30]) && spare.ends_with(&keyframe));
+        assert_eq!(picture_size(&spare), picture_size(&keyframe));
+        // Nothing to double: no sets, or only after the picture.
+        assert_eq!(with_spare_parameter_sets(&picture), None);
+        assert_eq!(
+            with_spare_parameter_sets(&[&picture[..], &sets].concat()),
+            None
+        );
+        assert_eq!(with_spare_parameter_sets(&[]), None);
     }
 
     // Parameter sets written by FFmpeg 9 with libx264 for test pictures of known size.

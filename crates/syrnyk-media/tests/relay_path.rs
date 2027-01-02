@@ -7,7 +7,7 @@ use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpPendingOffer};
 use str0m::format::Codec;
-use str0m::media::{Direction, MediaKind, MediaTime, Mid};
+use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive, TcpType};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 use syrnyk_media::{MediaRelay, QualityChoice, RelayConfig};
@@ -38,6 +38,8 @@ struct Peer {
     received: usize,
     /// When the first keyframe arrived: from then on the viewer sees a picture.
     first_keyframe: Option<Instant>,
+    /// Everything but the handshake is lost on the way here.
+    deaf: bool,
 }
 
 impl Peer {
@@ -90,6 +92,7 @@ impl Peer {
                 connected: false,
                 received: 0,
                 first_keyframe: None,
+                deaf: false,
             },
             text,
         )
@@ -136,6 +139,10 @@ impl Peer {
     fn pump(&mut self) {
         self.answer();
         for (proto, source, packet) in self.read() {
+            // The first byte tells video and sound from the handshake (RFC 7983).
+            if self.deaf && (128..192).contains(&packet[0]) {
+                continue;
+            }
             let Ok(contents) = packet.as_slice().try_into() else {
                 continue;
             };
@@ -193,6 +200,14 @@ impl Peer {
                 packets
             }
         }
+    }
+
+    /// What a browser says over and over while it has nothing to show.
+    fn ask_for_a_keyframe(&mut self) {
+        let mut writer = self.rtc.writer(self.mid).unwrap();
+        writer
+            .request_keyframe(None, KeyframeRequestKind::Pli)
+            .unwrap();
     }
 
     fn send_keyframe(&mut self, frame: u32) {
@@ -282,6 +297,61 @@ async fn viewer_receives_what_the_broadcaster_sends() {
             "the relay still reports a live stream"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A browser that missed the beginning asks for a keyframe. OBS leaves that unanswered and sends its
+/// next keyframe seconds later, so the relay gives the pictures it keeps once more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_who_missed_the_beginning_gets_it_again() {
+    let address = free_media_address();
+    let relay = MediaRelay::start(RelayConfig {
+        bind: address,
+        announce: address,
+        announce_local: None,
+        max_viewers: 1,
+    })
+    .unwrap();
+    let (mut publisher, offer) = Peer::new(Direction::SendOnly);
+    publisher.accept(&relay.publish(offer).await.unwrap().answer);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !publisher.connected {
+        assert!(Instant::now() < deadline, "the broadcaster never connected");
+        publisher.pump();
+        tokio::task::yield_now().await;
+    }
+    // The only keyframe of the whole broadcast.
+    publisher.send_keyframe(1);
+
+    let (mut viewer, offer) = Peer::new(Direction::RecvOnly);
+    viewer.deaf = true;
+    viewer.accept(
+        &relay
+            .watch(offer, QualityChoice::High)
+            .await
+            .unwrap()
+            .answer,
+    );
+    let (mut frame, mut next, mut ask) = (1, Instant::now(), Instant::now());
+    let mut hears_from = None;
+    while viewer.first_keyframe.is_none() {
+        let now = Instant::now();
+        assert!(now < deadline, "the viewer never got a picture");
+        publisher.pump();
+        viewer.pump();
+        if now >= next {
+            frame += 1;
+            publisher.send_frame(frame, DELTA_FRAME.to_vec());
+            next = now + Duration::from_millis(33);
+        }
+        if viewer.connected {
+            viewer.deaf = now < *hears_from.get_or_insert(now + Duration::from_millis(100));
+            if now >= ask {
+                viewer.ask_for_a_keyframe();
+                ask = now + Duration::from_millis(200);
+            }
+        }
+        tokio::task::yield_now().await;
     }
 }
 

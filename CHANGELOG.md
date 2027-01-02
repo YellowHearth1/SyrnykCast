@@ -28,9 +28,11 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   Studio or `/marker` in the chat.
 - **Keys for the player,** as on other video sites: pause, sound, full screen, 10 seconds back and forward.
 - **A recording as one file** for an editor or YouTube: the parts joined, the sound AAC.
-- **Rare keyframes:** the Studio says when OBS makes one only every few seconds: after a loss of packets the picture of the
-  viewers stands until the next one. One field in OBS puts it right. A stream over RTMP now begins with the first such
-  frame and not with the second.
+- **The picture after a loss:** when a viewer's network drops out for some seconds or loses the beginning of the stream, the
+  picture returns at once and not with the next keyframe from OBS, which may be 2 to 8 seconds away.
+- **Rare keyframes:** the Studio says when OBS makes one only every few seconds: when packets are lost between OBS and the
+  site, the picture of the viewers is spoilt until the next one. One field in OBS puts it right. A stream over RTMP now
+  begins with the first such frame and not with the second.
 - **Why OBS did not connect:** the Studio says that the key is wrong or which UDP port is closed, and what to do about it.
 - **A rehearsal:** the Studio shows the picture and the sound from OBS before the start, and viewers, notifications and
   recordings do not; then one press opens the same stream to everyone.
