@@ -5,6 +5,7 @@
 // only sees how it goes.
 import { api, el, formatTime } from './common.js';
 import { aiReportButton } from './ai-report.js';
+import { sendSample } from './admin-obs-pages.js';
 import { card, field, flash, input, outsideLink, run } from './admin-ui.js';
 import { codeLine, manualPanel } from './manual-setup.js';
 
@@ -13,7 +14,7 @@ const FILE_SETTING = 'monobank_file = "/var/lib/jar-reader/public/donations.json
 
 /** Shows a made-up «Підтримка» on the pages for OBS, so the owner sees that the way to the screen works. */
 function testAlert() {
-  return el('button', { type: 'button', text: 'Пробне сповіщення', onclick: () => run(() => api('/api/v1/admin/alerts/test', { method: 'POST', body: { kind: 'support', variant: null } }), 'Пробне сповіщення надіслано в OBS і на відкриті сторінки сповіщень.') });
+  return el('button', { type: 'button', text: 'Пробне сповіщення', onclick: () => sendSample('/api/v1/admin/alerts/test', { kind: 'support', variant: null }, 'alerts', 'Пробне сповіщення надіслано в OBS і на відкриті сторінки сповіщень.') });
 }
 
 /** How to name the file in the server's settings, the same for both ways. */

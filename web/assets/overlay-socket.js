@@ -2,7 +2,7 @@
 // listen to it (В-706). After the server or the network was away, each part reads again what it may
 // have missed.
 import { api } from './common.js';
-import { steadySocket } from './steady-socket.js';
+import { steadySocket, tellPages } from './steady-socket.js';
 
 /** Messages missed longer ago than this are not shown any more: an alert an hour late only confuses. */
 const TOO_LATE_MS = 10 * 60_000;
@@ -41,15 +41,17 @@ async function catchUp(from, now) {
 }
 
 /**
- * Hands every event of the server to `handle(event)`. `opened()` runs each time the connection is
+ * Hands every event of the server to `handle(event)`; `page` names the part, as the server knows it
+ * (`obs_pages.rs`). `opened()` runs each time the connection is
  * there, the first time included, to read what may have changed meanwhile. `missed(messages, history)`
  * runs after a break, with the chat messages that came in it and the whole history.
  */
-export function listen(handle, opened, missed) {
-  parts.add({ handle, opened, missed });
-  if (connection?.isOpen()) opened?.();
+export function listen(page, handle, opened, missed) {
+  parts.add({ page, handle, opened, missed });
+  const tell = () => tellPages(connection, [...parts].map((part) => part.page));
+  if (connection?.isOpen()) { tell(); opened?.(); }
   connection ??= steadySocket({
-    opened: () => { anew = true; for (const part of parts) part.opened?.(); },
+    opened: () => { anew = true; tell(); for (const part of parts) part.opened?.(); },
     beat: (at) => {
       const from = lastBeat;
       lastBeat = at;

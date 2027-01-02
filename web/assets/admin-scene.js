@@ -1,6 +1,7 @@
 // «Сцена для OBS» (В-705, В-709): one address for OBS with the chat, the goals, the poll, the alerts and
 // the wall of emoji, what of it is shown, and the constructor of places. The page is /scene (scene.js).
 import { api, el } from './common.js';
+import { obsPageLine, sendSample } from './admin-obs-pages.js';
 import { card, check, copyRow, flash, run } from './admin-ui.js';
 import { placeInWords } from './admin-stage.js';
 import { readGoals } from './goals-overlay-render.js';
@@ -74,16 +75,18 @@ export async function scenePanel(botName) {
     if (!await save()) settings.widgets = before;
     update();
   } });
-  const sample = el('button', { type: 'button', text: 'Показати зразок в OBS', onclick: () => run(async () => {
-    if (isOn('chat')) await api('/api/v1/admin/chat-overlay/test', { method: 'POST' });
-    if (isOn('alerts')) await api('/api/v1/admin/alerts/test', { method: 'POST', body: { kind: 'follow', variant: null } });
-  }, 'Зразки повідомлень і сповіщення надіслано у відкриті джерела OBS.') });
+  const sample = el('button', { type: 'button', text: 'Показати зразок в OBS', onclick: async () => {
+    const sent = 'Зразки повідомлень і сповіщення надіслано у відкриті джерела OBS.';
+    if (isOn('chat')) await sendSample('/api/v1/admin/chat-overlay/test', undefined, 'scene', sent);
+    if (isOn('alerts')) await sendSample('/api/v1/admin/alerts/test', { kind: 'follow', variant: null }, 'scene', sent);
+  } });
   update();
 
   return [
     card('Одна адреса для OBS',
       el('p', { class: 'note', text: 'Чат, цілі, голосування й сповіщення в одному джерелі. Місця й розміри вибираєте тут, а OBS підхоплює їх сам: нічого переставляти в програмі не треба.' }),
       copyRow('Адреса для OBS', `${location.origin}/scene`).node,
+      obsPageLine('scene', { name: 'Сцена для OBS', address: `${location.origin}/scene`, sound: true }),
       el('ol', { class: 'plain-steps' }, ...['OBS → Джерела → + → Браузер.', 'Вставте адресу. Ширина 1920, висота 1080 (або розмір вашого полотна в OBS).',
         'Позначте «Керувати аудіо через OBS», щоб чути звуки сповіщень у мікшері.',
         'Поставте джерело вище за гру й камеру. Пересувати й розтягувати його в OBS не треба.'].map((text) => el('li', { text }))),

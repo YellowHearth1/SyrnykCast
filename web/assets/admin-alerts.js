@@ -6,9 +6,11 @@
 // smoothing, a background under the text and a picture over it. Every change shows at once in the
 // preview, drawn by the same code as the OBS page (alert-render.js).
 import { api, el, icon } from './common.js';
+import { obsPageLine, sendSample } from './admin-obs-pages.js';
 import { card, check, copyRow, field, flash, input, run } from './admin-ui.js';
 import { placeInWords } from './admin-stage.js';
 import { piperCard, ttsCard } from './admin-tts.js';
+import { codeLine, manualPanel } from './manual-setup.js';
 import {
   FITS, FONT_TYPES, GENERIC_FONTS, IMAGE_TYPES, WEIGHTS, choose, colour, fileSlot, grid, hasUkrainianLetters, listLocalFonts, options, section, shownWhen, slider, toggle, upload,
 } from './style-controls.js';
@@ -687,7 +689,7 @@ export async function alertsPanel(owner = true) {
   }
   async function test(kind, variant) {
     if (await save(false)) {
-      await run(() => api('/api/v1/admin/alerts/test', { method: 'POST', body: { kind, variant } }), 'Пробне сповіщення надіслано в OBS і відкриті сторінки сповіщень.');
+      await sendSample('/api/v1/admin/alerts/test', { kind, variant }, 'alerts', 'Пробне сповіщення надіслано в OBS і відкриті сторінки сповіщень.');
     }
   }
 
@@ -726,10 +728,21 @@ export async function alertsPanel(owner = true) {
       card('Сповіщення на екрані',
         el('p', { class: 'note', text: 'Нові послідовники, підписки, подарунки, рейди, підтримка й нагороди з Twitch, YouTube і цього сайту — по одному. Усе, що ви тут зміните, OBS підхопить сам, без перезавантаження джерела.' }),
         address.node,
+        obsPageLine('alerts', { name: 'Сповіщення', address: address.box.value, sound: true }),
         el('ol', {}, ...['OBS → Джерела → + → Браузер.', 'Вставте адресу, ширина 1920, висота 1080 (або як ваша сцена).',
           'Позначте «Керувати аудіо через OBS», щоб чути звуки й регулювати їх у мікшері.'].map((text) => el('li', { text }))),
         el('p', { class: 'note', text: 'Налаштування сповіщень відкриті: OBS читає їх без входу. Не пишіть у тексти й CSS нічого таємного.' }),
-        el('a', { href: '/alerts?demo=1', target: '_blank', rel: 'noopener', text: 'Подивитися всі види на прикладах' })),
+        el('a', { href: '/alerts?demo=1', target: '_blank', rel: 'noopener', text: 'Подивитися всі види на прикладах' }),
+        manualPanel({
+          did: [['Адреса', address.box.value], ['Розмір джерела', '1920×1080'], ['Вигляд, тексти й місце', 'зберігаються на сервері; OBS бере їх сам після кожного збереження']],
+          change: [
+            'Одне джерело може показувати лише частину сповіщень, на своєму місці й свого розміру. Для цього допишіть до адреси параметри. Тут — рейди посередині, удвічі більші, 8 секунд, без звуку:',
+            codeLine(`${address.box.value}?kinds=raid&position=center&scale=2&duration=8&sound=0`),
+            `Види для kinds, через кому: ${KINDS.map(([id]) => id).join(', ')}. Для position: top, center, bottom.`,
+            'Кілька джерел на одній сцені: розділіть між ними види, інакше кожне сповіщення покажеться й пролунає в кожному з них.',
+            'Чуєте ви, але не глядачі: у мікшері OBS перевірте, що джерело не вимкнене й іде на ту саму доріжку, що й етер. Самі ви чуєте його, коли в «Розширених властивостях аудіо» (Advanced Audio Properties) для нього вибрано «Монітор і вивід» (Monitor and Output).',
+          ],
+        })),
       card('Готові теми',
         el('p', { class: 'note', text: 'Одне натискання — і всі сповіщення в одному стилі. Потім усе можна підправити під себе.' }),
         themes),

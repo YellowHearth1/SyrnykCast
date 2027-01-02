@@ -342,6 +342,8 @@ pub struct App {
     pub rehearsal: crate::rehearsal::Rehearsal,
     /// Why the last broadcaster did not come on air.
     pub obs_door: crate::obs_door::ObsDoor,
+    /// Which pages for OBS are open now.
+    pub obs_pages: crate::obs_pages::ObsPages,
     /// What each person uploaded into their packs today (`packs::check_today`).
     pub uploaded_today: crate::packs::UploadedToday,
     /// Open chat connections from each address, so that one address cannot keep thousands open.

@@ -44,4 +44,4 @@ setInterval(() => {
   else draw();
 }, 1000);
 root.dataset.ready = 'true';
-listen((event) => { if (event.t === 'votes_changed') moved(); }, load);
+listen('votes', (event) => { if (event.t === 'votes_changed') moved(); }, load);

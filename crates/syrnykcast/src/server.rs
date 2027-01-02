@@ -158,6 +158,7 @@ pub async fn build(
         broadcast: crate::lifecycle::BroadcastState::default(),
         rehearsal: crate::rehearsal::Rehearsal::default(),
         obs_door: crate::obs_door::ObsDoor::default(),
+        obs_pages: crate::obs_pages::ObsPages::default(),
         uploaded_today: Mutex::new(HashMap::new()),
         chat_sockets: Mutex::new((0, HashMap::new())),
         ratings_cache: tokio::sync::Mutex::new(HashMap::new()),

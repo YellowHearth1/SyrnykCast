@@ -2,6 +2,7 @@
 // viewers' pages read them too. The page is /tts-overlay, opened in the streamer's browser or in
 // OBS set to monitor only.
 import { api, el, fillBox } from './common.js';
+import { obsPageLine } from './admin-obs-pages.js';
 import { card, check, copyRow, field, input, run } from './admin-ui.js';
 
 export function ttsCard() {
@@ -27,6 +28,7 @@ export function ttsCard() {
     fillBox(box,
       el('p', { class: 'note', text: 'Сторінка нижче читає вибрані повідомлення голосом вашого комп\'ютера. Її чуєте лише ви: відкрийте її в браузері або додайте в OBS як «Браузер» і в «Розширених властивостях звуку» поставте «Лише моніторинг». Звук, що потрапив в етер, глядач уже не вимкне.' }),
       copyRow('Адреса сторінки озвучення', `${location.origin}/tts-overlay`).node,
+      obsPageLine('tts', { name: 'Озвучення чату', address: `${location.origin}/tts-overlay`, sound: true, browser: true }),
       enabled,
       field('Що читати', mode),
       field('Знак на початку повідомлення', prefix, 'Знак не читається. Від 1 до 3 символів.'),

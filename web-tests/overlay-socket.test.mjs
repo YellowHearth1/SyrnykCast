@@ -145,14 +145,16 @@ test('parts share one socket, and one that fails leaves the others working', () 
   const complaints = mock.method(console, 'error', () => {});
   const heard = { chat: [], goals: [] };
   const opened = { chat: 0, goals: 0 };
-  listen(() => { throw new Error('broken part'); });
-  listen((event) => heard.chat.push(event.t), () => { opened.chat += 1; });
+  listen('emotes', () => { throw new Error('broken part'); });
+  listen('chat', (event) => heard.chat.push(event.t), () => { opened.chat += 1; });
   assert.equal(made.length, 1);
   assert.equal(made[0].address, 'wss://stream.example.ua/api/v1/ws');
   made[0].open();
+  assert.deepEqual(made[0].sent, [{ t: 'here', pages: ['emotes', 'chat'], obs: false }], 'the server knows what is open');
   // A part that comes later is told at once that the connection is there.
-  listen((event) => heard.goals.push(event.t), () => { opened.goals += 1; });
+  listen('goals', (event) => heard.goals.push(event.t), () => { opened.goals += 1; });
   assert.equal(made.length, 1);
+  assert.deepEqual(made[0].sent.at(-1).pages, ['emotes', 'chat', 'goals']);
   made[0].say({ t: 'message', message: { id: 'first' } });
   made[0].say('not JSON');
   assert.deepEqual(heard, { chat: ['message'], goals: ['message'] });
@@ -173,7 +175,9 @@ test('parts share one socket, and one that fails leaves the others working', () 
   assert.equal(made.length, 3, 'the wait grows');
   mock.timers.tick(1);
   assert.equal(made.length, 4);
+  window.obsstudio = {};
   made[3].open();
+  assert.deepEqual(made[3].sent, [{ t: 'here', pages: ['emotes', 'chat', 'goals'], obs: true }], 'and that it is OBS');
   made[3].say({ t: 'goal' });
   assert.deepEqual(heard.goals, ['message', 'goal']);
   assert.deepEqual(opened, { chat: 2, goals: 2 }, 'every part reads again what it missed');
@@ -187,7 +191,7 @@ test('messages of a break are handed over once, and those too old are not', asyn
   globalThis.fetch = async (path) => { assert.equal(path, '/api/v1/chat/history?limit=100'); return { ok: true, text: async () => JSON.stringify(history) }; };
   const live = [];
   const missed = [];
-  listen((event) => live.push(event.message?.id), null, (messages, all) => missed.push([messages.map(({ id }) => id), all.length]));
+  listen('alerts', (event) => live.push(event.message?.id), null, (messages, all) => missed.push([messages.map(({ id }) => id), all.length]));
   const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await null; };
   const first = alive;
   first.say({ t: 'beat', at: now });

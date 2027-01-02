@@ -6,6 +6,7 @@
 //! Changing settings, uploading pictures, sounds and fonts and sending test alerts need the
 //! `ManageSite` permission.
 
+use super::obs_pages::open_now;
 use super::{
     ApiError, ApiResult, Peer, client_ip, current_viewer, limit, require_permission, require_viewer,
 };
@@ -129,7 +130,9 @@ async fn test(
         60_000,
     )?;
     alerts::test(&app, body.kind, body.variant);
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(
+        json!({ "ok": true, "open": open_now(&app, &headers, peer) }),
+    ))
 }
 
 #[derive(Deserialize)]

@@ -245,5 +245,5 @@ function demo() {
 }
 
 await loadEmotes();
-listen(handle);
+listen('emotes', handle);
 if (settings.demo) demo();

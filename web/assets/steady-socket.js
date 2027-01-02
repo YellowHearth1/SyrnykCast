@@ -23,6 +23,15 @@ const BEAT_MS = 25_000;
 const LOOK_MS = 15_000;
 
 /**
+ * Tells the server which pages for OBS this one shows, and whether OBS shows it: the panel says under each
+ * address where the page is open (`admin-obs-pages.js`). A page of samples is not on the stream.
+ */
+export function tellPages(connection, pages) {
+  if (new URLSearchParams(location.search).get('demo') === '1') return;
+  connection.send({ t: 'here', pages, obs: Boolean(window.obsstudio) || navigator.userAgent.includes('OBS/') });
+}
+
+/**
  * Opens the connection and keeps it. `opened()` runs each time it is there, `heard(event)` for every
  * event of the server, `closed()` when it is gone, `beat(at)` with the server's time (ms) at every beat,
  * of which the first comes at once. `spread` lets many pages that lost the server at once come back over a few seconds. Returns

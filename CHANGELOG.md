@@ -36,6 +36,9 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **Rare keyframes:** the Studio says when OBS makes one only every few seconds: when packets are lost between OBS and the
   site, the picture of the viewers is spoilt until the next one. One field in OBS puts it right. A stream over RTMP now
   begins with the first such frame and not with the second.
+- **Whether OBS shows your alerts:** under each address for OBS the panel says whether the page is open now, and what to
+  check when it is not. A test alert that nobody saw says so. With the panel open on the server's computer there is a
+  second address beside it, for OBS on another computer.
 - **Why OBS did not connect:** the Studio says that the key is wrong or which UDP port is closed, and what to do about it.
 - **A rehearsal:** the Studio shows the picture and the sound from OBS before the start, and viewers, notifications and
   recordings do not; then one press opens the same stream to everyone.

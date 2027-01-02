@@ -38,4 +38,4 @@ async function draw() {
 
 await draw();
 root.dataset.ready = 'true';
-listen((event) => { if (['channel_goals_changed', 'fund_goal_changed'].includes(event.t)) draw(); }, draw);
+listen('goals', (event) => { if (['channel_goals_changed', 'fund_goal_changed'].includes(event.t)) draw(); }, draw);

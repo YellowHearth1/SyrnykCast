@@ -1,6 +1,7 @@
 // «Голосування й ставки» in the creator's panel (В-473 and В-474): start a poll
 // or a prediction, watch it fill, end it, lock bets, pick the winner or cancel.
 import { api, el } from './common.js';
+import { obsPageLine } from './admin-obs-pages.js';
 import { card, check, copyRow, field, input, run } from './admin-ui.js';
 
 const DURATIONS = [[30, '30 секунд'], [60, '1 хвилина'], [120, '2 хвилини'], [300, '5 хвилин'], [600, '10 хвилин'], [1800, '30 хвилин']];
@@ -101,7 +102,8 @@ export async function votesPanel() {
     placeCard(),
     card('На екрані етеру',
       el('p', { class: 'note', text: 'Щоб глядачі на Twitch і YouTube теж бачили голосування й ставки, додайте адресу в OBS як «Браузер» (Browser Source). Поки нічого не триває, сторінка порожня й прозора; під питанням написано, на якому сайті голосувати, і скільки часу лишилося.' }),
-      copyRow('Адреса для OBS', `${location.origin}/votes-overlay`).node),
+      copyRow('Адреса для OBS', `${location.origin}/votes-overlay`).node,
+      obsPageLine('votes', { name: 'Голосування', address: `${location.origin}/votes-overlay` })),
     card('Нове голосування',
       field('Питання', question), field('Варіанти (від 2 до 5)', answers.node), field('Скільки триває', duration),
       field('Ціна додаткового голосу в балах', cost, '0 — у кожного лише один безплатний голос. Інакше після безплатного голосу можна докупити ще.'),

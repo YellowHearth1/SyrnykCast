@@ -7,6 +7,7 @@ use crate::app::{App, ServerEvent};
 use crate::chat::{self, ChatRefusal, ChatView};
 use crate::filter_queue::{self, CatchReason, Decision};
 use crate::moderation::{self, SanctionKind, SanctionRequest, Target};
+use crate::obs_pages::{Page, Screen};
 use crate::people::Viewer;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
@@ -164,7 +165,8 @@ async fn websocket(
         .max_frame_size(MAX_FRAME_BYTES)
         .read_buffer_size(READ_BUFFER_BYTES)
         .on_upgrade(move |socket| async move {
-            crate::one_request::alone(run_socket(Arc::clone(&app), socket, viewer)).await;
+            crate::one_request::alone(run_socket(Arc::clone(&app), socket, viewer, slot.address))
+                .await;
             drop(slot);
         })
         .into_response())
@@ -245,6 +247,8 @@ enum ClientFrame {
     },
     /// The page doubts that its connection is alive and asks for an answer.
     Beat,
+    /// A page for OBS says which it is, for the panel.
+    Here { pages: Vec<Page>, obs: bool },
 }
 
 fn event_visible(event: &ServerEvent, staff: bool, viewer_id: Option<&str>) -> bool {
@@ -355,11 +359,20 @@ async fn chat_command(app: &App, viewer: &Viewer, text: &str) -> Option<Reply> {
     }
 }
 
-async fn handle_frame(app: &Arc<App>, viewer: Option<&Viewer>, text: &str) -> Reply {
+async fn handle_frame(
+    app: &Arc<App>,
+    viewer: Option<&Viewer>,
+    screen: &Screen<'_>,
+    text: &str,
+) -> Reply {
     let refuse = |text: &str| Reply::Error(text.to_owned());
     let (text, reply_to) = match serde_json::from_str(text) {
         Ok(ClientFrame::Send { text, reply_to }) => (text, reply_to),
         Ok(ClientFrame::Beat) => return Reply::Beat,
+        Ok(ClientFrame::Here { pages, obs }) => {
+            screen.shows(pages, obs);
+            return Reply::Beat;
+        }
         Err(_) => return refuse("Некоректне повідомлення."),
     };
     let Some(viewer) = viewer else {
@@ -397,9 +410,10 @@ fn beat() -> Value {
     json!({ "t": "beat", "at": syrnyk_bridge::now_ms() })
 }
 
-async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
+async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>, address: IpAddr) {
     let staff = is_staff(viewer.as_ref());
     let _watching = Watching::start(&app, viewer.as_ref());
+    let screen = Screen::new(&app.obs_pages, address);
     let mut events = app.events.subscribe();
     let (mut sender, mut receiver) = socket.split();
     let status = ServerEvent::Status {
@@ -431,7 +445,7 @@ async fn run_socket(app: Arc<App>, socket: WebSocket, viewer: Option<Viewer>) {
                     let now = u64::try_from(syrnyk_bridge::now_ms()).unwrap_or(0);
                     let reply = match gate.admit(now) {
                         Admission::Handle => {
-                            Some(handle_frame(&app, viewer.as_ref(), text.as_str()).await)
+                            Some(handle_frame(&app, viewer.as_ref(), &screen, text.as_str()).await)
                         }
                         Admission::Warn => Some(Reply::Error(ChatRefusal::TooFast.to_string())),
                         Admission::Drop => None,
