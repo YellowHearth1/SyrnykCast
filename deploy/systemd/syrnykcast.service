@@ -10,7 +10,10 @@ Group=syrnykcast
 # (about 30 MB less after a few broadcasts, measured 24.12.2026).
 Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/bin/syrnykcast serve --config /etc/syrnykcast/config.toml
+# After a power cut the tunnel to a VPS may come up later than the site. Without the pause systemd
+# would try five times within a second and give up for good.
 Restart=on-failure
+RestartSec=5
 StateDirectory=syrnykcast
 NoNewPrivileges=true
 ProtectSystem=strict

@@ -7,6 +7,7 @@ pub mod action_log;
 pub mod address_change;
 pub mod ai_report;
 pub mod alerts;
+pub mod announce;
 pub mod app;
 pub mod app_pairing;
 pub mod app_tokens;
