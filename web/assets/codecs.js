@@ -19,8 +19,12 @@ const receivable = (() => {
   return { names, profile };
 })();
 
-/** Whether this browser plays a quality: its codec and, for H.264, its profile. Unknown means yes. */
+/**
+ * Whether this browser plays a quality: its codec and, for H.264, its profile. Unknown means yes. No
+ * browser plays B-frames smoothly over WebRTC.
+ */
 function playable(layer) {
+  if (layer.b_frames) return false;
   if (!layer.codec || !receivable.names.size) return true;
   if (!receivable.names.has(layer.codec)) return false;
   if (layer.codec !== 'h264' || !layer.profile || receivable.profile < 0) return true;
@@ -36,12 +40,14 @@ export function codecLabel(layer) {
 
 /**
  * The qualities of the broadcast that this browser plays, strongest first, and whether all tell their
- * picture height. When there are some and it plays none, `reason` says why (`Player.setUnplayable`).
+ * picture height. When there are some and it plays none, `reason` says why (`Player.setUnplayable`);
+ * `jerky` in it means B-frames.
  */
 export function playableLayers(status) {
   const offered = status.live ? status.layers || [] : [];
   const layers = offered.filter(playable);
   const unplayable = offered.length && !layers.length ? offered[0] : null;
-  const reason = unplayable && { codec: codecLabel(unplayable), lacking: unplayable.codec === 'h264' && !receivable.names.has('h264') };
+  const lacking = unplayable?.codec === 'h264' && !receivable.names.has('h264');
+  const reason = unplayable && { codec: codecLabel(unplayable), lacking, ...(unplayable.b_frames && !lacking && { jerky: true }) };
   return { layers, sized: layers.length > 0 && layers.every((layer) => layer.height > 0), reason };
 }

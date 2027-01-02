@@ -49,7 +49,10 @@ OBS 30 and later can send WHIP. If your OBS is older, you use another streaming 
 1. On the **«Трансляція»** (Broadcast) tab, in the **«Старий спосіб: RTMP»** (The old way: RTMP) card, tick **«Приймати етер по RTMP»** (Take the broadcast over RTMP) and press **«Зберегти»** (Save). The port is **1935** by default.
 2. Open this TCP port in the server's firewall, for example `sudo ufw allow 1935/tcp`, and forward it on the router just like the site's port. If the server runs in a container, publish the port too: in `compose.yaml` (or `syrnykcast.container`) remove the `#` before the line with `1935` and start the container again.
 3. In OBS open **Settings → Stream**, **Service: Custom**. The **Server** is the address from the card, for example `rtmp://stream.example.ua:1935/live`. The **Stream Key** is the same as for WHIP.
-4. In **Settings → Output** choose the **H.264** encoder and **AAC** sound, and **B-frames: 0**: browsers show B-frames badly over WebRTC, and the card says so if the last broadcast had them.
+4. In **Settings → Output** choose the **H.264** encoder and **AAC** sound, and **B-frames: 0**.
+   OBS usually makes them by itself, and browsers show such a stream live in jerks, about a picture a second. The site
+   notices: viewers get the qualities the server makes, or without those go over to the backup way in a few seconds, which
+   is smooth but a few seconds later. The card and the Studio say when a stream has B-frames.
 
 The server turns the broadcast into what viewers get: it passes the H.264 picture on as it is and turns the AAC sound into Opus with FFmpeg. Recordings, clips and forwarding to Twitch and YouTube work just as with WHIP. One program at a time sends: a new connection with the right key replaces the earlier one, so OBS goes on at once after the network drops. The site refuses a wrong key before it takes a single frame, keeps out frequent tries from one address, as for WHIP, and closes a connection that shows no key within 15 seconds, so nobody can keep the door busy.
 
@@ -98,8 +101,8 @@ server is getting video, the tick appears by itself.
 
 During the stream the **«Що отримують глядачі»** (What viewers get) card in the studio shows each quality (size, frames
 a second, bitrate, codec) and the sound. It warns when no sound arrives, when there are fewer than 20 frames a second, when
-not every browser plays the codec, when a full frame (a keyframe) comes less often than every 3 seconds, and, for the owner,
-when a broadcast over RTMP has B-frames.
+not every browser plays the codec, when a full frame (a keyframe) comes less often than every 3 seconds, and when
+a broadcast has B-frames.
 
 ### A rehearsal: check without viewers
 

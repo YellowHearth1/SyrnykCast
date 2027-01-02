@@ -289,6 +289,7 @@ export default {
   mbps: 'Mbit/s',
   kbps: 'kbit/s',
   // {codec} is the name of the video format, such as «AV1».
+  jerky: 'The stream has B-frames, which browsers show in jerks when live. The streamer can turn them off in OBS: Output → B-frames: 0.',
   unplayable: "Your browser cannot play this stream's video ({codec}). The sound keeps playing. Open the site in another browser or ask the streamer to turn on server-made qualities.",
   gameNow: 'Now playing',
   gameWhy: 'Why?',
@@ -338,6 +339,7 @@ export default {
   // Button: at most 6 characters.
   fallbackNote: 'The direct connection to the stream did not work, so the video comes the backup way through the site, a few seconds later.',
   fallbackUnplayable: 'The live stream comes as {codec}, which this browser does not show live, so the video comes the backup way, a few seconds later.',
+  fallbackJerky: 'The stream has B-frames, which browsers show in jerks when live, so the video comes the backup way, a few seconds later.',
   fallbackNoDecoder: 'The browser has nothing to show the direct stream with (H.264), so the video comes the backup way, a few seconds later. Firefox downloads the needed part by itself: reload the page in a few minutes.',
   fallbackQuality: 'Backup way: {h}p',
   fallbackQualityUnknown: 'Backup way',

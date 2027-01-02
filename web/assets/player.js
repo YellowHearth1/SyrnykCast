@@ -97,8 +97,9 @@ export class Player {
   /**
    * Not one of the broadcast's qualities comes in a form this browser takes over WebRTC (В-498…В-500), or
    * `null` when one does. `codec` is its name for people; `lacking` means a browser without H.264 for live
-   * video, as Firefox is for some minutes after its first start. The page says so at once and, when this
-   * lasts, takes the backup way: ordinary video goes through another decoder, which takes more.
+   * video, as Firefox is for some minutes after its first start; `jerky` means B-frames, of which a browser
+   * shows about one picture a second. The page says so at once and, when this lasts, takes the backup way:
+   * ordinary video goes through another decoder, which takes more.
    */
   setUnplayable(reason) {
     if (JSON.stringify(reason) === JSON.stringify(this.unplayable)) return;
@@ -113,11 +114,13 @@ export class Player {
 
   unplayableWords() {
     if (!this.unplayable) return '';
+    if (this.unplayable.jerky) return t('jerky');
     return this.unplayable.lacking ? t('noDecoder') : t('unplayable').replace('{codec}', this.unplayable.codec);
   }
 
   /** Why the page took the backup way, for the note over it. */
   fallbackWords() {
+    if (this.unplayable?.jerky) return t('fallbackJerky');
     if (this.unplayable && !this.unplayable.lacking) return t('fallbackUnplayable').replace('{codec}', this.unplayable.codec);
     return t(this.unplayable || this.noDecoder ? 'fallbackNoDecoder' : 'fallbackNote');
   }
@@ -382,10 +385,12 @@ export class Player {
    */
   cannotShow(packets, frames) {
     if (this.noDecoder && frames > 0) this.forgetDecoder();
+    const jerky = this.unplayable?.jerky;
     // Only the sound is asked for, or something was shown already (Chromium draws 2×2 black meanwhile).
-    if (this.noDecoder || this.chosenQuality() === AUDIO || this.video.videoWidth > 2) { this.blind = 0; return false; }
+    if (this.noDecoder || this.chosenQuality() === AUDIO || (this.video.videoWidth > 2 && !jerky)) { this.blind = 0; return false; }
     this.blind = blindLooks(this.blind, { packets, frames });
-    if (this.blind < BLIND_LOOKS) return false;
+    // B-frames are known for certain; the server's own qualities still get a moment to begin.
+    if (this.blind < (jerky ? BLIND_LOOKS / 2 : BLIND_LOOKS)) return false;
     this.noDecoder = true;
     if (!this.onFallback) { if (!this.unplayable) this.trouble = t('noDecoder'); this.show(''); return false; }
     this.stop();

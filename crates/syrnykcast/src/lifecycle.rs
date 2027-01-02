@@ -472,6 +472,7 @@ mod tests {
                 codec: "h264".into(),
                 profile: "baseline".into(),
                 keyframe_s: 0,
+                b_frames: false,
             }],
             audio_kbps: 96,
             proxy: None,

@@ -18696,7 +18696,9 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         let door = owner.get("/api/v1/admin/rtmp-ingest").await.1;
-        if door["status"]["b_frames"] == true {
+        // The pages hear of it as well, and take another quality or the backup way.
+        let told = viewer.get("/api/v1/status").await.1["layers"][0]["b_frames"] == true;
+        if door["status"]["b_frames"] == true && told {
             assert_eq!(door["status"]["phase"], "receiving", "{door}");
             break;
         }
@@ -18716,8 +18718,10 @@ async fn the_streamer_opens_the_rtmp_door_and_only_the_stream_key_goes_live() {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         let door = owner.get("/api/v1/admin/rtmp-ingest").await.1;
+        let seen = viewer.get("/api/v1/status").await.1;
         if door["status"]["b_frames"] == false
-            && viewer.get("/api/v1/status").await.1["live"] == true
+            && seen["live"] == true
+            && seen["layers"][0]["b_frames"] == false
         {
             assert_eq!(door["status"]["phase"], "receiving", "{door}");
             break;

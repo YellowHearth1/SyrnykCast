@@ -33,7 +33,8 @@ test('rare keyframes are named with the place in OBS to change them', () => {
   assert.match(healthProblems(live({ layers: [{ height: 1080, fps: 30, kbps: 6000, codec: 'h264', keyframe_s: 8 }] }), 60_000)[0], /раз на 8 с.*Інтервал ключових кадрів/);
 });
 
-test('B-frames over RTMP come first when the owner\'s door saw them', () => {
-  assert.match(healthProblems(live(), 60_000, true)[0], /B-кадри/);
-  assert.deepEqual(healthProblems(live(), 60_000, false), []);
+test('B-frames come first, with what viewers see instead', () => {
+  const layer = { height: 1080, fps: 30, kbps: 6000, codec: 'h264', b_frames: true };
+  assert.match(healthProblems(live({ layers: [layer] }), 60_000)[0], /B-кадри.*запасний шлях/);
+  assert.match(healthProblems(live({ layers: [layer, { ...layer, height: 480, b_frames: false }] }), 60_000)[0], /B-кадри.*якості, які робить сервер/);
 });
