@@ -2,9 +2,16 @@
 # Runs every check. A missing optional tool is reported as skipped, never as passed.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=lib/disk-room.sh
+source scripts/lib/disk-room.sh
 
 step() { printf '\n== %s\n' "$1"; }
 skipped=()
+
+# Without room on the disk the compiler, the tests and the browsers stop with errors that name
+# anything but the disk, so it is said here, and again next to a failure.
+before_checks "${CARGO_TARGET_DIR:-target}"
+trap 'after_failure "$?" "${CARGO_TARGET_DIR:-target}"' EXIT
 
 step "Форматування"
 cargo fmt --all --check
