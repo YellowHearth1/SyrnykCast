@@ -14,6 +14,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
 - **A damaged database** does not push out the good copies: the server checks the database before every copy, and when a
   copy fails, the home page of the panel and a webhook say so. When the damage keeps the server from starting, its log has
   the command that restores the newest copy.
+- **When the power goes out** during a stream, the recording loses its last seconds and not the last five minutes, and a
+  short stream no longer disappears whole.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.
