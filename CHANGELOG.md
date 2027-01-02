@@ -16,6 +16,8 @@ No version has been published yet; run SyrnykCast from the `main` branch. The fi
   the command that restores the newest copy.
 - **When the power goes out** during a stream, the recording loses its last seconds and not the last five minutes, and a
   short stream no longer disappears whole.
+- **A donation** is on the disk before the payment service hears that it arrived, so a power cut a second later does not
+  lose it.
 - **Disk space:** what takes it, a warning in good time and a way to make the database smaller.
 - **Kick and other services** that take RTMP or RTMPS get the stream at their address.
 - **Roles:** the owner decides what each role allows and makes new ones; a helper sees only their sections of the panel.

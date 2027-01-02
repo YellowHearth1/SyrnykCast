@@ -201,6 +201,30 @@ impl Db {
         Self::on(Arc::clone(&self.writer), work).await
     }
 
+    /// Waits until everything written so far is on the disk itself. A write is safe from a crash of
+    /// the program at once, but the system keeps it in memory for up to half a minute, and a power
+    /// cut loses that. Fine for a line of the chat, not for a payment whose service has been told
+    /// that it arrived and will not send it again. The chat does not wait meanwhile.
+    ///
+    /// # Errors
+    /// Fails when the disk does.
+    pub async fn settle(&self) -> Result<(), DbError> {
+        let file = self.run(|db| Ok(db.path().map(str::to_owned))).await?;
+        let Some(file) = file.filter(|file| !file.is_empty()) else {
+            return Ok(());
+        };
+        let synced = tokio::task::spawn_blocking(move || {
+            // The newest writes are in the journal; what has left it is on the disk already.
+            match std::fs::File::open(format!("{file}-wal")) {
+                Ok(journal) => journal.sync_data(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+        });
+        synced.await.map_err(|_| DbError::Worker)??;
+        Ok(())
+    }
+
     /// Like [`Db::run`] on the connection that only reads, for long counts that must not hold
     /// up the rest of the site. It sees what was written before it started; a write fails.
     ///
@@ -233,6 +257,23 @@ impl Db {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_payment_reaches_the_disk_with_and_without_a_journal() {
+        let dir = std::env::temp_dir().join(format!("syrnyk-db-settle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.db");
+        let db = Db::open(&path).unwrap();
+        db.run(|db| db.execute("INSERT INTO settings (key, value) VALUES ('k', 'v')", []))
+            .await
+            .unwrap();
+        assert!(std::fs::metadata(dir.join("test.db-wal")).unwrap().len() > 0);
+        db.settle().await.unwrap();
+        std::fs::remove_file(dir.join("test.db-wal")).unwrap();
+        db.settle().await.unwrap();
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn the_journal_file_shrinks_again_after_a_big_write() {
