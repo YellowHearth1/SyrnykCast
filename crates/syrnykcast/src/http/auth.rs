@@ -316,7 +316,11 @@ async fn owner_login(
             }
         };
         if let Some(message) = refusal {
-            let body = Json(json!({ "error": message, "need_code": true }));
+            let why = match outcome {
+                Some(security::LoginCheck::Wrong) => crate::clock::why_codes_do_not_fit(&app),
+                _ => String::new(),
+            };
+            let body = Json(json!({ "error": format!("{message}{why}"), "need_code": true }));
             return Ok((StatusCode::UNAUTHORIZED, body).into_response());
         }
     }

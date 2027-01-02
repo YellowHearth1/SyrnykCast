@@ -17,6 +17,9 @@ const SETTING: &str = "releases";
 /// The first look waits until the start is over.
 const FIRST: Duration = Duration::from_secs(3 * 60);
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// While the computer's clock is wrong it is compared this often, so the warning goes soon after
+/// the owner has set it.
+const WHILE_THE_CLOCK_IS_WRONG: Duration = Duration::from_secs(10 * 60);
 /// GitHub's answer about one version with a long description stays well below this.
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 
@@ -144,7 +147,11 @@ async fn newest(app: &App) -> Result<Option<String>, LookError> {
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|_| LookError::NoAnswer)?;
+        .map_err(|error| {
+            crate::clock::blame(app, &error);
+            LookError::NoAnswer
+        })?;
+    crate::clock::compare(app, response.headers());
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -200,7 +207,12 @@ pub fn spawn(app: Arc<App>) -> tokio::task::JoinHandle<()> {
             {
                 tracing::debug!(%error, "the newest version is not known");
             }
-            tokio::time::sleep(EVERY).await;
+            tokio::time::sleep(if crate::clock::is_wrong(&app) {
+                WHILE_THE_CLOCK_IS_WRONG
+            } else {
+                EVERY
+            })
+            .await;
         }
     })
 }

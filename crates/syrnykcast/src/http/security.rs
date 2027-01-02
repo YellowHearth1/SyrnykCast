@@ -353,9 +353,10 @@ async fn confirm(
     let codes = security::confirm_enrollment(&app, &body.code)
         .await?
         .ok_or_else(|| {
-            ApiError::BadRequest(
-                "Код не підходить. Перевірте час на телефоні й спробуйте новий код.".into(),
-            )
+            ApiError::BadRequest(format!(
+                "Код не підходить. Перевірте час на телефоні й спробуйте новий код.{}",
+                crate::clock::why_codes_do_not_fit(&app)
+            ))
         })?;
     // Other browsers signed in with the password alone must sign in again.
     end_other_sessions(&app, &headers, &owner.id).await?;
@@ -389,7 +390,10 @@ async fn disable(
         return Err(ApiError::BadRequest("Неправильний пароль.".into()));
     }
     if security::verify_login(&app, &body.code).await? != LoginCheck::Accepted {
-        return Err(ApiError::BadRequest("Код не підходить.".into()));
+        return Err(ApiError::BadRequest(format!(
+            "Код не підходить.{}",
+            crate::clock::why_codes_do_not_fit(&app)
+        )));
     }
     security::disable(&app).await?;
     // Remote sign-in is allowed only together with the second factor.
@@ -432,7 +436,10 @@ async fn change_password(
     if security::is_enabled(&app).await?
         && security::verify_login(&app, &body.code).await? != LoginCheck::Accepted
     {
-        return Err(ApiError::BadRequest("Код не підходить.".into()));
+        return Err(ApiError::BadRequest(format!(
+            "Код не підходить.{}",
+            crate::clock::why_codes_do_not_fit(&app)
+        )));
     }
     let new_hash = new_password_hash(body.new_password).await?;
     let id = person.clone();
